@@ -1,0 +1,188 @@
+package org.openelisglobal.alert.service;
+
+import java.util.List;
+import org.apache.commons.validator.GenericValidator;
+import org.openelisglobal.alert.event.AlertCreatedEvent;
+import org.openelisglobal.alert.valueholder.Alert;
+import org.openelisglobal.alert.valueholder.AlertType;
+import org.openelisglobal.common.log.LogEvent;
+import org.openelisglobal.delivery.service.DeliveryOutboxService;
+import org.openelisglobal.delivery.service.DeliveryRequest;
+import org.openelisglobal.notification.dao.NotificationConfigOptionDAO;
+import org.openelisglobal.notification.valueholder.NotificationChannel;
+import org.openelisglobal.notification.valueholder.NotificationConfigOption;
+import org.openelisglobal.notification.valueholder.NotificationConfigOption.NotificationMethod;
+import org.openelisglobal.notification.valueholder.NotificationConfigOption.NotificationNature;
+import org.openelisglobal.notification.valueholder.NotificationLog.Product;
+import org.openelisglobal.notification.valueholder.NotificationRecipientType;
+import org.openelisglobal.siteinformation.service.SiteInformationService;
+import org.openelisglobal.siteinformation.valueholder.SiteInformation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Queues the email and SMS a laboratory asked for when an in-app alert is
+ * raised (Alert Settings). Every message goes through the delivery outbox, so
+ * it is recorded in Sent Messages, retried and never blocks alert creation.
+ */
+@Service
+public class AlertNotificationService {
+
+    private static final Logger logger = LoggerFactory.getLogger(AlertNotificationService.class);
+
+    @Autowired
+    private NotificationConfigOptionDAO notificationConfigOptionDAO;
+
+    @Autowired
+    private SiteInformationService siteInformationService;
+
+    @Autowired
+    private DeliveryOutboxService outbox;
+
+    private static final String SITE_INFO_ALERT_EMAIL = "alert.notification.email";
+    private static final String SITE_INFO_ALERT_PHONE = "alert.notification.phone";
+
+    /**
+     * Handle AlertCreatedEvent and queue its notifications.
+     *
+     * <p>
+     *
+     * @Async ensures this doesn't block alert creation.
+     *
+     * @param event AlertCreatedEvent containing the created alert
+     */
+    @EventListener
+    @Async
+    @Transactional(readOnly = true)
+    public void handleAlertCreated(AlertCreatedEvent event) {
+        Alert alert = event.getAlert();
+
+        NotificationNature nature = mapAlertTypeToNotificationNature(alert.getAlertType());
+        if (nature == null) {
+            logger.debug("Alert type {} has no notification nature configured, skipping notification",
+                    alert.getAlertType());
+            return;
+        }
+
+        String subject = buildNotificationSubject(alert);
+        String message = buildNotificationMessage(alert);
+
+        List<NotificationConfigOption> configs = notificationConfigOptionDAO.getByNature(nature);
+        if (configs.isEmpty()) {
+            logger.info("No notification configuration found for alert nature: {}", nature);
+            return;
+        }
+
+        for (NotificationConfigOption config : configs) {
+            if (!config.getActive()) {
+                continue;
+            }
+            if (config.getNotificationMethod() == NotificationMethod.EMAIL) {
+                queueEmail(nature, subject, message, config);
+            } else if (config.getNotificationMethod() == NotificationMethod.SMS) {
+                queueSms(nature, subject, message);
+            }
+        }
+    }
+
+    private void queueEmail(NotificationNature nature, String subject, String message,
+            NotificationConfigOption config) {
+        try {
+            SiteInformation emailInfo = siteInformationService.getSiteInformationByName(SITE_INFO_ALERT_EMAIL);
+            if (emailInfo == null || GenericValidator.isBlankOrNull(emailInfo.getValue())) {
+                logger.warn("Alert notification email not configured in site_information");
+                return;
+            }
+            queue(nature, subject, message, NotificationChannel.EMAIL, emailInfo.getValue().trim(), null);
+            if (config.getAdditionalContacts() != null) {
+                for (String contact : config.getAdditionalContacts()) {
+                    if (!GenericValidator.isBlankOrNull(contact)) {
+                        queue(nature, subject, message, NotificationChannel.EMAIL, contact.trim(), null);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            LogEvent.logError(this.getClass().getSimpleName(), "queueEmail", "Failed to queue alert email");
+            LogEvent.logError(e);
+        }
+    }
+
+    private void queueSms(NotificationNature nature, String subject, String message) {
+        try {
+            SiteInformation phoneInfo = siteInformationService.getSiteInformationByName(SITE_INFO_ALERT_PHONE);
+            if (phoneInfo == null || GenericValidator.isBlankOrNull(phoneInfo.getValue())) {
+                logger.warn("Alert notification phone not configured in site_information");
+                return;
+            }
+            StringBuilder phoneNumber = new StringBuilder();
+            for (char ch : phoneInfo.getValue().toCharArray()) {
+                if (Character.isDigit(ch) || (ch == '+' && phoneNumber.length() == 0)) {
+                    phoneNumber.append(ch);
+                }
+            }
+            if (phoneNumber.length() == 0) {
+                logger.warn("Invalid alert notification phone number in site_information");
+                return;
+            }
+            queue(nature, subject, subject + "\n\n" + message, NotificationChannel.SMS, null, phoneNumber.toString());
+        } catch (RuntimeException e) {
+            LogEvent.logError(this.getClass().getSimpleName(), "queueSms", "Failed to queue alert SMS");
+            LogEvent.logError(e);
+        }
+    }
+
+    private void queue(NotificationNature nature, String subject, String message, NotificationChannel channel,
+            String email, String phone) {
+        DeliveryRequest request = new DeliveryRequest().setProduct(Product.ALERT).setEventCode(nature.name())
+                .setRuleName(nature.name()).setRecipientType(NotificationRecipientType.TYPED_ADDRESS)
+                .setRecipientDisplayName(email == null ? phone : email).setRecipientEmail(email)
+                .setRecipientPhone(phone).setSubject(subject).setMessage(message).addChannel(channel);
+        outbox.enqueue(request);
+    }
+
+    /**
+     * Map AlertType to NotificationNature for notification system. Returns null for
+     * alert types without specific notification nature.
+     */
+    private NotificationNature mapAlertTypeToNotificationNature(AlertType alertType) {
+        switch (alertType) {
+        // Humidity shares the cold-storage environmental toggle with temperature:
+        // both describe the same cabinet drifting out of its band, and a lab that
+        // wants one almost always wants the other. Splitting them would need a new
+        // nature, its own constraint value and a row in Alert Settings.
+        case FREEZER_TEMPERATURE:
+        case FREEZER_HUMIDITY:
+            return NotificationNature.FREEZER_TEMPERATURE_ALERT;
+        // A dead sensor is an equipment failure: no new nature or toggle.
+        case FREEZER_OFFLINE:
+        case EQUIPMENT_FAILURE:
+            return NotificationNature.EQUIPMENT_ALERT;
+        case INVENTORY_LOW:
+            return NotificationNature.INVENTORY_ALERT;
+        case SAMPLE_TRACKING:
+        case OTHER:
+        default:
+            return null; // No notification nature for these alert types
+        }
+    }
+
+    private String buildNotificationSubject(Alert alert) {
+        return String.format("Alert: %s - %s", alert.getSeverity(), alert.getAlertType());
+    }
+
+    private String buildNotificationMessage(Alert alert) {
+        StringBuilder message = new StringBuilder();
+        message.append("Alert Type: ").append(alert.getAlertType()).append("\n");
+        message.append("Severity: ").append(alert.getSeverity()).append("\n");
+        message.append("Entity: ").append(alert.getAlertEntityType()).append(" (ID: ").append(alert.getAlertEntityId())
+                .append(")\n");
+        message.append("Message: ").append(alert.getMessage()).append("\n");
+        message.append("Time: ").append(alert.getStartTime()).append("\n");
+        return message.toString();
+    }
+}

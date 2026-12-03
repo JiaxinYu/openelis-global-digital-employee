@@ -1,0 +1,46 @@
+@use "@carbon/styles/scss/spacing";
+@use "@carbon/styles/scss/type";
+@import "../commons/scss/vars.scss";
+
+.stickyFilterSet {
+  position: sticky;
+  top: 6.5rem;
+  overflow-y: hidden;
+}
+
+.filterTreeLabel {
+  @include type.type-style("heading-compact-02");
+  color: $text-02;
+  margin: 0 0 spacing.$spacing-03 0;
+  padding: 0 spacing.$spacing-03;
+}
+
+.filterTreeSearchHeader {
+  display: flex;
+  margin-bottom: spacing.$spacing-03;
+  background-color: $openmrs-background-grey;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.filterSetContent {
+  max-height: calc(100vh - 11rem);
+  overflow-y: auto;
+}
+
+// TreeView TreeNode renders a Checkbox in its `label` slot. The default
+// label wrapper applies vertical padding intended for plain-text labels;
+// vertically center the Checkbox so it sits on the row baseline.
+.filterSetContent :global(.cds--tree-node__label) {
+  display: flex;
+  align-items: center;
+  min-height: 1.75rem;
+}
+
+// Carbon's Checkbox adds its own left padding for the box; the TreeNode
+// also adds chevron padding. Tighten the gap so the checkbox doesn't
+// drift away from the chevron column.
+.filterSetContent :global(.cds--tree-node__label .cds--checkbox-wrapper) {
+  margin: 0;
+}

@@ -1,0 +1,91 @@
+package org.openelisglobal.qaevent.valueholder;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.SequenceGenerator;
+import jakarta.persistence.Table;
+import org.openelisglobal.common.valueholder.BaseObject;
+import org.openelisglobal.localization.ShippedLabels;
+import org.openelisglobal.localization.valueholder.Localization;
+
+@Entity
+@Table(name = "nce_category", schema = "clinlims")
+public class NceCategory extends BaseObject<Integer> {
+
+    private static final long serialVersionUID = 1L;
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "nce_category_generator")
+    @SequenceGenerator(name = "nce_category_generator", sequenceName = "nce_category_id_seq", schema = "clinlims", allocationSize = 1)
+    @Column(name = "id")
+    private Integer id;
+
+    @Column(name = "name", length = 200)
+    private String name;
+
+    @Column(name = "display_key", length = 100)
+    private String displayKey;
+
+    @Column(name = "active")
+    private Boolean active;
+
+    @OneToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "name_localization_id", referencedColumnName = "id")
+    private Localization nameLocalization;
+
+    @Override
+    public Integer getId() {
+        return id;
+    }
+
+    @Override
+    public void setId(Integer id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDisplayKey() {
+        return displayKey;
+    }
+
+    public void setDisplayKey(String displayKey) {
+        this.displayKey = displayKey;
+    }
+
+    public Boolean getActive() {
+        return active;
+    }
+
+    public void setActive(Boolean active) {
+        this.active = active;
+    }
+
+    public Localization getNameLocalization() {
+        return nameLocalization;
+    }
+
+    public void setNameLocalization(Localization nameLocalization) {
+        this.nameLocalization = nameLocalization;
+    }
+
+    /**
+     * The name in the current user's language: through its display key when the
+     * value ships with OpenELIS, else its stored labels (OGC-1507 BR-1).
+     */
+    public String getLocalizedName() {
+        return ShippedLabels.label(displayKey, nameLocalization, name);
+    }
+}

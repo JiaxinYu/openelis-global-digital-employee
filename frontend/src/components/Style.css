@@ -1,0 +1,601 @@
+.logo {
+  height: 40px;
+  width: auto;
+}
+
+#header-logo {
+  margin: 10px;
+}
+
+#mainHeader {
+  z-index: 8001;
+}
+
+.headerPanel {
+  height: max-content;
+}
+
+.banner p {
+  margin: 0;
+  /* padding: 5px 0; */
+  font-size: 12px;
+}
+
+.userDetails {
+  padding: 5%;
+  display: flex;
+  align-items: center;
+}
+
+li.userDetails {
+  cursor: default;
+}
+
+li.clickableUserDetails {
+  cursor: pointer;
+}
+
+li.clickableUserDetails:hover {
+  background: #072655;
+}
+
+.adminPageContent {
+  margin: 0 1% 0 18%;
+}
+
+/* Programs V2: cap the persistent search width so it doesn't stretch across
+   the whole toolbar. Carbon's default sets inline-size: 100% on the
+   persistent search container. */
+.programs-toolbar .cds--toolbar-search-container-persistent {
+  inline-size: 500px;
+  flex: 0 0 500px;
+}
+
+.admin-dashboard {
+  padding: var(--cds-spacing-05, 1rem) var(--cds-spacing-05, 1rem)
+    var(--cds-spacing-07, 2rem);
+}
+
+.content-nav-locked.content-admin-context {
+  padding-left: var(--cds-spacing-04, 0.75rem) !important;
+}
+
+.content-admin-context .pageContent,
+.content-admin-context .adminPageContent {
+  margin-left: 0;
+  margin-right: var(--cds-spacing-05, 1rem);
+}
+
+@media screen and (max-width: 1053px) {
+  .content-admin-context .adminPageContent {
+    margin-left: 0;
+    margin-right: var(--cds-spacing-05, 1rem);
+  }
+}
+
+@media screen and (max-width: 500px) {
+  .content-admin-context .adminPageContent {
+    margin-left: 0;
+    margin-right: var(--cds-spacing-05, 1rem);
+  }
+}
+
+.admin-dashboard h2 {
+  margin-bottom: var(--cds-spacing-03, 0.5rem);
+}
+
+.admin-dashboard__subtitle {
+  color: var(--cds-text-secondary, #525252);
+  margin-bottom: var(--cds-spacing-06, 1.5rem);
+}
+
+.admin-dashboard__grid {
+  margin-left: 0;
+  margin-right: 0;
+  row-gap: var(--cds-spacing-05, 1rem);
+}
+
+.admin-dashboard .admin-dashboard__tile.cds--tile {
+  background-color: #ffffff !important;
+  border: 1px solid var(--cds-border-subtle-01, #c6c6c6) !important;
+  display: flex !important;
+  min-height: 8rem;
+  padding: var(--cds-spacing-05, 1rem) !important;
+  transition: border-color 120ms ease;
+}
+
+.admin-dashboard .admin-dashboard__tile.cds--tile:hover {
+  background-color: var(--cds-layer-hover-01, #f4f4f4) !important;
+  border-color: var(--cds-border-interactive, #0f62fe) !important;
+}
+
+.admin-dashboard__tile-main {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--cds-spacing-04, 0.75rem);
+  min-width: 0;
+}
+
+.admin-dashboard__tile-icon {
+  color: var(--cds-icon-primary, #161616);
+  flex-shrink: 0;
+  fill: var(--cds-icon-primary, #161616);
+}
+
+.admin-dashboard__tile-label {
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.admin-dashboard__tile-arrow {
+  align-self: flex-end;
+  color: var(--cds-icon-interactive, #0f62fe);
+  flex-shrink: 0;
+  fill: var(--cds-icon-interactive, #0f62fe);
+  margin-top: auto;
+}
+
+.pageContent {
+  margin: 0 5% 0 2%;
+}
+
+/* -----------------------------------------------------------------------------
+ * Login page layout
+ * -----------------------------------------------------------------------------
+ * The global layout can retain a persisted LOCK sidenav mode even when the user
+ * is unauthenticated (no sidenav visible). These wrappers ensure the login form
+ * stays horizontally centered regardless of surrounding layout state.
+ */
+.oe-loginPageContent {
+  width: 100%;
+}
+
+.oe-loginPageCenter {
+  width: 100%;
+  max-width: 1100px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* REMOVED: Forcing black text caused dark mode input issues 
+   Carbon's <Theme theme="white"> handles this correctly */
+.inputText {
+  width: 100%;
+}
+
+.inputSearch {
+  width: 50%;
+}
+
+.rules {
+  display: flex;
+  justify-content: space-between;
+}
+
+.ruleBody,
+.gridBoundary,
+.columnBoundary,
+.resultBody {
+  border: 0.5px solid #295785;
+  border-radius: 5px;
+}
+.ruleBody {
+  margin: 2%;
+  padding: 0.5%;
+}
+.gridBoundary,
+.columnBoundary.section {
+  padding: 1%;
+}
+
+.gridBoundary {
+  box-shadow: 4px 2px 4px #d3d3d3;
+  margin-bottom: 1%;
+}
+
+.columnBoundary {
+  margin: 2%;
+  width: 120%;
+}
+
+.gpsDiv {
+  display: flex;
+  margin-top: 2%;
+  /* margin-bottom: 3%; */
+  margin-left: 1%;
+}
+
+.inlineDivBlock > div {
+  display: inline-block;
+  margin-right: 1rem;
+}
+
+.inlineChildDiv {
+  margin-left: 1%;
+}
+.middleAlign,
+.middleAlignVertical,
+.bottomAlign {
+  height: 100%;
+  display: flex;
+}
+.middleAlign {
+  align-items: center;
+  justify-content: center;
+}
+
+.middleAlignHorizontal {
+  display: flex;
+  justify-content: center;
+}
+.middleAlignVertical {
+  align-items: center;
+}
+.bottomAlign {
+  align-items: flex-end;
+}
+
+.formInlineDiv {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-column-gap: 2%;
+}
+
+.formDiv {
+  background-color: #bfc2bc;
+}
+
+.resultPageContent {
+  margin-left: 1%;
+  margin-right: 0%;
+}
+.searchLabNumber,
+.sampleInfo {
+  margin-left: 0%;
+  margin-right: 0%;
+}
+.searchLabNumber {
+  width: 50%;
+}
+
+.referralRow {
+  /* margin-right: 50%; */
+  margin-left: 5%;
+  width: 100%;
+}
+
+.sampleBatchTag {
+  margin-right: 20px;
+}
+
+.referralReason {
+  margin-left: 25%;
+  margin-right: 5%;
+  width: 100%;
+}
+.institute {
+  margin-left: 5%;
+  margin-right: 5%;
+  width: 100%;
+}
+/* REMOVED: Forcing black text caused dark mode input issues 
+   Carbon's <Theme theme="white"> handles this correctly */
+.inputText,
+.inputSelect {
+  width: 100%;
+}
+
+.inputText2,
+.inputSelect2 {
+  width: 380px;
+}
+.inputText2,
+.inputSelect2 {
+  padding-left: 1%;
+}
+
+.results {
+  display: flex;
+  justify-content: space-between;
+}
+
+.first-division {
+  display: flex;
+  flex-direction: column;
+  margin: 0 5px 0.5rem 0;
+  width: 100%;
+}
+
+.second-division {
+  padding-top: 5%;
+}
+
+button {
+  background: none;
+  outline: none;
+  cursor: pointer;
+  font-weight: 500;
+  border-radius: 2px;
+  padding: 5px 10px;
+}
+
+.add_button {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  margin-top: 0.5rem;
+  color: rgb(0, 208, 255);
+  border: 1px solid rgb(0, 208, 255);
+}
+
+.remove-btn {
+  color: red;
+  border: 1px solid red;
+}
+
+.services {
+  display: flex;
+  justify-content: space-between;
+}
+
+.resultBody {
+  border: 0.5px solid #295785;
+  border-radius: 5px;
+  margin: 2%;
+  padding: 0.5%;
+}
+
+.inlineDiv {
+  display: flex;
+  margin-top: 2%;
+  margin-bottom: 3%;
+  margin-left: 1%;
+}
+
+.section {
+  border: 0.5px solid green;
+  border-radius: 3px;
+  margin: 0.5%;
+  padding: 1%;
+}
+
+.errorMessage {
+  font-size: 12px;
+  color: red;
+  width: 150px;
+  margin-top: 0.25rem;
+}
+
+.errorMessage::before {
+  content: " ";
+  font-size: 10px;
+}
+
+.requiredFieldIndicator {
+  color: red;
+}
+.toastDisplay {
+  position: fixed; /*or fixed*/
+  top: 47px;
+  right: 0px;
+  z-index: 9100; /* Must be higher than Carbon modals (9000) to appear on top */
+}
+
+.selectSampleType {
+  width: 200px;
+  margin-bottom: 20px;
+}
+
+.exampleDiv {
+  background-color: #f1f1f1;
+  overflow: auto;
+  text-align: justify;
+  padding: 0.6875rem 1rem;
+}
+
+.error {
+  font-size: 12px;
+  color: red;
+  margin-bottom: 0.25rem;
+  /* width: 150px; */
+  /* 
+	  &:before {
+	    content: " ";
+	    font-size: 10px;
+	  } */
+}
+
+.second-row {
+  padding-top: 3%;
+  padding-left: 3%;
+}
+
+.first-row {
+  max-width: 500px;
+}
+.searchResultsBtn {
+  margin: 10px !important;
+}
+.advancedSearchResultsBtn {
+  margin: 10px !important;
+}
+
+.cds--date-picker__input {
+  max-width: 200px;
+}
+
+/* .cds--select-input {
+  max-width: 200px;
+}
+
+.cds--select {
+  max-width: 200px;
+} */
+
+.hidden {
+  visibility: hidden;
+}
+
+.font1 {
+  font-size: 14px;
+  color: #201f1f;
+}
+
+.requiredlabel {
+  color: var(--cds-support-error, #da1e28);
+}
+
+.my-custom-table {
+  margin: 20px;
+}
+
+.my-custom-table table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 16px;
+}
+
+.my-custom-table th,
+.my-custom-table td {
+  padding: 8px;
+  text-align: left;
+}
+
+.my-custom-table th {
+  background-color: #f4f4f4;
+}
+
+.my-custom-table tbody tr:nth-child(odd) {
+  background-color: #f9f9f9;
+}
+
+/* Removed pointer-events: none - was blocking subnav clicks after onClick refactor */
+
+@media screen and (max-width: 792px) {
+  .banner h5 {
+    font-size: 1.8vw;
+  }
+  .banner p {
+    font-size: 1.4vw;
+  }
+  .formInlineDiv {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media screen and (max-width: 1053px) {
+  .adminPageContent {
+    margin-left: 9%;
+    margin-right: 5%;
+  }
+}
+
+@media screen and (max-width: 500px) {
+  .adminPageContent {
+    margin-left: 15%;
+    margin-right: 5%;
+  }
+}
+
+@media screen and (max-width: 460px) {
+  .inlineDiv {
+    flex-direction: column;
+  }
+}
+
+@media screen and (max-width: 322px) {
+  .logo {
+    height: 35px;
+  }
+
+  #header-logo {
+    margin-left: 0px;
+  }
+
+  .banner p {
+    font-size: 1.6vw;
+  }
+}
+
+@media screen and (max-width: 375px) {
+  .headerPanel {
+    width: 14rem;
+  }
+}
+
+/* Lock mode: Push content when sidenav is locked */
+.content-nav-locked {
+  margin-left: 16rem !important;
+  width: calc(100% - 16rem) !important;
+  transition:
+    margin-left 0.11s cubic-bezier(0.2, 0, 1, 0.9),
+    width 0.11s cubic-bezier(0.2, 0, 1, 0.9);
+}
+
+/* Don't push content below the desktop breakpoint (must match Layout.jsx) */
+@media screen and (max-width: 1023px) {
+  .content-nav-locked {
+    margin-left: 0 !important;
+    width: 100% !important;
+  }
+}
+
+/* Locale Select label area: match header background (transparent over blue) */
+.selectLocale .cds--label,
+.selectLocale .cds--form__helper-text {
+  background: transparent !important;
+  color: #ffffff !important;
+}
+
+/* Ensure select input sits on blue header without white fill */
+.selectLocale .cds--select-input__wrapper {
+  background: transparent !important;
+}
+
+#mainHeader .headerPanel .cds--white.cds--layer-one {
+  background: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+
+/* Training installation badge — WCAG AA compliant contrast */
+.training-installation-badge {
+  background-color: #da1e28;
+  color: #ffffff;
+  padding: 2px 6px;
+  margin-left: 8px;
+  border-radius: 3px;
+  font-weight: bold;
+  font-size: 0.85em;
+}
+
+/* Reset fieldset's default browser chrome (border, padding, margin) so it
+ * acts as a transparent grouping element used purely for the `disabled`
+ * attribute propagation. */
+.fieldset-reset {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Same as .fieldset-reset, but with `display: contents` so the fieldset
+ * disappears from the visual layout — its children behave as direct
+ * children of the parent. Useful when the fieldset sits inside a CSS Grid
+ * (e.g. Carbon Grid) where it would otherwise become a grid item. */
+.fieldset-reset-contents {
+  display: contents;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Bordered panel used to visually separate an embedded patient picker from
+ * surrounding form filters (e.g. on the System Audit Trail page) so users
+ * see it as a distinct sub-section rather than another filter input. */
+.bordered-section-panel {
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  padding: 1rem;
+  background-color: #f4f4f4;
+}
