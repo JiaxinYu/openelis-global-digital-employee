@@ -198,6 +198,10 @@ import {
   VectorDeconvolutionWorklist,
 } from "./components/vectorIdentification";
 import { endServerSession } from "./components/utils/endServerSession";
+import {
+  DigitalEmployeeProvider,
+  DigitalEmployeeWidget,
+} from "./components/digitalEmployee";
 
 // QA-context breadcrumb for the TAT report mounted at /qa/qi/tat (OGC-696).
 // Labels are i18n keys resolved by PageBreadCrumb.
@@ -493,7 +497,8 @@ export default function App() {
         <>
           <FacilityAutoLocation />
           <Router>
-            <Layout onChangeLanguage={onChangeLanguage}>
+            <DigitalEmployeeProvider>
+              <Layout onChangeLanguage={onChangeLanguage}>
               <Switch>
                 <Route path="/login" exact render={() => <Login />} />
                 <Route
@@ -1841,7 +1846,9 @@ export default function App() {
                 <Route path="/m/:moduleId" render={() => <ModuleRoutes />} />
                 <Route path="*" render={() => <RedirectOldUI />} />
               </Switch>
-            </Layout>
+              </Layout>
+              <DigitalEmployeeWidget />
+            </DigitalEmployeeProvider>
           </Router>
           {serverWait && (
             <ServerReconnectNotice

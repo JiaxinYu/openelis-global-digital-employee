@@ -1,0 +1,725 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLocation } from "react-router-dom";
+import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
+import digitalEmployeeClient from "../api/digitalEmployeeClient";
+import {
+  applyFormFillPlan,
+  registerFormAdapter,
+  scanCurrentPageContext,
+  undoLastFill,
+} from "../bridge/FormActionBridge";
+import { getMessage, getStoredLocale, setStoredLocale } from "../i18n/messages";
+
+const DigitalEmployeeContext = createContext(null);
+
+function normalizeMessagesFromServer(rawMessages = []) {
+  return rawMessages.map((m) => {
+    const payload = m.structured_payload || {};
+    return {
+      id: m.id,
+      role: m.role,
+      content: m.content || "",
+      analytics: payload.analytics || null,
+      pendingAction: payload.pending_action || null,
+      formFillPlan: payload.form_fill_plan || null,
+      links: Array.isArray(payload.links) ? payload.links : [],
+      refusedAutoSubmit: Boolean(payload.refused_auto_submit),
+      createdAt: m.created_at || null,
+    };
+  });
+}
+
+export function DigitalEmployeeProvider({ children }) {
+  const sessionCtx = useContext(UserSessionDetailsContext) || {};
+  const isAuthenticated = Boolean(
+    sessionCtx?.userSessionDetails?.authenticated,
+  );
+  const location = useLocation();
+  const currentRoute = location?.pathname || "/";
+
+  const [locale, setLocaleState] = useState(() => getStoredLocale());
+  const [isOpen, setIsOpen] = useState(false);
+  const [isWide, setIsWide] = useState(false);
+  const [activeTab, setActiveTab] = useState("chat");
+
+  const [isOffline, setIsOffline] = useState(false);
+  const [health, setHealth] = useState(null);
+  const [agentContext, setAgentContext] = useState(null);
+
+  const [conversationId, setConversationId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [isSending, setIsSending] = useState(false);
+
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [highestUnreadSeverity, setHighestUnreadSeverity] = useState("INFO");
+  const [streamMode, setStreamMode] = useState("polling");
+
+  const [schedules, setSchedules] = useState([]);
+  const [webhooks, setWebhooks] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditScope, setAuditScope] = useState("SELF");
+
+  const [standalonePendingAction, setStandalonePendingAction] = useState(null);
+  const [processingActionId, setProcessingActionId] = useState(null);
+  const [activeFillActionId, setActiveFillActionId] = useState(null);
+
+  const [pageContext, setPageContext] = useState(() =>
+    scanCurrentPageContext(currentRoute),
+  );
+
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
+
+  const t = useCallback(
+    (key, values) => getMessage(locale, key, values),
+    [locale],
+  );
+
+  const setLocale = useCallback((nextLocale) => {
+    const normalized = setStoredLocale(nextLocale);
+    setLocaleState(normalized);
+  }, []);
+
+  const toggleLocale = useCallback(() => {
+    setLocale(localeRef.current === "en" ? "zh-TW" : "en");
+  }, [setLocale]);
+
+  const toggleOpen = useCallback(() => {
+    setIsOpen((prev) => !prev);
+  }, []);
+
+  const toggleWide = useCallback(() => {
+    setIsWide((prev) => !prev);
+  }, []);
+
+  const refreshPageContext = useCallback(
+    (routeOverride) => {
+      const next = scanCurrentPageContext(routeOverride || currentRoute);
+      setPageContext(next);
+      return next;
+    },
+    [currentRoute],
+  );
+
+  // Re-scan fillable form metadata when React Router route changes (FR-001.4)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      refreshPageContext(currentRoute);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [currentRoute, refreshPageContext]);
+
+  const handleApiError = useCallback((err) => {
+    if (err && err.isOffline) {
+      setIsOffline(true);
+    }
+    return err;
+  }, []);
+
+  const refreshNotifications = useCallback(
+    async ({ unreadOnly = false } = {}) => {
+      if (!isAuthenticated) return null;
+      try {
+        const data = await digitalEmployeeClient.listNotifications(
+          { unreadOnly, limit: 50 },
+          localeRef.current,
+        );
+        setNotifications(
+          Array.isArray(data?.notifications) ? data.notifications : [],
+        );
+        setUnreadCount(Number(data?.unread_count || 0));
+        setHighestUnreadSeverity(data?.highest_unread_severity || "INFO");
+        setIsOffline(false);
+        return data;
+      } catch (err) {
+        handleApiError(err);
+        return null;
+      }
+    },
+    [isAuthenticated, handleApiError],
+  );
+
+  const refreshSchedules = useCallback(async () => {
+    if (!isAuthenticated) return [];
+    try {
+      const data = await digitalEmployeeClient.listSchedules(localeRef.current);
+      const list = Array.isArray(data?.schedules) ? data.schedules : [];
+      setSchedules(list);
+      setIsOffline(false);
+      return list;
+    } catch (err) {
+      handleApiError(err);
+      return [];
+    }
+  }, [isAuthenticated, handleApiError]);
+
+  const refreshWebhooks = useCallback(async () => {
+    if (!isAuthenticated) return [];
+    try {
+      const data = await digitalEmployeeClient.listWebhooks(localeRef.current);
+      const list = Array.isArray(data?.webhooks) ? data.webhooks : [];
+      setWebhooks(list);
+      setIsOffline(false);
+      return list;
+    } catch (err) {
+      if (err?.code === "RBAC_FORBIDDEN") {
+        setWebhooks([]);
+        return [];
+      }
+      handleApiError(err);
+      return [];
+    }
+  }, [isAuthenticated, handleApiError]);
+
+  const refreshAuditLogs = useCallback(
+    async (filters = {}) => {
+      if (!isAuthenticated) return [];
+      try {
+        const data = await digitalEmployeeClient.listAuditLogs(
+          filters,
+          localeRef.current,
+        );
+        const list = Array.isArray(data?.audit_logs) ? data.audit_logs : [];
+        setAuditLogs(list);
+        setAuditScope(data?.scope || "SELF");
+        setIsOffline(false);
+        return list;
+      } catch (err) {
+        handleApiError(err);
+        return [];
+      }
+    },
+    [isAuthenticated, handleApiError],
+  );
+
+  const checkHealthAndContext = useCallback(async () => {
+    if (!isAuthenticated) return false;
+    try {
+      const [healthData, ctxData] = await Promise.all([
+        digitalEmployeeClient.checkHealth(localeRef.current),
+        digitalEmployeeClient.getContext(localeRef.current),
+      ]);
+      setHealth(healthData);
+      setAgentContext(ctxData);
+      setIsOffline(false);
+      return true;
+    } catch (err) {
+      handleApiError(err);
+      return false;
+    }
+  }, [isAuthenticated, handleApiError]);
+
+  // Initial connection bootstrap & SSE + 30s polling subscription (FR-003.1)
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return undefined;
+    }
+    let active = true;
+
+    (async () => {
+      const ok = await checkHealthAndContext();
+      if (!active || !ok) return;
+      await refreshNotifications();
+      try {
+        const convData = await digitalEmployeeClient.getConversations(
+          null,
+          localeRef.current,
+        );
+        if (!active) return;
+        const firstConv = convData?.conversations?.[0];
+        if (firstConv && messages.length === 0) {
+          setConversationId(firstConv.id);
+          setMessages(normalizeMessagesFromServer(firstConv.messages || []));
+        }
+      } catch {
+        // Non-fatal: start with a fresh chat stream
+      }
+    })();
+
+    const unsubscribe = digitalEmployeeClient.subscribeNotificationStream({
+      locale: localeRef.current,
+      pollIntervalMs: 30000,
+      onConnectionModeChange: (mode) => {
+        if (active) setStreamMode(mode);
+      },
+      onNotification: (notif) => {
+        if (!active || !notif) return;
+        setNotifications((prev) => {
+          if (prev.some((n) => n.id === notif.id)) return prev;
+          return [notif, ...prev].slice(0, 100);
+        });
+        if (!notif.is_read) {
+          setUnreadCount((c) => c + 1);
+          setHighestUnreadSeverity((prevSev) => {
+            if (prevSev === "CRITICAL" || notif.severity === "CRITICAL") {
+              return "CRITICAL";
+            }
+            if (prevSev === "WARNING" || notif.severity === "WARNING") {
+              return "WARNING";
+            }
+            return "INFO";
+          });
+        }
+      },
+      onPollData: (data) => {
+        if (!active || !data) return;
+        setNotifications(
+          Array.isArray(data.notifications) ? data.notifications : [],
+        );
+        setUnreadCount(Number(data.unread_count || 0));
+        setHighestUnreadSeverity(data.highest_unread_severity || "INFO");
+        setIsOffline(false);
+      },
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isAuthenticated, checkHealthAndContext, refreshNotifications]);
+
+  const retryConnection = useCallback(async () => {
+    const ok = await checkHealthAndContext();
+    if (ok) {
+      await refreshNotifications();
+    }
+    return ok;
+  }, [checkHealthAndContext, refreshNotifications]);
+
+  const startNewChat = useCallback(() => {
+    setConversationId(null);
+    setMessages([]);
+  }, []);
+
+  const updateActionInState = useCallback((actionId, updater) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        const pa = msg.pendingAction;
+        if (pa && (pa.action_id === actionId || pa.id === actionId)) {
+          return {
+            ...msg,
+            pendingAction: updater(pa),
+          };
+        }
+        return msg;
+      }),
+    );
+    setStandalonePendingAction((prev) => {
+      if (prev && (prev.action_id === actionId || prev.id === actionId)) {
+        return updater(prev);
+      }
+      return prev;
+    });
+  }, []);
+
+  const sendMessage = useCallback(
+    async (text) => {
+      const trimmed = String(text || "").trim();
+      if (!trimmed || isSending) return;
+
+      const freshPageContext = refreshPageContext(currentRoute);
+      const userEntry = {
+        id: `local-user-${Date.now()}`,
+        role: "user",
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, userEntry]);
+      setIsSending(true);
+
+      try {
+        const resp = await digitalEmployeeClient.sendChat({
+          message: trimmed,
+          conversationId,
+          locale: localeRef.current,
+          pageContext: freshPageContext,
+          stream: false,
+        });
+        setIsOffline(false);
+        if (resp?.conversation_id) {
+          setConversationId(resp.conversation_id);
+        }
+        const assistantEntry = {
+          id: resp?.message_id || `local-assistant-${Date.now()}`,
+          role: "assistant",
+          content: resp?.content || "",
+          analytics: resp?.analytics || null,
+          pendingAction: resp?.pending_action || null,
+          formFillPlan: resp?.form_fill_plan || null,
+          links: Array.isArray(resp?.links) ? resp.links : [],
+          refusedAutoSubmit: Boolean(resp?.refused_auto_submit),
+          createdAt: resp?.created_at || new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, assistantEntry]);
+      } catch (err) {
+        handleApiError(err);
+        const errMsg =
+          (localeRef.current === "zh-TW"
+            ? err?.localizedMessage || err?.message
+            : err?.message || err?.localizedMessage) ||
+          getMessage(localeRef.current, "digitalEmployee.chat.errorGeneric");
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `local-err-${Date.now()}`,
+            role: "assistant",
+            content: errMsg,
+            isError: true,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      } finally {
+        setIsSending(false);
+      }
+    },
+    [
+      conversationId,
+      currentRoute,
+      handleApiError,
+      isSending,
+      refreshPageContext,
+    ],
+  );
+
+  const confirmPendingAction = useCallback(
+    async (actionId, pendingAction, formFillPlanOverride) => {
+      if (!actionId || processingActionId) return null;
+      setProcessingActionId(actionId);
+      try {
+        const resp = await digitalEmployeeClient.confirmAction(
+          actionId,
+          localeRef.current,
+        );
+        setIsOffline(false);
+        const confirmedAction = resp?.action || pendingAction;
+        const execResult = resp?.result || {};
+        const actionType = String(confirmedAction?.action_type || "");
+
+        if (actionType === "FORM_FILL") {
+          const planToApply =
+            execResult.form_fill_plan ||
+            formFillPlanOverride ||
+            confirmedAction?.payload;
+          const applyResult = applyFormFillPlan(planToApply, actionId);
+          const reportStatus =
+            applyResult.status === "APPLIED" || applyResult.status === "PARTIAL"
+              ? applyResult.status
+              : "PARTIAL";
+
+          if (applyResult.appliedFields.length > 0) {
+            setActiveFillActionId(actionId);
+          }
+
+          // Report Tier 1 form fill outcome back to Append-Only Audit Log
+          try {
+            await digitalEmployeeClient.reportFormAction(
+              actionId,
+              {
+                status: reportStatus,
+                route: applyResult.route || currentRoute,
+                fields: applyResult.appliedFields,
+              },
+              localeRef.current,
+            );
+          } catch {
+            // Non-fatal: fields are already safely filled without auto-submit
+          }
+
+          updateActionInState(actionId, (prev) => ({
+            ...prev,
+            ...confirmedAction,
+            status: reportStatus,
+            errorMessage: "",
+          }));
+          refreshPageContext(currentRoute);
+          return { action: confirmedAction, applyResult };
+        }
+
+        const secretOnce = execResult.secret_once || "";
+        updateActionInState(actionId, (prev) => ({
+          ...prev,
+          ...confirmedAction,
+          status: confirmedAction?.status || "EXECUTED",
+          secretOnce,
+          errorMessage: "",
+        }));
+
+        if (actionType.startsWith("SCHEDULE_")) {
+          refreshSchedules();
+        } else if (actionType.startsWith("WEBHOOK_")) {
+          refreshWebhooks();
+        }
+        return resp;
+      } catch (err) {
+        handleApiError(err);
+        const errMsg =
+          localeRef.current === "zh-TW"
+            ? err?.localizedMessage || err?.message
+            : err?.message || err?.localizedMessage;
+        const nextStatus =
+          err?.code === "ACTION_EXPIRED" ? "EXPIRED" : undefined;
+        updateActionInState(actionId, (prev) => ({
+          ...prev,
+          status: nextStatus || prev.status,
+          errorMessage: errMsg || "Action confirmation failed",
+        }));
+        return null;
+      } finally {
+        setProcessingActionId(null);
+      }
+    },
+    [
+      currentRoute,
+      handleApiError,
+      processingActionId,
+      refreshPageContext,
+      refreshSchedules,
+      refreshWebhooks,
+      updateActionInState,
+    ],
+  );
+
+  const rejectPendingAction = useCallback(
+    async (actionId, reason = "") => {
+      if (!actionId || processingActionId) return null;
+      setProcessingActionId(actionId);
+      try {
+        const resp = await digitalEmployeeClient.rejectAction(
+          actionId,
+          reason,
+          localeRef.current,
+        );
+        setIsOffline(false);
+        updateActionInState(actionId, (prev) => ({
+          ...prev,
+          ...(resp?.action || {}),
+          status: "REJECTED",
+          errorMessage: "",
+        }));
+        return resp;
+      } catch (err) {
+        handleApiError(err);
+        const errMsg =
+          localeRef.current === "zh-TW"
+            ? err?.localizedMessage || err?.message
+            : err?.message || err?.localizedMessage;
+        updateActionInState(actionId, (prev) => ({
+          ...prev,
+          errorMessage: errMsg || "Action rejection failed",
+        }));
+        return null;
+      } finally {
+        setProcessingActionId(null);
+      }
+    },
+    [handleApiError, processingActionId, updateActionInState],
+  );
+
+  const undoFormFill = useCallback(
+    async (actionId) => {
+      const undoRes = undoLastFill(actionId);
+      if (!undoRes.undone) return undoRes;
+
+      setActiveFillActionId(null);
+      updateActionInState(actionId, (prev) => ({
+        ...prev,
+        status: "UNDONE",
+      }));
+      refreshPageContext(currentRoute);
+
+      try {
+        await digitalEmployeeClient.reportFormAction(
+          actionId,
+          {
+            status: "UNDONE",
+            route: undoRes.route || currentRoute,
+            fields: undoRes.fields,
+          },
+          localeRef.current,
+        );
+      } catch {
+        // Non-fatal: DOM/React values are already reverted
+      }
+      return undoRes;
+    },
+    [currentRoute, refreshPageContext, updateActionInState],
+  );
+
+  const markNotificationRead = useCallback(
+    async (notificationId) => {
+      try {
+        await digitalEmployeeClient.markNotificationRead(
+          notificationId,
+          localeRef.current,
+        );
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n.id === notificationId ? { ...n, is_read: true } : n,
+          ),
+        );
+        setUnreadCount((c) => Math.max(0, c - 1));
+      } catch (err) {
+        handleApiError(err);
+      }
+    },
+    [handleApiError],
+  );
+
+  const downloadExport = useCallback(async (exportToken, format = "csv") => {
+    return digitalEmployeeClient.downloadExport(
+      exportToken,
+      format,
+      localeRef.current,
+    );
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      isAuthenticated,
+      locale,
+      setLocale,
+      toggleLocale,
+      t,
+      isOpen,
+      setIsOpen,
+      toggleOpen,
+      isWide,
+      toggleWide,
+      activeTab,
+      setActiveTab,
+      isOffline,
+      health,
+      agentContext,
+      retryConnection,
+      conversationId,
+      messages,
+      isSending,
+      sendMessage,
+      startNewChat,
+      pageContext,
+      refreshPageContext,
+      notifications,
+      unreadCount,
+      highestUnreadSeverity,
+      streamMode,
+      refreshNotifications,
+      markNotificationRead,
+      schedules,
+      refreshSchedules,
+      webhooks,
+      refreshWebhooks,
+      auditLogs,
+      auditScope,
+      refreshAuditLogs,
+      standalonePendingAction,
+      setStandalonePendingAction,
+      processingActionId,
+      activeFillActionId,
+      confirmPendingAction,
+      rejectPendingAction,
+      undoFormFill,
+      downloadExport,
+    }),
+    [
+      isAuthenticated,
+      locale,
+      setLocale,
+      toggleLocale,
+      t,
+      isOpen,
+      toggleOpen,
+      isWide,
+      toggleWide,
+      activeTab,
+      isOffline,
+      health,
+      agentContext,
+      retryConnection,
+      conversationId,
+      messages,
+      isSending,
+      sendMessage,
+      startNewChat,
+      pageContext,
+      refreshPageContext,
+      notifications,
+      unreadCount,
+      highestUnreadSeverity,
+      streamMode,
+      refreshNotifications,
+      markNotificationRead,
+      schedules,
+      refreshSchedules,
+      webhooks,
+      refreshWebhooks,
+      auditLogs,
+      auditScope,
+      refreshAuditLogs,
+      standalonePendingAction,
+      processingActionId,
+      activeFillActionId,
+      confirmPendingAction,
+      rejectPendingAction,
+      undoFormFill,
+      downloadExport,
+    ],
+  );
+
+  return (
+    <DigitalEmployeeContext.Provider value={value}>
+      {children}
+    </DigitalEmployeeContext.Provider>
+  );
+}
+
+export function useDigitalEmployee() {
+  const ctx = useContext(DigitalEmployeeContext);
+  if (!ctx) {
+    throw new Error(
+      "useDigitalEmployee must be used inside a DigitalEmployeeProvider",
+    );
+  }
+  return ctx;
+}
+
+/**
+ * Allows any OpenELIS React form page to register explicit getFields / setFieldValue
+ * handlers with FormActionBridge (Option B) while preserving No Auto-Submit guarantees.
+ */
+export function useDigitalEmployeeFormBridge(key, adapter) {
+  const adapterRef = useRef(adapter);
+  useEffect(() => {
+    adapterRef.current = adapter;
+  }, [adapter]);
+
+  useEffect(() => {
+    if (!key) return undefined;
+    const unregister = registerFormAdapter(key, {
+      get route() {
+        return adapterRef.current?.route;
+      },
+      getFields: () =>
+        typeof adapterRef.current?.getFields === "function"
+          ? adapterRef.current.getFields()
+          : [],
+      setFieldValue: (fieldId, value) =>
+        typeof adapterRef.current?.setFieldValue === "function"
+          ? adapterRef.current.setFieldValue(fieldId, value)
+          : false,
+    });
+    return unregister;
+  }, [key]);
+}
+
+export default DigitalEmployeeContext;
