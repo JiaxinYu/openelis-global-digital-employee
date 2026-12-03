@@ -1,0 +1,103 @@
+# =============================================================================
+# OpenELIS Global Digital Employee — Docker Compose Extension
+# Compatible with OpenELIS Global 2 Light Mode (`docker-compose.yml`).
+#
+# Usage (Standard / Mock or Cloud LLM):
+#   docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+#       --env-file .env --env-file .env.digital-employee up -d
+#
+# Usage (On-Premises Local LLM with Ollama):
+#   docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+#       --env-file .env --env-file .env.digital-employee --profile local-llm up -d
+# =============================================================================
+
+services:
+  oe.openelis.org:
+    environment:
+      - DIGITAL_EMPLOYEE_ENABLED=${DIGITAL_EMPLOYEE_ENABLED:-true}
+      - DIGITAL_EMPLOYEE_URL=${DIGITAL_EMPLOYEE_URL:-http://digital-employee-api:8000}
+      - DIGITAL_EMPLOYEE_BRIDGE_SECRET=${DIGITAL_EMPLOYEE_BRIDGE_SECRET:-${BRIDGE_SHARED_SECRET:-dev-only-bridge-secret-change-in-production}}
+
+  digital-employee-migrate:
+    container_name: openelisglobal-digital-employee-migrate
+    build:
+      context: ./services/digital-employee
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db.openelis.org:
+        condition: service_healthy
+    networks:
+      - default
+    command: ["python", "-m", "app.db.migrate"]
+    environment:
+      - ADMIN_DATABASE_URL=${ADMIN_DATABASE_URL:-postgresql://clinlims:${OE_DB_PASSWORD:-clinlims}@db.openelis.org:5432/clinlims}
+      - OE_AGENT_RO_PASSWORD=${OE_AGENT_RO_PASSWORD:-oe_agent_ro_change_me}
+      - OE_AGENT_APP_PASSWORD=${OE_AGENT_APP_PASSWORD:-oe_agent_app_change_me}
+
+  digital-employee-api:
+    container_name: openelisglobal-digital-employee
+    build:
+      context: ./services/digital-employee
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db.openelis.org:
+        condition: service_healthy
+      digital-employee-migrate:
+        condition: service_completed_successfully
+    networks:
+      - default
+    ports:
+      - "${DIGITAL_EMPLOYEE_PORT:-8090}:8000"
+    environment:
+      - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:-dev-only-bridge-secret-change-in-production}
+      - BRIDGE_MAX_SKEW_SECONDS=${BRIDGE_MAX_SKEW_SECONDS:-30}
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD:-oe_agent_app_change_me}@db.openelis.org:5432/clinlims}
+      - CLINLIMS_RO_DATABASE_URL=${CLINLIMS_RO_DATABASE_URL:-postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD:-oe_agent_ro_change_me}@db.openelis.org:5432/clinlims}
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - LLM_MODEL=${LLM_MODEL:-mock-v1}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - DEPLOYMENT_PRIVACY_MODE=${DEPLOYMENT_PRIVACY_MODE:-dev_hybrid}
+      - SQL_STATEMENT_TIMEOUT_MS=${SQL_STATEMENT_TIMEOUT_MS:-10000}
+      - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
+      - HITL_ACTION_TTL_SECONDS=${HITL_ACTION_TTL_SECONDS:-300}
+      - ENABLE_SCHEDULER=${ENABLE_SCHEDULER:-true}
+      - DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE:-UTC}
+      - MIN_SCHEDULE_INTERVAL_MINUTES=${MIN_SCHEDULE_INTERVAL_MINUTES:-5}
+      - WEBHOOK_ENCRYPTION_KEY=${WEBHOOK_ENCRYPTION_KEY:-}
+      - WEBHOOK_ALLOW_HTTP_ALLOWLIST=${WEBHOOK_ALLOW_HTTP_ALLOWLIST:-}
+      - WEBHOOK_ALLOW_INTERNAL_ALLOWLIST=${WEBHOOK_ALLOW_INTERNAL_ALLOWLIST:-}
+      - WEBHOOK_RETRY_BACKOFF_SECONDS=${WEBHOOK_RETRY_BACKOFF_SECONDS:-5,30,120}
+      - EXPORT_DIR=/var/lib/oe-de-exports
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - digital-employee-exports:/var/lib/oe-de-exports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  ollama:
+    container_name: openelisglobal-ollama
+    image: ollama/ollama:latest
+    profiles: ["local-llm", "ollama"]
+    restart: unless-stopped
+    networks:
+      - default
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  digital-employee-exports:
+  ollama-models:
