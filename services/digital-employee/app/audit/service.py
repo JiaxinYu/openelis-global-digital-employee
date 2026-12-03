@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import Select, desc, select
+from sqlalchemy.orm import Session
+
+from app.core.auth import AgentUserContext
+from app.core.privacy import scrub_sensitive_data
+from app.db.models import AuditLog, new_uuid, utcnow
+
+
+def record_audit_log(
+    db: Session,
+    *,
+    user_id: str,
+    login_name: str,
+    user_roles: List[str],
+    action_type: str,
+    tier: int,
+    outcome: str,
+    tool_name: Optional[str] = None,
+    input_summary: Optional[Dict[str, Any]] = None,
+    confirmation_action_id: Optional[str] = None,
+    error_code: Optional[str] = None,
+    duration_ms: int = 0,
+    client_ip: Optional[str] = None,
+    commit: bool = True,
+) -> AuditLog:
+    """Append-only insert into agent_meta.audit_logs. Never updates or deletes."""
+    safe_summary = scrub_sensitive_data(input_summary or {})
+    entry = AuditLog(
+        id=new_uuid(),
+        timestamp=utcnow(),
+        user_id=user_id,
+        login_name=login_name,
+        user_roles=list(user_roles),
+        action_type=action_type,
+        tier=tier,
+        tool_name=tool_name,
+        input_summary=safe_summary if isinstance(safe_summary, dict) else {"value": safe_summary},
+        confirmation_action_id=confirmation_action_id,
+        outcome=outcome,
+        error_code=error_code,
+        duration_ms=max(0, int(duration_ms)),
+        client_ip=client_ip,
+    )
+    db.add(entry)
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    return entry
+
+
+def query_audit_logs(
+    db: Session,
+    user_ctx: AgentUserContext,
+    *,
+    filter_user_id: Optional[str] = None,
+    action_type: Optional[str] = None,
+    outcome: Optional[str] = None,
+    from_ts: Optional[datetime] = None,
+    to_ts: Optional[datetime] = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Query audit logs scoped strictly by OpenELIS RBAC (FR-007.3)."""
+    stmt: Select[tuple[AuditLog]] = select(AuditLog)
+
+    if user_ctx.can_view_all_audit_logs():
+        if filter_user_id:
+            stmt = stmt.where(AuditLog.user_id == filter_user_id)
+    else:
+        # Non-Global Administrator users may ONLY view their own audit logs
+        stmt = stmt.where(AuditLog.user_id == user_ctx.user_id)
+
+    if action_type:
+        stmt = stmt.where(AuditLog.action_type == action_type)
+    if outcome:
+        stmt = stmt.where(AuditLog.outcome == outcome)
+    if from_ts:
+        stmt = stmt.where(AuditLog.timestamp >= from_ts)
+    if to_ts:
+        stmt = stmt.where(AuditLog.timestamp <= to_ts)
+
+    safe_limit = max(1, min(int(limit), 500))
+    safe_offset = max(0, int(offset))
+    stmt = stmt.order_by(desc(AuditLog.timestamp)).offset(safe_offset).limit(safe_limit)
+
+    rows = db.execute(stmt).scalars().all()
+    return [serialize_audit_log(r) for r in rows]
+
+
+def serialize_audit_log(row: AuditLog) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
+        "user_id": row.user_id,
+        "login_name": row.login_name,
+        "user_roles": row.user_roles or [],
+        "action_type": row.action_type,
+        "tier": row.tier,
+        "tool_name": row.tool_name,
+        "input_summary": row.input_summary or {},
+        "confirmation_action_id": row.confirmation_action_id,
+        "outcome": row.outcome,
+        "error_code": row.error_code,
+        "duration_ms": row.duration_ms,
+        "client_ip": row.client_ip,
+    }

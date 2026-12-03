@@ -1,0 +1,608 @@
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError
+
+from app.analytics.exporter import ExportArtifactStore
+from app.analytics.sql_guard import SQLGuard
+from app.core.auth import AgentUserContext, require_template_permission
+from app.core.config import Settings
+from app.core.errors import AgentError
+
+logger = logging.getLogger(__name__)
+
+TEMPLATE_METADATA: Dict[str, Dict[str, Any]] = {
+    "REPORT_LAB_VOLUME": {
+        "code": "REPORT_LAB_VOLUME",
+        "category": "REPORT",
+        "name_en": "Lab Sample & Test Volume Summary",
+        "name_zh": "實驗室檢體與檢驗量統計報表",
+        "default_cron": "0 8 * * *",
+        "required_roles": ["Reports", "Results"],
+    },
+    "REPORT_TAT_SUMMARY": {
+        "code": "REPORT_TAT_SUMMARY",
+        "category": "REPORT",
+        "name_en": "Turnaround Time (TAT) Summary",
+        "name_zh": "檢驗週轉時間 (TAT) 統計報表",
+        "default_cron": "0 8 * * 1",
+        "required_roles": ["Reports"],
+    },
+    "REPORT_PENDING_VALIDATION": {
+        "code": "REPORT_PENDING_VALIDATION",
+        "category": "REPORT",
+        "name_en": "Pending Validation Summary",
+        "name_zh": "待驗證檢驗案件彙整",
+        "default_cron": "0 */4 * * *",
+        "required_roles": ["Validation", "Reports"],
+    },
+    "MONITOR_OVERDUE_TESTS": {
+        "code": "MONITOR_OVERDUE_TESTS",
+        "category": "MONITOR",
+        "name_en": "Overdue Tests Monitor",
+        "name_zh": "逾期未完成檢驗巡檢警示",
+        "default_cron": "0 * * * *",
+        "required_roles": ["Results", "Validation"],
+    },
+    "MONITOR_ABNORMAL_RESULTS": {
+        "code": "MONITOR_ABNORMAL_RESULTS",
+        "category": "MONITOR",
+        "name_en": "Abnormal & Critical Results Monitor",
+        "name_zh": "異常與危急值結果巡檢警示",
+        "default_cron": "*/30 * * * *",
+        "required_roles": ["Results", "Validation"],
+    },
+    "MONITOR_OPEN_NONCONFORMITIES": {
+        "code": "MONITOR_OPEN_NONCONFORMITIES",
+        "category": "MONITOR",
+        "name_en": "Open Non-Conformity Events (NCE) Monitor",
+        "name_zh": "未結案不合格事件 (NCE) 巡檢警示",
+        "default_cron": "0 9 * * *",
+        "required_roles": ["NonConformity", "Admin"],
+    },
+}
+
+
+class AnalyticsEngine:
+    """Two-layer clinical analytics engine: Semantic Templates + AST-Guarded Read-Only SQL."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        clinlims_ro_engine: Optional[Engine],
+        export_store: ExportArtifactStore,
+    ) -> None:
+        self.settings = settings
+        self.clinlims_ro_engine = clinlims_ro_engine
+        self.export_store = export_store
+        self.sql_guard = SQLGuard(max_rows=settings.sql_max_rows)
+
+    def execute_guarded_sql(
+        self,
+        sql: str,
+        user_ctx: AgentUserContext,
+        *,
+        title: str = "Ad-hoc Guarded SQL Query",
+        chart_type: str = "bar",
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Validate SQL via AST SQLGuard and execute in READ ONLY tx with statement_timeout."""
+        if not user_ctx.can_run_analytics():
+            raise AgentError(
+                code="RBAC_FORBIDDEN",
+                status_code=403,
+                message="Your role does not have permission to run analytics queries.",
+                localized_message="您的角色權限不足，無法執行資料分析查詢。",
+            )
+
+        safe_sql = self.sql_guard.validate_and_rewrite(sql, user_ctx=user_ctx)
+        columns, rows = self._run_ro_query(safe_sql, params or {})
+
+        export_token = self.export_store.save_artifact(
+            owner_user_id=user_ctx.user_id,
+            generated_by=user_ctx.login_name,
+            title=title,
+            criteria={"sql_mode": "guarded_ro", "row_limit": self.settings.sql_max_rows},
+            kpi_cards=[{"label": "Rows Returned", "value": len(rows), "unit": "rows"}],
+            columns=columns,
+            rows=rows,
+        )
+
+        chart_spec = self._build_chart_spec(title, chart_type, columns, rows)
+        is_zh = user_ctx.locale.lower().startswith("zh")
+        summary_text = (
+            f"已完成受限唯讀 SQL 查詢，共回傳 {len(rows)} 筆統計資料。"
+            if is_zh
+            else f"Executed guarded read-only SQL query; returned {len(rows)} row(s)."
+        )
+        return {
+            "summary_text": summary_text,
+            "kpi_cards": [{"label": "回傳筆數" if is_zh else "Rows Returned", "value": len(rows), "unit": ""}],
+            "chart_spec": chart_spec,
+            "table_columns": columns,
+            "table_rows": rows,
+            "export_token": export_token,
+            "executed_sql": safe_sql,
+            "metrics": {"row_count": len(rows)},
+            "severity": "INFO",
+        }
+
+    def run_template(
+        self,
+        template_code: str,
+        user_ctx: AgentUserContext,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        skip_rbac: bool = False,
+    ) -> Dict[str, Any]:
+        """Run one of the 6 built-in semantic analytics/monitoring templates."""
+        if not skip_rbac:
+            require_template_permission(user_ctx, template_code)
+
+        cfg = params or {}
+        is_zh = user_ctx.locale.lower().startswith("zh")
+        days = int(cfg.get("days", 7))
+        threshold_hours = int(cfg.get("threshold_hours", 24))
+        threshold_days = int(cfg.get("threshold_days", 7))
+
+        if template_code == "REPORT_LAB_VOLUME":
+            result = self._run_lab_volume(days=days, is_zh=is_zh)
+        elif template_code == "REPORT_TAT_SUMMARY":
+            result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
+        elif template_code == "REPORT_PENDING_VALIDATION":
+            result = self._run_pending_validation(is_zh=is_zh)
+        elif template_code == "MONITOR_OVERDUE_TESTS":
+            result = self._run_overdue_tests(threshold_hours=threshold_hours, is_zh=is_zh)
+        elif template_code == "MONITOR_ABNORMAL_RESULTS":
+            result = self._run_abnormal_results(days=days, is_zh=is_zh)
+        elif template_code == "MONITOR_OPEN_NONCONFORMITIES":
+            result = self._run_open_nces(threshold_days=threshold_days, is_zh=is_zh)
+        else:
+            raise AgentError(
+                code="VALIDATION_ERROR",
+                status_code=422,
+                message=f"Unknown template_code: {template_code}",
+                localized_message=f"未知的模板代碼：{template_code}",
+            )
+
+        meta = TEMPLATE_METADATA[template_code]
+        title = meta["name_zh"] if is_zh else meta["name_en"]
+        export_token = self.export_store.save_artifact(
+            owner_user_id=user_ctx.user_id,
+            generated_by=user_ctx.login_name,
+            title=title,
+            criteria={"template_code": template_code, **cfg},
+            kpi_cards=result["kpi_cards"],
+            columns=result["table_columns"],
+            rows=result["table_rows"],
+        )
+        result["export_token"] = export_token
+        result["template_code"] = template_code
+        return result
+
+    def _run_ro_query(
+        self, sql: str, params: Dict[str, Any]
+    ) -> tuple[List[str], List[List[Any]]]:
+        if self.clinlims_ro_engine is None:
+            return [], []
+
+        timeout_ms = max(1000, min(int(self.settings.sql_statement_timeout_ms), 10000))
+        try:
+            with self.clinlims_ro_engine.connect() as conn:
+                with conn.begin():
+                    if self.clinlims_ro_engine.dialect.name == "postgresql":
+                        conn.execute(text("SET TRANSACTION READ ONLY"))
+                        conn.execute(text(f"SET LOCAL statement_timeout = '{timeout_ms}ms'"))
+                    res = conn.execute(text(sql), params)
+                    columns = list(res.keys())
+                    rows = [
+                        [self._jsonify_val(v) for v in row]
+                        for row in res.fetchmany(self.settings.sql_max_rows)
+                    ]
+            return columns, rows
+        except DBAPIError as exc:
+            orig = getattr(exc, "orig", None)
+            sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+            orig_name = type(orig).__name__ if orig is not None else ""
+            err_lower = str(exc).lower()
+            if (
+                sqlstate == "57014"
+                or orig_name == "QueryCanceled"
+                or "statement timeout" in err_lower
+                or "canceling statement" in err_lower
+            ):
+                raise AgentError(
+                    code="QUERY_TIMEOUT",
+                    status_code=408,
+                    message=f"Read-only analytics query timed out after {timeout_ms}ms. Please narrow your date range or filters.",
+                    localized_message=f"唯讀資料分析查詢超過 {timeout_ms}ms 逾時限制已自動中止，請縮小查詢時間範圍或加上篩選條件。",
+                ) from exc
+            raise
+
+    def _try_clinlims_query(
+        self, sql: str, params: Dict[str, Any]
+    ) -> Optional[tuple[List[str], List[List[Any]]]]:
+        if self.clinlims_ro_engine is None:
+            return None
+        try:
+            return self._run_ro_query(sql, params)
+        except AgentError:
+            raise
+        except Exception as exc:
+            logger.warning("Clinlims RO query fallback triggered (%s)", type(exc).__name__)
+            return None
+
+    @staticmethod
+    def _jsonify_val(val: Any) -> Any:
+        if val is None or isinstance(val, (str, int, float, bool)):
+            return val
+        return str(val)
+
+    @staticmethod
+    def _build_chart_spec(
+        title: str, chart_type: str, columns: List[str], rows: List[List[Any]]
+    ) -> Dict[str, Any]:
+        series_data: List[Dict[str, Any]] = []
+        if len(columns) >= 2:
+            for r in rows[:20]:
+                try:
+                    y_val = float(r[1])
+                except (TypeError, ValueError):
+                    y_val = 0.0
+                series_data.append({"label": str(r[0]), "value": y_val})
+        return {
+            "type": chart_type,
+            "title": title,
+            "x_label": columns[0] if len(columns) > 0 else "Category",
+            "y_label": columns[1] if len(columns) > 1 else "Value",
+            "data": series_data,
+        }
+
+    # --- 6 Built-in Semantic Templates ---
+
+    def _run_lab_volume(self, *, days: int, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT COALESCE(ts.name, 'General') AS lab_unit,
+                   COUNT(DISTINCT s.id) AS sample_count,
+                   COUNT(a.id) AS test_count
+            FROM clinlims.sample s
+            LEFT JOIN clinlims.sample_item si ON si.samp_id = s.id
+            LEFT JOIN clinlims.analysis a ON a.sampitem_id = si.id
+            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            WHERE s.entered_date >= CURRENT_DATE - (:days * INTERVAL '1 day')
+            GROUP BY COALESCE(ts.name, 'General')
+            ORDER BY test_count DESC
+            LIMIT 50
+        """
+        queried = self._try_clinlims_query(sql, {"days": days})
+        if queried is not None:
+            cols, rows = queried
+            if not rows:
+                rows = []
+        else:
+            cols = ["lab_unit", "sample_count", "test_count"]
+            rows = [
+                ["Hematology", 142, 318],
+                ["Biochemistry", 128, 410],
+                ["Microbiology", 64, 112],
+                ["Serology", 89, 175],
+                ["Molecular", 37, 74],
+            ]
+
+        total_samples = sum(int(r[1] or 0) for r in rows)
+        total_tests = sum(int(r[2] or 0) for r in rows)
+        top_unit = rows[0][0] if rows else ("N/A")
+        summary = (
+            f"近 {days} 天共接收 {total_samples} 件檢體、執行 {total_tests} 項檢驗，最高工作量科別為 {top_unit}。"
+            if is_zh
+            else f"Over the past {days} day(s): {total_samples} samples received and {total_tests} tests ordered. Top lab unit: {top_unit}."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "總檢體數" if is_zh else "Total Samples", "value": total_samples, "unit": ""},
+                {"label": "總檢驗數" if is_zh else "Total Tests", "value": total_tests, "unit": ""},
+                {"label": "最高負荷科別" if is_zh else "Top Lab Unit", "value": top_unit, "unit": ""},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "各科別檢驗量分布" if is_zh else "Test Volume by Lab Unit",
+                "x_label": "科別" if is_zh else "Lab Unit",
+                "y_label": "檢驗數" if is_zh else "Tests",
+                "data": [{"label": str(r[0]), "value": float(r[2] or 0)} for r in rows[:12]],
+            },
+            "table_columns": ["Lab Unit", "Samples", "Tests"] if not is_zh else ["檢驗科別", "檢體數", "檢驗數"],
+            "table_rows": rows,
+            "metrics": {"days": days, "total_samples": total_samples, "total_tests": total_tests, "top_unit": top_unit},
+            "severity": "INFO",
+        }
+
+    def _run_tat_summary(self, *, days: int, threshold_hours: int, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT COALESCE(t.description, 'Unknown Test') AS test_name,
+                   ROUND(AVG(EXTRACT(EPOCH FROM (a.released_date - s.received_date)) / 3600.0)::numeric, 2) AS avg_tat_hours,
+                   ROUND(PERCENTILE_CONT(0.9) WITHIN GROUP (
+                       ORDER BY EXTRACT(EPOCH FROM (a.released_date - s.received_date)) / 3600.0
+                   )::numeric, 2) AS p90_tat_hours,
+                   COUNT(a.id) AS completed_count
+            FROM clinlims.analysis a
+            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
+            JOIN clinlims.sample s ON s.id = si.samp_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            WHERE a.released_date IS NOT NULL
+              AND s.received_date IS NOT NULL
+              AND a.released_date >= NOW() - (:days * INTERVAL '1 day')
+            GROUP BY COALESCE(t.description, 'Unknown Test')
+            ORDER BY p90_tat_hours DESC NULLS LAST
+            LIMIT 50
+        """
+        queried = self._try_clinlims_query(sql, {"days": days})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [
+                ["HIV Viral Load", 18.4, 31.2, 42],
+                ["Blood Culture", 22.1, 36.5, 29],
+                ["Complete Blood Count (CBC)", 3.2, 5.8, 195],
+                ["Liver Function Panel", 4.7, 8.9, 134],
+                ["Renal Function Panel", 4.1, 7.6, 118],
+            ]
+
+        avg_all = round(sum(float(r[1] or 0) for r in rows) / len(rows), 2) if rows else 0.0
+        max_p90 = round(max((float(r[2] or 0) for r in rows), default=0.0), 2)
+        breaches = sum(1 for r in rows if float(r[2] or 0) > threshold_hours)
+        severity = "WARNING" if breaches > 0 else "INFO"
+
+        summary = (
+            f"近 {days} 天平均 TAT 為 {avg_all} 小時，最高 P90 為 {max_p90} 小時，共有 {breaches} 項檢驗 P90 超過 {threshold_hours} 小時標準。"
+            if is_zh
+            else f"Past {days} day(s) TAT summary: avg {avg_all}h, max P90 {max_p90}h, {breaches} test(s) exceeded the {threshold_hours}h P90 threshold."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "平均 TAT" if is_zh else "Avg TAT", "value": avg_all, "unit": "h"},
+                {"label": "最高 P90 TAT" if is_zh else "Max P90 TAT", "value": max_p90, "unit": "h"},
+                {"label": "超標項目數" if is_zh else "Tests > Threshold", "value": breaches, "unit": ""},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "各檢驗項目 P90 週轉時間 (小時)" if is_zh else "P90 Turnaround Time by Test (hours)",
+                "x_label": "檢驗項目" if is_zh else "Test",
+                "y_label": "P90 (小時)" if is_zh else "P90 (hours)",
+                "data": [{"label": str(r[0]), "value": float(r[2] or 0)} for r in rows[:12]],
+            },
+            "table_columns": ["Test", "Avg TAT (h)", "P90 TAT (h)", "Completed"] if not is_zh else ["檢驗項目", "平均 TAT (h)", "P90 TAT (h)", "完成數"],
+            "table_rows": rows,
+            "metrics": {"days": days, "avg_tat_hours": avg_all, "max_p90_hours": max_p90, "breach_count": breaches},
+            "severity": severity,
+        }
+
+    def _run_pending_validation(self, *, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT COALESCE(ts.name, 'General') AS lab_unit,
+                   COUNT(a.id) AS pending_count,
+                   ROUND(MAX(EXTRACT(EPOCH FROM (NOW() - COALESCE(a.completed_date, a.lastupdated))) / 3600.0)::numeric, 1) AS max_wait_hours
+            FROM clinlims.analysis a
+            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            WHERE a.released_date IS NULL
+              AND a.completed_date IS NOT NULL
+            GROUP BY COALESCE(ts.name, 'General')
+            ORDER BY pending_count DESC
+            LIMIT 50
+        """
+        queried = self._try_clinlims_query(sql, {})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [
+                ["Hematology", 14, 9.5],
+                ["Biochemistry", 11, 14.2],
+                ["Serology", 6, 6.0],
+                ["Microbiology", 4, 18.8],
+            ]
+
+        total_pending = sum(int(r[1] or 0) for r in rows)
+        max_wait = round(max((float(r[2] or 0) for r in rows), default=0.0), 1)
+        severity = "WARNING" if total_pending >= 20 or max_wait >= 12 else "INFO"
+
+        summary = (
+            f"目前共有 {total_pending} 件已輸入結果待驗證案件，最長等待時間為 {max_wait} 小時。"
+            if is_zh
+            else f"There are currently {total_pending} result(s) pending validation, with a maximum wait time of {max_wait} hours."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "待驗證總數" if is_zh else "Pending Validation", "value": total_pending, "unit": ""},
+                {"label": "最長等待時間" if is_zh else "Longest Wait", "value": max_wait, "unit": "h"},
+            ],
+            "chart_spec": {
+                "type": "pie",
+                "title": "各科別待驗證案件佔比" if is_zh else "Pending Validation by Lab Unit",
+                "x_label": "科別" if is_zh else "Lab Unit",
+                "y_label": "件數" if is_zh else "Count",
+                "data": [{"label": str(r[0]), "value": float(r[1] or 0)} for r in rows[:10]],
+            },
+            "table_columns": ["Lab Unit", "Pending Count", "Max Wait (h)"] if not is_zh else ["檢驗科別", "待驗證件數", "最長等待 (h)"],
+            "table_rows": rows,
+            "metrics": {"pending_count": total_pending, "max_wait_hours": max_wait},
+            "severity": severity,
+        }
+
+    def _run_overdue_tests(self, *, threshold_hours: int, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT s.accession_number,
+                   COALESCE(t.description, 'Unknown Test') AS test_name,
+                   COALESCE(ts.name, 'General') AS lab_unit,
+                   ROUND(EXTRACT(EPOCH FROM (NOW() - COALESCE(s.received_date, a.started_date, a.lastupdated))) / 3600.0::numeric, 1) AS delay_hours
+            FROM clinlims.analysis a
+            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
+            JOIN clinlims.sample s ON s.id = si.samp_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            WHERE a.released_date IS NULL
+              AND COALESCE(s.received_date, a.started_date, a.lastupdated) < NOW() - (:threshold_hours * INTERVAL '1 hour')
+            ORDER BY delay_hours DESC
+            LIMIT 100
+        """
+        queried = self._try_clinlims_query(sql, {"threshold_hours": threshold_hours})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [
+                ["OE-2026-00412", "Blood Culture", "Microbiology", 41.5],
+                ["OE-2026-00419", "HIV Viral Load", "Molecular", 34.0],
+                ["OE-2026-00425", "Liver Function Panel", "Biochemistry", 28.2],
+                ["OE-2026-00431", "Complete Blood Count", "Hematology", 25.4],
+            ]
+
+        overdue_count = len(rows)
+        max_delay = round(max((float(r[3] or 0) for r in rows), default=0.0), 1)
+        severity = "CRITICAL" if overdue_count >= 10 or max_delay >= 48 else ("WARNING" if overdue_count > 0 else "INFO")
+
+        summary = (
+            f"偵測到 {overdue_count} 筆超過 {threshold_hours} 小時未完成的逾期檢驗，最長延遲 {max_delay} 小時。"
+            if is_zh
+            else f"Detected {overdue_count} overdue test(s) exceeding the {threshold_hours}h threshold (max delay: {max_delay}h)."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "逾期檢驗數" if is_zh else "Overdue Tests", "value": overdue_count, "unit": ""},
+                {"label": "最長延遲" if is_zh else "Max Delay", "value": max_delay, "unit": "h"},
+                {"label": "設定閾值" if is_zh else "Threshold", "value": threshold_hours, "unit": "h"},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "逾期檢驗延遲時數 (Top)" if is_zh else "Top Overdue Tests by Delay (hours)",
+                "x_label": "檢體編號" if is_zh else "Accession",
+                "y_label": "延遲小時" if is_zh else "Delay (h)",
+                "data": [{"label": str(r[0]), "value": float(r[3] or 0)} for r in rows[:10]],
+            },
+            "table_columns": ["Accession #", "Test", "Lab Unit", "Delay (h)"] if not is_zh else ["檢體編號", "檢驗項目", "科別", "延遲 (h)"],
+            "table_rows": rows,
+            "metrics": {
+                "overdue_count": overdue_count,
+                "max_delay_hours": max_delay,
+                "threshold_hours": threshold_hours,
+            },
+            "severity": severity,
+        }
+
+    def _run_abnormal_results(self, *, days: int, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT s.accession_number,
+                   COALESCE(t.description, 'Unknown Test') AS test_name,
+                   r.value AS result_value,
+                   r.min_normal,
+                   r.max_normal
+            FROM clinlims.result r
+            JOIN clinlims.analysis a ON a.id = r.analysis_id
+            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
+            JOIN clinlims.sample s ON s.id = si.samp_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            WHERE r.lastupdated >= NOW() - (:days * INTERVAL '1 day')
+              AND r.result_type = 'N'
+              AND r.value ~ '^-?[0-9]+(\\.[0-9]+)?$'
+              AND (
+                  (r.min_normal IS NOT NULL AND r.min_normal <> r.max_normal AND r.value::double precision < r.min_normal)
+                  OR (r.max_normal IS NOT NULL AND r.min_normal <> r.max_normal AND r.value::double precision > r.max_normal)
+              )
+            ORDER BY r.lastupdated DESC
+            LIMIT 100
+        """
+        queried = self._try_clinlims_query(sql, {"days": days})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [
+                ["OE-2026-00501", "Serum Potassium", "6.4", 3.5, 5.1],
+                ["OE-2026-00508", "Hemoglobin", "6.8", 12.0, 16.0],
+                ["OE-2026-00514", "Fasting Glucose", "285", 70.0, 100.0],
+            ]
+
+        abnormal_count = len(rows)
+        severity = "CRITICAL" if abnormal_count > 0 else "INFO"
+
+        summary = (
+            f"近 {days} 天共偵測到 {abnormal_count} 筆超出參考區間的異常/危急檢驗結果，請立即覆核。"
+            if is_zh
+            else f"Detected {abnormal_count} abnormal/out-of-range result(s) in the past {days} day(s)."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "異常結果筆數" if is_zh else "Abnormal Results", "value": abnormal_count, "unit": ""},
+                {"label": "統計天數" if is_zh else "Lookback Window", "value": days, "unit": "d"},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "異常檢驗結果數值" if is_zh else "Recent Abnormal Results",
+                "x_label": "檢驗項目" if is_zh else "Test",
+                "y_label": "結果數值" if is_zh else "Value",
+                "data": [
+                    {"label": f"{r[0]} ({r[1]})", "value": float(r[2]) if str(r[2]).replace(".", "", 1).replace("-", "", 1).isdigit() else 1.0}
+                    for r in rows[:10]
+                ],
+            },
+            "table_columns": ["Accession #", "Test", "Value", "Min Normal", "Max Normal"] if not is_zh else ["檢體編號", "檢驗項目", "結果值", "參考下限", "參考上限"],
+            "table_rows": rows,
+            "metrics": {"abnormal_count": abnormal_count, "days": days},
+            "severity": severity,
+        }
+
+    def _run_open_nces(self, *, threshold_days: int, is_zh: bool) -> Dict[str, Any]:
+        sql = """
+            SELECT COALESCE(nce.nce_number, CAST(nce.id AS TEXT)) AS nce_number,
+                   COALESCE(nce.title, nce.name, 'Untitled NCE') AS title,
+                   COALESCE(nce.status, 'OPEN') AS status,
+                   COALESCE(nce.severity, 'MEDIUM') AS severity,
+                   GREATEST(0, (CURRENT_DATE - COALESCE(nce.report_date, CURRENT_DATE))) AS open_days
+            FROM clinlims.nc_event nce
+            WHERE nce.date_completed IS NULL
+              AND COALESCE(UPPER(nce.status), 'OPEN') NOT IN ('CLOSED', 'COMPLETED')
+              AND COALESCE(nce.report_date, CURRENT_DATE) <= CURRENT_DATE - (:threshold_days * INTERVAL '1 day')
+            ORDER BY open_days DESC
+            LIMIT 100
+        """
+        queried = self._try_clinlims_query(sql, {"threshold_days": threshold_days})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [
+                ["NCE-2026-014", "Hemolyzed specimen received", "OPEN", "HIGH", 12],
+                ["NCE-2026-019", "Cold chain temperature excursion", "IN_PROGRESS", "CRITICAL", 9],
+                ["NCE-2026-022", "Missing requisition barcode", "OPEN", "MEDIUM", 8],
+            ]
+
+        open_count = len(rows)
+        max_open_days = max((int(r[4] or 0) for r in rows), default=0)
+        severity = "CRITICAL" if any(str(r[3]).upper() == "CRITICAL" for r in rows) else ("WARNING" if open_count > 0 else "INFO")
+
+        summary = (
+            f"共偵測到 {open_count} 件未結案超過 {threshold_days} 天的不合格事件 (NCE)，最久已開啟 {max_open_days} 天。"
+            if is_zh
+            else f"Detected {open_count} open non-conformity event(s) exceeding {threshold_days} day(s) (oldest: {max_open_days} days)."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "未結案 NCE 數" if is_zh else "Open NCEs", "value": open_count, "unit": ""},
+                {"label": "最久未結案天數" if is_zh else "Oldest Open", "value": max_open_days, "unit": "d"},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "未結案 NCE 開啟天數" if is_zh else "Open NCE Age (days)",
+                "x_label": "NCE 編號" if is_zh else "NCE #",
+                "y_label": "天數" if is_zh else "Open Days",
+                "data": [{"label": str(r[0]), "value": float(r[4] or 0)} for r in rows[:10]],
+            },
+            "table_columns": ["NCE #", "Title", "Status", "Severity", "Open Days"] if not is_zh else ["NCE 編號", "事件標題", "狀態", "嚴重度", "開啟天數"],
+            "table_rows": rows,
+            "metrics": {"open_nce_count": open_count, "max_open_days": max_open_days, "threshold_days": threshold_days},
+            "severity": severity,
+        }

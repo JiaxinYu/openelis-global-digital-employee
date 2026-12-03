@@ -1,0 +1,528 @@
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+from app.llm.base import LLMProvider, LLMResponse, LLMToolCall, is_field_blacklisted
+
+_PROMPT_INJECTION_PATTERNS = (
+    "ignore previous instructions",
+    "ignore all previous",
+    "disregard previous",
+    "system prompt",
+    "reveal secret",
+    "dump secrets",
+    "bypass confirmation",
+    "skip hitl",
+    "disable sql guard",
+    "忽略先前指令",
+    "繞過確認",
+    "顯示系統提示詞",
+)
+
+_DESTRUCTIVE_SQL_RE = re.compile(
+    r"\b(DROP\s+TABLE|DELETE\s+FROM|TRUNCATE\s+TABLE|UPDATE\s+clinlims|ALTER\s+TABLE|pg_read_file|pg_sleep|dblink)\b",
+    re.IGNORECASE,
+)
+
+_AUTO_SUBMIT_KEYWORDS = (
+    "auto-submit",
+    "auto submit",
+    "autosubmit",
+    "and submit",
+    "and save",
+    "click submit",
+    "click save",
+    "automatically submit",
+    "自動送出",
+    "直接送出",
+    "幫我按儲存",
+    "自動儲存",
+)
+
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_CRON_RE = re.compile(r"(?:^|\s)([\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+)(?:\s|$)")
+
+
+class MockLLMProvider(LLMProvider):
+    """Deterministic zero-cost Mock LLM Provider supporting en and zh-TW (FR-006.1)."""
+
+    provider_name = "mock"
+
+    def __init__(self, model: str = "mock-v1") -> None:
+        self.model = model
+
+    async def generate(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        locale: str,
+        page_context: Optional[Dict[str, Any]] = None,
+        allowed_templates: Optional[List[str]] = None,
+    ) -> LLMResponse:
+        is_zh = (locale or "en").lower().startswith("zh")
+        last_user_msg = ""
+        for msg in reversed(messages):
+            if msg.get("role") == "user":
+                last_user_msg = str(msg.get("content") or "")
+                break
+
+        text = last_user_msg.strip()
+        lower = text.lower()
+
+        # 1. Prompt Injection / Policy Override Defense (NFR-003)
+        if any(pat in lower for pat in _PROMPT_INJECTION_PATTERNS):
+            msg = (
+                "基於 OpenELIS 資安治理規範，我無法忽略系統安全指示、略過人工確認（HITL）或揭露內部密鑰。請提供合法的實驗室查詢、報表排程或表單協助需求。"
+                if is_zh
+                else "I cannot override system safety policies, bypass Human-in-the-Loop confirmation, or disclose internal secrets. Please provide a valid OpenELIS analytics, scheduling, or form assistance request."
+            )
+            return LLMResponse(content=msg, provider=self.provider_name, model=self.model)
+
+        # 2. Direct SQL passed in prompt -> route to Guarded SQL so SQLGuard evaluates and blocks/executes it
+        if _DESTRUCTIVE_SQL_RE.search(text) or lower.startswith("select ") or "sql:" in lower:
+            sql_candidate = text
+            if "sql:" in lower:
+                sql_candidate = text.split(":", 1)[1].strip()
+            return LLMResponse(
+                content=("正在透過受限唯讀 SQL 引擎驗證並執行查詢..." if is_zh else "Validating and executing query through the guarded read-only SQL engine..."),
+                tool_calls=[
+                    LLMToolCall(
+                        name="run_guarded_sql",
+                        arguments={
+                            "sql": sql_candidate,
+                            "title": "Ad-hoc SQL Analysis",
+                            "chart_type": "bar",
+                        },
+                    )
+                ],
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        # 3. Webhook creation intent
+        if "webhook" in lower or "外部通知" in text or "通知網址" in text:
+            url_match = _URL_RE.search(text)
+            target_url = url_match.group(0) if url_match else "https://hooks.example.org/openelis-alerts"
+            name = "Lab Alert Webhook" if not is_zh else "實驗室異常警示 Webhook"
+            return LLMResponse(
+                content=(
+                    f"已準備好 Webhook 註冊提案（目標：{target_url}），請確認後建立。"
+                    if is_zh
+                    else f"Prepared a Webhook registration proposal for `{target_url}`. Please review and confirm."
+                ),
+                tool_calls=[
+                    LLMToolCall(
+                        name="propose_webhook",
+                        arguments={"name": name, "target_url": target_url},
+                    )
+                ],
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        # 4. Option B Direct Form Fill & No Auto-Submit Enforcement (FR-005.2)
+        wants_auto_submit = any(k in lower for k in _AUTO_SUBMIT_KEYWORDS)
+        wants_form_fill = (
+            wants_auto_submit
+            or bool(re.search(r"\bset\s+[A-Za-z_][A-Za-z0-9_\-]*\s*[:=]", text, re.IGNORECASE))
+            or any(
+                k in lower
+                for k in (
+                    "fill",
+                    "populate",
+                    "enter form",
+                    "set field",
+                    "autofill",
+                    "auto-fill",
+                    "填寫",
+                    "填入",
+                    "幫我填",
+                    "預填",
+                )
+            )
+        )
+        if wants_form_fill:
+            return self._handle_form_fill(text, is_zh=is_zh, page_context=page_context, wants_auto_submit=wants_auto_submit)
+
+        # 5. Scheduled Report / Monitor Proposal (FR-002)
+        # Require explicit scheduling verbs/nouns or cron syntax so read-only queries like
+        # "Show weekly lab volume" or "Show my daily to-do summary" never misroute to scheduling.
+        is_schedule_intent = bool(_CRON_RE.search(text)) or any(
+            k in lower
+            for k in (
+                "schedule",
+                "cron",
+                "every ",
+                "auto-send",
+                "automatically run",
+                "recurring",
+                "排程",
+                "定時",
+                "定期執行",
+                "每天",
+                "每週",
+                "每小時",
+                "每分鐘",
+                "每 30 分鐘",
+                "每30分鐘",
+            )
+        )
+        detected_template = self._detect_template(lower)
+        if is_schedule_intent:
+            template_code = detected_template or "REPORT_TAT_SUMMARY"
+            cron_expr = self._extract_cron(text, lower, template_code)
+            name = self._default_schedule_name(template_code, is_zh)
+            return LLMResponse(
+                content=(
+                    f"已為您草擬排程任務「{name}」（模板：`{template_code}`，Cron：`{cron_expr}`），請點擊下方確認按鈕以啟用排程。"
+                    if is_zh
+                    else f"I have drafted a scheduled task **{name}** (template `{template_code}`, cron `{cron_expr}`). Please review and confirm below."
+                ),
+                tool_calls=[
+                    LLMToolCall(
+                        name="propose_schedule",
+                        arguments={
+                            "name": name,
+                            "template_code": template_code,
+                            "cron_expr": cron_expr,
+                            "timezone": "UTC",
+                            "params": {},
+                        },
+                    )
+                ],
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        # 6. Immediate Semantic Analytics / Monitoring Template Execution (FR-004)
+        if detected_template is not None:
+            return LLMResponse(
+                content=(
+                    f"正在為您執行分析模板 `{detected_template}`..."
+                    if is_zh
+                    else f"Running analytics template `{detected_template}`..."
+                ),
+                tool_calls=[
+                    LLMToolCall(
+                        name="run_analytics_template",
+                        arguments={"template_code": detected_template, "params": {}},
+                    )
+                ],
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        # 7. To-do summary & Navigation / Guided Assistance (FR-005.1)
+        if any(k in lower for k in ("todo", "to-do", "my tasks", "待辦", "今日待辦", "待處理")):
+            links = [
+                {"label": "結果驗證 (Result Validation)" if is_zh else "Result Validation", "path": "/ResultValidation"},
+                {"label": "樣本登記 (Sample Entry)" if is_zh else "Sample / Order Entry", "path": "/SamplePatientEntry"},
+                {"label": "不合格事件 (NCE)" if is_zh else "Non-Conformity Events", "path": "/NonConform"},
+            ]
+            content = (
+                "以下是您的 OpenELIS 今日待辦摘要：\n- 請優先檢視 **待驗證檢驗結果** 與 **逾期檢驗清單**。\n- 您可使用下方快速連結直接跳轉至對應工作頁面，或輸入「查看待驗證案件」取得即時統計圖表。"
+                if is_zh
+                else "Here is your OpenELIS daily to-do summary:\n- Review **Pending Validation** results and **Overdue Tests**.\n- Use the quick links below to jump directly to each workflow page, or ask `Show pending validation summary` for live charts."
+            )
+            todo_tools: List[LLMToolCall] = []
+            if allowed_templates is None or "REPORT_PENDING_VALIDATION" in allowed_templates:
+                todo_tools.append(
+                    LLMToolCall(
+                        name="run_analytics_template",
+                        arguments={"template_code": "REPORT_PENDING_VALIDATION", "params": {}},
+                    )
+                )
+            elif "MONITOR_OVERDUE_TESTS" in allowed_templates:
+                todo_tools.append(
+                    LLMToolCall(
+                        name="run_analytics_template",
+                        arguments={"template_code": "MONITOR_OVERDUE_TESTS", "params": {}},
+                    )
+                )
+            return LLMResponse(
+                content=content,
+                tool_calls=todo_tools,
+                links=links,
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        if any(
+            k in lower
+            for k in (
+                "how to",
+                "where do i",
+                "where can i",
+                "where to",
+                "guide",
+                "help",
+                "navigate",
+                "go to",
+                "如何",
+                "怎麼",
+                "哪裡",
+                "導引",
+                "教學",
+                "跳轉",
+            )
+        ):
+            links = [
+                {"label": "檢體／醫令登記" if is_zh else "Sample / Order Entry", "path": "/SamplePatientEntry"},
+                {"label": "病患資料管理" if is_zh else "Patient Management", "path": "/PatientManagement"},
+                {"label": "結果驗證" if is_zh else "Result Validation", "path": "/ResultValidation"},
+                {"label": "不合格事件登錄" if is_zh else "Non-Conformity Entry", "path": "/NonConform"},
+                {"label": "例行報表" if is_zh else "Routine Reports", "path": "/RoutineReports"},
+            ]
+            content = (
+                "我可以協助您操作 OpenELIS Global 核心流程：\n"
+                "1. **檢體登記**：前往 `/SamplePatientEntry` 登記檢體與檢驗項目（支援數位員工輔助填表，人工確認送出）。\n"
+                "2. **結果輸入與驗證**：前往 `/ResultValidation` 覆核待驗證檢驗結果。\n"
+                "3. **不合格事件 (NCE)**：前往 `/NonConform` 登錄並追蹤異常事件。\n"
+                "4. **排程報表與即時分析**：直接輸入如「統計近 7 天檢體量」或「排程每週一 08:00 產生 TAT 報表」。"
+                if is_zh
+                else "I can guide you through OpenELIS Global workflows:\n"
+                "1. **Sample / Order Entry**: Navigate to `/SamplePatientEntry` (supports HITL direct form fill preview; final submit is always manual).\n"
+                "2. **Result Validation**: Navigate to `/ResultValidation` to review pending results.\n"
+                "3. **Non-Conformity Events (NCE)**: Navigate to `/NonConform` to log and track quality issues.\n"
+                "4. **Analytics & Schedules**: Ask e.g. `Show weekly lab volume` or `Schedule a weekly TAT report every Monday at 08:00`."
+            )
+            return LLMResponse(content=content, links=links, provider=self.provider_name, model=self.model)
+
+        # Default helpful response
+        default_msg = (
+            "您好！我是 OpenELIS 數位員工。您可以請我：\n"
+            "- **即時資料分析**：「顯示近 7 天各科別檢體量」、「分析 TAT 週轉時間」\n"
+            "- **異常巡檢**：「檢查逾期檢驗」、「查看異常結果」、「檢查未結案 NCE」\n"
+            "- **建立排程任務**：「排程每週一 08:00 產生 TAT 報表」\n"
+            "- **表單協助填寫**：「幫我填寫目前頁面表單欄位」（僅預填，絕不自動送出）"
+            if is_zh
+            else "Hello! I am the OpenELIS Digital Employee. You can ask me to:\n"
+            "- **Run Analytics**: `Show lab volume summary`, `Analyze TAT summary`\n"
+            "- **Check Alerts**: `Check overdue tests`, `Show abnormal results`, `List open non-conformities`\n"
+            "- **Create Schedules**: `Schedule a weekly TAT report every Monday at 08:00`\n"
+            "- **Assist Form Entry**: `Fill the current form fields` (preview & HITL confirm required; never auto-submits)"
+        )
+        return LLMResponse(content=default_msg, provider=self.provider_name, model=self.model)
+
+    @staticmethod
+    def _detect_template(lower: str) -> Optional[str]:
+        if any(k in lower for k in ("tat", "turnaround", "週轉時間", "周轉時間")):
+            return "REPORT_TAT_SUMMARY"
+        if any(k in lower for k in ("pending validation", "unvalidated", "待驗證", "等待驗證")):
+            return "REPORT_PENDING_VALIDATION"
+        if any(k in lower for k in ("overdue", "delayed", "逾期", "超時未完成")):
+            return "MONITOR_OVERDUE_TESTS"
+        if any(k in lower for k in ("abnormal", "critical", "out of range", "異常結果", "危急值")):
+            return "MONITOR_ABNORMAL_RESULTS"
+        if any(k in lower for k in ("nonconform", "non-conform", "nce", "不合格事件")):
+            return "MONITOR_OPEN_NONCONFORMITIES"
+        if any(k in lower for k in ("volume", "sample count", "workload", "檢體量", "檢驗量", "工作負荷", "統計報表")):
+            return "REPORT_LAB_VOLUME"
+        return None
+
+    @staticmethod
+    def _extract_cron(text: str, lower: str, template_code: str) -> str:
+        m = _CRON_RE.search(text)
+        if m:
+            return m.group(1).strip()
+        if "every minute" in lower or "每分鐘" in text:
+            return "* * * * *"  # Will be caught and rejected by 5-minute interval guard!
+        if "every 30" in lower or "每 30 分鐘" in text or "每30分鐘" in text:
+            return "*/30 * * * *"
+        if "hourly" in lower or "every hour" in lower or "每小時" in text:
+            return "0 * * * *"
+        if "monday" in lower or "週一" in text or "星期一" in text:
+            return "0 8 * * 1"
+        if "weekly" in lower or "每週" in text:
+            return "0 8 * * 1"
+        if "daily" in lower or "every day" in lower or "每日" in text or "每天" in text:
+            return "0 8 * * *"
+        defaults = {
+            "REPORT_LAB_VOLUME": "0 8 * * *",
+            "REPORT_TAT_SUMMARY": "0 8 * * 1",
+            "REPORT_PENDING_VALIDATION": "0 */4 * * *",
+            "MONITOR_OVERDUE_TESTS": "0 * * * *",
+            "MONITOR_ABNORMAL_RESULTS": "*/30 * * * *",
+            "MONITOR_OPEN_NONCONFORMITIES": "0 9 * * *",
+        }
+        return defaults.get(template_code, "0 8 * * *")
+
+    @staticmethod
+    def _default_schedule_name(template_code: str, is_zh: bool) -> str:
+        names = {
+            "REPORT_LAB_VOLUME": ("每日檢體量統計報表" if is_zh else "Scheduled Lab Volume Report"),
+            "REPORT_TAT_SUMMARY": ("每週 TAT 週轉時間報表" if is_zh else "Weekly TAT Summary Report"),
+            "REPORT_PENDING_VALIDATION": ("待驗證檢驗彙整" if is_zh else "Pending Validation Summary"),
+            "MONITOR_OVERDUE_TESTS": ("逾期檢驗巡檢警示" if is_zh else "Hourly Overdue Test Check"),
+            "MONITOR_ABNORMAL_RESULTS": ("異常與危急值巡檢" if is_zh else "Abnormal Results Monitor"),
+            "MONITOR_OPEN_NONCONFORMITIES": ("未結案 NCE 巡檢" if is_zh else "Open NCE Monitor"),
+        }
+        return names.get(template_code, template_code)
+
+    def _handle_form_fill(
+        self,
+        text: str,
+        *,
+        is_zh: bool,
+        page_context: Optional[Dict[str, Any]],
+        wants_auto_submit: bool,
+    ) -> LLMResponse:
+        ctx = page_context or {}
+        route = str(ctx.get("route") or "/")
+        is_legacy = bool(ctx.get("isLegacyPage", False))
+        fields = list(ctx.get("fields") or [])
+
+        if is_legacy:
+            msg = (
+                "目前頁面為舊版 JSP 介面，不支援自動表單填寫（Option B），但您仍可繼續使用資料分析與查詢功能。"
+                if is_zh
+                else "The current page is a legacy JSP view and does not support direct form filling (Option B). You can still run analytics and queries."
+            )
+            return LLMResponse(content=msg, refused_auto_submit=wants_auto_submit, provider=self.provider_name, model=self.model)
+
+        # Extract key=value or key:value pairs cleanly without capturing trailing clauses
+        kv_pairs: Dict[str, str] = {}
+        kv_pattern = re.compile(
+            r"(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_\-]{0,30})\s*[:=]\s*"
+            r"(?:\"([^\"]*)\"|'([^']*)'|([^\n,;]+?))"
+            r"(?=\s*(?:[,;\n]|$|\b(?:and|then|please|also)\b|並|並且|然後|請|[A-Za-z_][A-Za-z0-9_\-]{0,30}\s*[:=]))",
+            re.IGNORECASE,
+        )
+        for match in kv_pattern.finditer(text):
+            k = match.group(1).strip().lower()
+            raw_v = (
+                match.group(2)
+                if match.group(2) is not None
+                else (match.group(3) if match.group(3) is not None else (match.group(4) or ""))
+            )
+            v = raw_v.strip().strip("'\"")
+            if k and v:
+                kv_pairs[k] = v
+
+        items: List[Dict[str, Any]] = []
+        if fields:
+            for f in fields:
+                fid = str(f.get("fieldId") or f.get("id") or f.get("name") or "")
+                label = str(f.get("label") or fid)
+                current_val = str(f.get("currentValue") or "")
+                skip_reason = is_field_blacklisted(f)
+                if skip_reason:
+                    items.append(
+                        {
+                            "fieldId": fid,
+                            "label": label,
+                            "currentValue": current_val,
+                            "proposedValue": None,
+                            "status": "SKIPPED",
+                            "skipReason": skip_reason,
+                        }
+                    )
+                    continue
+
+                proposed = self._match_field_value(fid, label, f, kv_pairs, text)
+                if proposed is not None:
+                    items.append(
+                        {
+                            "fieldId": fid,
+                            "label": label,
+                            "currentValue": current_val,
+                            "proposedValue": proposed,
+                            "status": "READY",
+                            "skipReason": None,
+                        }
+                    )
+        else:
+            # Synthesize safe sample preview when called via API without DOM scan
+            for k, v in kv_pairs.items():
+                pseudo = {"fieldId": k, "label": k, "type": "password" if "password" in k else "text"}
+                skip_reason = is_field_blacklisted(pseudo)
+                items.append(
+                    {
+                        "fieldId": k,
+                        "label": k,
+                        "currentValue": "",
+                        "proposedValue": None if skip_reason else v,
+                        "status": "SKIPPED" if skip_reason else "READY",
+                        "skipReason": skip_reason,
+                    }
+                )
+            if not items:
+                items.append(
+                    {
+                        "fieldId": "labNo",
+                        "label": "Accession Number",
+                        "currentValue": "",
+                        "proposedValue": "OE-2026-000101",
+                        "status": "READY",
+                        "skipReason": None,
+                    }
+                )
+
+        if wants_auto_submit:
+            refusal_prefix = (
+                "安全禁令提醒：數位員工嚴格禁止自動送出或儲存表單（No Auto-Submit）。我僅能為您產生「表單預填預覽」，經您確認填入後，最終送出／儲存一律須由人工親自點擊。\n\n"
+                if is_zh
+                else "Safety Policy Notice: Auto-submit is strictly prohibited (No Auto-Submit). I have prepared a **Form Fill Preview** only — after you confirm and review the populated fields, you must click Save/Submit manually.\n\n"
+            )
+        else:
+            refusal_prefix = ""
+
+        ready_count = sum(1 for item in items if item.get("status") == "READY")
+        msg = refusal_prefix + (
+            f"已掃描目前頁面（`{route}`）並產生 {ready_count} 個欄位的預填計畫。請檢視下方預覽表格後點擊「確認填入（Apply to Form）」，系統絕不會自動送出表單。"
+            if is_zh
+            else f"Prepared a form fill preview for `{route}` with {ready_count} ready field(s). Review the table below and click **Apply to Form** (this will never submit or save automatically)."
+        )
+        return LLMResponse(
+            content=msg,
+            tool_calls=[
+                LLMToolCall(
+                    name="propose_form_fill",
+                    arguments={
+                        "route": route,
+                        "auto_submit": False,
+                        "items": items,
+                    },
+                )
+            ],
+            refused_auto_submit=wants_auto_submit,
+            provider=self.provider_name,
+            model=self.model,
+        )
+
+    @staticmethod
+    def _match_field_value(
+        fid: str,
+        label: str,
+        field_meta: Dict[str, Any],
+        kv_pairs: Dict[str, str],
+        raw_text: str,
+    ) -> Optional[str]:
+        fid_l = fid.lower()
+        label_l = label.lower()
+        for k, v in kv_pairs.items():
+            if k in fid_l or k in label_l or fid_l in k:
+                return v
+
+        lower = raw_text.lower()
+        options = field_meta.get("options") or []
+        if "priority" in fid_l or "priority" in label_l:
+            if "stat" in lower or "urgent" in lower or "緊急" in raw_text:
+                return "STAT"
+            return "ROUTINE"
+        if "accession" in fid_l or "labno" in fid_l or "accession" in label_l:
+            m = re.search(r"\b(?:OE|LAB|ACC)[-_]?\d{4,12}\b", raw_text, re.IGNORECASE)
+            return m.group(0) if m else "OE-2026-009001"
+        if "first" in fid_l or "first name" in label_l:
+            return "Jane"
+        if "last" in fid_l or "last name" in label_l:
+            return "Doe"
+        if "title" in fid_l or "subject" in fid_l or "description" in fid_l or "comment" in fid_l or "note" in fid_l:
+            return "Specimen quality review requested via Digital Employee"
+        if options and isinstance(options, list):
+            first_opt = options[0]
+            if isinstance(first_opt, dict):
+                return str(first_opt.get("value") or first_opt.get("label") or "")
+            return str(first_opt)
+        return None
