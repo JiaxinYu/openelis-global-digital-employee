@@ -82,8 +82,8 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             sec_id[r[1]] = r[0]
         next_sec = nid("test_section")
         test_id = {}
-        for r in c.execute(text("SELECT id,name FROM clinlims.test")):
-            test_id[r[1]] = r[0]
+        for r in c.execute(text("SELECT id,name,description FROM clinlims.test")):
+            test_id[(r[1], r[2])] = r[0]  # 以 (代碼, 描述) 辨識，避免誤用 QA seed 的同名項目（如 K＝Serum Potassium）
         next_test = nid("test")
         for row in parsed.accepted:
             s = _section_of(row["test"])
@@ -93,10 +93,10 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
                 sec_id[s] = next_sec
                 next_sec += 1
             code = row["test"]
-            if code not in test_id:
+            if (code, _name_of(code)) not in test_id:
                 c.execute(text("INSERT INTO clinlims.test(id,name,description,test_section_id,is_active) VALUES(:i,:c,:d,:s,'Y')"),
                           {"i": next_test, "c": code, "d": _name_of(code), "s": sec_id[s]})
-                test_id[code] = next_test
+                test_id[(code, _name_of(code))] = next_test
                 next_test += 1
         samp_id, item_id, ana_id, res_id = nid("sample"), nid("sample_item"), nid("analysis"), nid("result")
         sample_ids = {}
@@ -115,7 +115,7 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             an = _shift(row["analyzed"], delta)
             rp = _shift(row["reported"], delta)
             started = (received + (an - received) / 2) if an else None
-            anas.append(dict(i=ana_id, si=iid, t=test_id[row["test"]], s=sec_id[_section_of(row["test"])], st=started,
+            anas.append(dict(i=ana_id, si=iid, t=test_id[(row["test"], _name_of(row["test"]))], s=sec_id[_section_of(row["test"])], st=started,
                              c=an, r=rp, lu=rp or an or received))
             if row["value"] is not None:
                 micro = row["test"] in CULT
