@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from conftest import read_jsonl
+from simlib import read_jsonl
 
 
 def _csum(b: bytes) -> str:

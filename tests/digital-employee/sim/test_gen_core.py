@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import read_jsonl
+from simlib import read_jsonl
 from labsim.catalog import ALL_CODES, CATEGORIES
 
 

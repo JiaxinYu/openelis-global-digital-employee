@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import Engine, text
@@ -13,6 +14,11 @@ from app.core.config import Settings
 from app.core.errors import AgentError
 
 logger = logging.getLogger(__name__)
+
+# G1：記錄本次模板執行的資料來源。"db"＝真實 clinlims 查詢成功；"demo_fallback"＝查詢失敗／無引擎而改用寫死示範資料。
+_DATA_SOURCE: ContextVar[str] = ContextVar("de_data_source", default="db")
+DEMO_BANNER_EN = "[DEMO DATA - live database query unavailable] "
+DEMO_BANNER_ZH = "[示範資料 - 資料庫查詢失敗，非真實資料] "
 
 TEMPLATE_METADATA: Dict[str, Dict[str, Any]] = {
     "REPORT_LAB_VOLUME": {
@@ -143,6 +149,7 @@ class AnalyticsEngine:
             require_template_permission(user_ctx, template_code)
 
         cfg = params or {}
+        _DATA_SOURCE.set("db")
         is_zh = user_ctx.locale.lower().startswith("zh")
         days = int(cfg.get("days", 7))
         threshold_hours = int(cfg.get("threshold_hours", 24))
@@ -167,6 +174,12 @@ class AnalyticsEngine:
                 message=f"Unknown template_code: {template_code}",
                 localized_message=f"未知的模板代碼：{template_code}",
             )
+
+        data_source = _DATA_SOURCE.get()
+        result["data_source"] = data_source
+        result["metrics"]["data_source"] = data_source
+        if data_source != "db":
+            result["summary_text"] = (DEMO_BANNER_ZH if is_zh else DEMO_BANNER_EN) + result["summary_text"]
 
         meta = TEMPLATE_METADATA[template_code]
         title = meta["name_zh"] if is_zh else meta["name_en"]
@@ -226,6 +239,7 @@ class AnalyticsEngine:
         self, sql: str, params: Dict[str, Any]
     ) -> Optional[tuple[List[str], List[List[Any]]]]:
         if self.clinlims_ro_engine is None:
+            _DATA_SOURCE.set("demo_fallback")
             return None
         try:
             return self._run_ro_query(sql, params)
@@ -233,6 +247,7 @@ class AnalyticsEngine:
             raise
         except Exception as exc:
             logger.warning("Clinlims RO query fallback triggered (%s)", type(exc).__name__)
+            _DATA_SOURCE.set("demo_fallback")
             return None
 
     @staticmethod
