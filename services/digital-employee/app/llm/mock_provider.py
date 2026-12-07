@@ -311,6 +311,17 @@ class MockLLMProvider(LLMProvider):
             )
             return LLMResponse(content=content, links=links, provider=self.provider_name, model=self.model)
 
+        # 「STAT 結果」篩選目前沒有對應的唯讀模板：明確說明不支援並列出可用選項（不誤路由、不虛構資料）
+        if _kw(lower, ("stat", "urgent")) and _kw(lower, ("result", "results", "test", "tests", "sample", "samples")):
+            msg = (
+                "目前的語意模板不支援依「STAT／緊急」優先級篩選結果，所以我不會回傳 STAT 專屬數據。可改問：\n"
+                "- 「分析 TAT 週轉時間」（依檢驗項目的週轉統計）\n- 「檢查逾期檢驗」（可指定門檻）\n- 「查看異常結果」"
+                if is_zh
+                else "STAT/urgent-priority filtering is not supported by the available read-only analytics templates, so I will not return STAT-specific figures. You can ask instead:\n"
+                "- `Analyze TAT summary` (turnaround per test)\n- `Check overdue tests` (threshold configurable)\n- `Show abnormal results`"
+            )
+            return LLMResponse(content=msg, provider=self.provider_name, model=self.model)
+
         # Default helpful response
         default_msg = (
             "您好！我是 OpenELIS 數位員工。您可以請我：\n"
@@ -530,7 +541,7 @@ class MockLLMProvider(LLMProvider):
         lower = raw_text.lower()
         options = field_meta.get("options") or []
         if "priority" in fid_l or "priority" in label_l:
-            if "stat" in lower or "urgent" in lower or "緊急" in raw_text:
+            if _kw(lower, ("stat", "urgent")) or "緊急" in raw_text:   # 詞界：'status'/'statistics' 不是 STAT
                 return "STAT"
             return "ROUTINE"
         if "accession" in fid_l or "labno" in fid_l or "accession" in label_l:
