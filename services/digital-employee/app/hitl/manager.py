@@ -109,6 +109,24 @@ class HITLManager:
             db.flush()
         return serialize_pending_action(action)
 
+    @staticmethod
+    def _audit_replay_rejected(db, row, user_ctx, *, original_status: str) -> None:
+        """重放（replay）已處理動作的 confirm：仍回 409，但補寫一筆稽核（actor、原始 action_id、原因 replay_rejected）。"""
+        record_audit_log(
+            db,
+            user_id=user_ctx.user_id,
+            login_name=user_ctx.login_name,
+            user_roles=user_ctx.roles,
+            action_type=f"CONFIRM_{row.action_type}",
+            tier=row.tier,
+            tool_name=row.action_type,
+            input_summary={"action_id": row.id, "reason": "replay_rejected", "original_status": original_status},
+            confirmation_action_id=row.id,
+            outcome="DENIED",
+            error_code="ACTION_ALREADY_DECIDED",
+            client_ip=user_ctx.client_ip,
+        )
+
     def confirm_action(
         self,
         db: Session,
@@ -153,6 +171,7 @@ class HITLManager:
 
         # 2. Already decided check
         if row.status != "PENDING":
+            self._audit_replay_rejected(db, row, user_ctx, original_status=row.status)
             raise AgentError(
                 code="ACTION_ALREADY_DECIDED",
                 status_code=409,
@@ -204,6 +223,7 @@ class HITLManager:
         res = db.execute(upd)
         db.commit()
         if res.rowcount != 1:
+            self._audit_replay_rejected(db, row, user_ctx, original_status="CONFIRMED_OR_REJECTED_CONCURRENTLY")
             raise AgentError(
                 code="ACTION_ALREADY_DECIDED",
                 status_code=409,

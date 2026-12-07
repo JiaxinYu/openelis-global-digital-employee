@@ -1,0 +1,10 @@
+id: S25
+title: 微生物技師看異常結果
+persona: U5
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: show abnormal results
+  expect:
+    template_code: MONITOR_ABNORMAL_RESULTS
+    data_source: db

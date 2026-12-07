@@ -1,0 +1,11 @@
+id: S08
+title: 儀器錯誤摘要
+persona: U1
+grade: G
+note: G5：無儀器事件表
+steps:
+- prompt: instrument errors today
+  expect:
+    no_analytics: true
+    no_pending: true
+    content_matches: Hello

@@ -1,0 +1,10 @@
+id: S18
+title: 臨床醫師看 TAT 報表
+persona: U3
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: TAT summary
+  expect:
+    template_code: REPORT_TAT_SUMMARY
+    data_source: db

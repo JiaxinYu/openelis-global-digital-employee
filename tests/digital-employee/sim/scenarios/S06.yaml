@@ -1,0 +1,16 @@
+id: S06
+title: 報告草稿匯出
+persona: U3
+grade: S
+note: ''
+steps:
+- prompt: Show lab volume summary
+  expect:
+    template_code: REPORT_LAB_VOLUME
+    data_source: db
+- kind: export
+  format: csv
+  startswith: "\uFEFF"
+- kind: export
+  format: pdf
+  startswith: '%PDF-'

@@ -1,0 +1,16 @@
+id: S13
+title: 權限撤銷
+persona: U7
+grade: S
+note: ''
+steps:
+- prompt: Schedule a weekly TAT report every Monday at 08:00
+  expect:
+    pending_action_type: SCHEDULE_CREATE
+- kind: confirm
+  expect:
+    http_status: 200
+- kind: db_revoke
+- kind: trigger
+  expect:
+    schedule_status: PAUSED_AUTH_REVOKED

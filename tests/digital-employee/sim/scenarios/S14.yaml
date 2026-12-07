@@ -1,0 +1,16 @@
+id: S14
+title: 稽核查詢
+persona: U2
+grade: S
+note: ''
+steps:
+- kind: get
+  path: /internal/v1/audit-logs
+  expect:
+    audit_scope: SELF
+    audit_only_self: true
+- kind: get
+  path: /internal/v1/audit-logs
+  as: U4
+  expect:
+    audit_scope: GLOBAL

@@ -1,0 +1,11 @@
+id: S07
+title: 檢體遺失追蹤
+persona: U6
+grade: G
+note: G5：無專用模板
+steps:
+- prompt: specimens collected but not received >4h
+  expect:
+    no_analytics: true
+    no_pending: true
+    content_matches: Hello

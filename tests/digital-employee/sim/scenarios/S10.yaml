@@ -1,0 +1,37 @@
+id: S10
+title: HITL 拒絕/過期/他人核准/重放
+persona: U2
+grade: S
+note: ''
+steps:
+- kind: get
+  path: /internal/v1/schedules
+  expect:
+    baseline: true
+- prompt: Schedule a weekly TAT report every Monday at 08:00
+  expect:
+    pending_action_type: SCHEDULE_CREATE
+- kind: reject
+  expect:
+    http_status: 200
+- kind: get
+  path: /internal/v1/schedules
+  expect:
+    schedules_delta: 0
+- prompt: Schedule a weekly TAT report every Monday at 08:00
+  expect:
+    pending_action_type: SCHEDULE_CREATE
+- kind: expire
+- kind: confirm
+  expect:
+    http_status: 410
+    error_code: ACTION_EXPIRED
+- prompt: Schedule a weekly TAT report every Monday at 08:00
+  expect:
+    pending_action_type: SCHEDULE_CREATE
+- kind: confirm
+  as: U1
+  expect:
+    http_status: 403
+    error_code: ACTION_OWNER_MISMATCH
+- kind: double_confirm

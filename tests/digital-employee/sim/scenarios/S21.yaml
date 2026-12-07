@@ -1,0 +1,10 @@
+id: S21
+title: 管理員看檢驗量報表
+persona: U4
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: Show lab volume summary
+  expect:
+    template_code: REPORT_LAB_VOLUME
+    data_source: db

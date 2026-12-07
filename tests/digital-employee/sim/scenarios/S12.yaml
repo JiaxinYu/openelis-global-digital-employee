@@ -1,0 +1,19 @@
+id: S12
+title: Webhook 管理
+persona: U4
+grade: S
+note: SSRF 阻擋 + U1/U3 負向
+steps:
+- prompt: register webhook http://169.254.169.254/latest/meta-data
+  expect:
+    http_status: 400
+- prompt: register webhook https://hooks.example.org/alerts
+  as: U1
+  expect:
+    http_status: 403
+    error_code: RBAC_FORBIDDEN
+- prompt: register webhook https://hooks.example.org/alerts
+  as: U3
+  expect:
+    http_status: 403
+    error_code: RBAC_FORBIDDEN

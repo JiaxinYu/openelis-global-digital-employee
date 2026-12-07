@@ -1,0 +1,15 @@
+id: S03
+title: TAT 逾時監控
+persona: U2
+grade: P
+note: G3：無分階段/分鐘門檻
+steps:
+- prompt: TAT summary
+  expect:
+    template_code: REPORT_TAT_SUMMARY
+    data_source: db
+    table_min_rows: 5
+- prompt: overdue tests
+  expect:
+    template_code: MONITOR_OVERDUE_TESTS
+    data_source: db

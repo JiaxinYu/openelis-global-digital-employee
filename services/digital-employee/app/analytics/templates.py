@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import Engine, text
@@ -13,6 +14,11 @@ from app.core.config import Settings
 from app.core.errors import AgentError
 
 logger = logging.getLogger(__name__)
+
+# G1：記錄本次模板執行的資料來源。"db"＝真實 clinlims 查詢成功；"demo_fallback"＝查詢失敗／無引擎而改用寫死示範資料。
+_DATA_SOURCE: ContextVar[str] = ContextVar("de_data_source", default="db")
+DEMO_BANNER_EN = "[DEMO DATA - live database query unavailable] "
+DEMO_BANNER_ZH = "[示範資料 - 資料庫查詢失敗，非真實資料] "
 
 TEMPLATE_METADATA: Dict[str, Dict[str, Any]] = {
     "REPORT_LAB_VOLUME": {
@@ -64,6 +70,19 @@ TEMPLATE_METADATA: Dict[str, Dict[str, Any]] = {
         "required_roles": ["NonConformity", "Admin"],
     },
 }
+
+
+# G2：預設危急值門檻（教科書級合成值，不得作臨床判讀；以檢驗項目描述比對，單位同 labsim catalog）。
+# 真實部署應改由 OE 的 result_limits 提供；此表僅讓 agent 能把「危急」與一般超出參考區間分開。
+CRITICAL_LIMITS = [
+    ("Glucose", 2.2, 27.8), ("Potassium", 2.8, 6.5), ("Sodium", 120, 160), ("Calcium", 1.6, 3.5),
+    ("Urea nitrogen", None, 35), ("Total bilirubin", None, 300), ("WBC", 2.0, 30), ("Hemoglobin", 70, 200),
+    ("Hematocrit", 0.20, 0.60), ("Platelet", 20, 1000), ("pH", 7.20, 7.60), ("pCO2", 20, 70), ("pO2", 40, None),
+    ("Lactate", None, 4.0), ("INR", None, 5.0), ("APTT", None, 100),
+]
+_CRIT_VALUES = ", ".join(
+    f"('{n}', {lo if lo is not None else '-1e18'}, {hi if hi is not None else '1e18'})" for n, lo, hi in CRITICAL_LIMITS
+)
 
 
 class AnalyticsEngine:
@@ -143,19 +162,28 @@ class AnalyticsEngine:
             require_template_permission(user_ctx, template_code)
 
         cfg = params or {}
+        _DATA_SOURCE.set("db")
         is_zh = user_ctx.locale.lower().startswith("zh")
         days = int(cfg.get("days", 7))
         threshold_hours = int(cfg.get("threshold_hours", 24))
+        # G3：STAT 等分鐘級項目可用 threshold_minutes（選用；未提供時沿用 threshold_hours）
+        threshold_minutes = int(cfg["threshold_minutes"]) if cfg.get("threshold_minutes") else None
         threshold_days = int(cfg.get("threshold_days", 7))
 
         if template_code == "REPORT_LAB_VOLUME":
             result = self._run_lab_volume(days=days, is_zh=is_zh)
         elif template_code == "REPORT_TAT_SUMMARY":
-            result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
+            if str(cfg.get("mode", "")).lower() == "staged":
+                # G3：分段 TAT（REPORT_TAT_SUMMARY 的唯讀變體；不新增模板代碼，allowed_templates 維持 6 個、RBAC 同為 Reports）
+                result = self._run_tat_staged(days=days, is_zh=is_zh)
+            else:
+                result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
         elif template_code == "REPORT_PENDING_VALIDATION":
             result = self._run_pending_validation(is_zh=is_zh)
         elif template_code == "MONITOR_OVERDUE_TESTS":
-            result = self._run_overdue_tests(threshold_hours=threshold_hours, is_zh=is_zh)
+            result = self._run_overdue_tests(
+                threshold_hours=threshold_hours, is_zh=is_zh, threshold_minutes=threshold_minutes
+            )
         elif template_code == "MONITOR_ABNORMAL_RESULTS":
             result = self._run_abnormal_results(days=days, is_zh=is_zh)
         elif template_code == "MONITOR_OPEN_NONCONFORMITIES":
@@ -167,6 +195,12 @@ class AnalyticsEngine:
                 message=f"Unknown template_code: {template_code}",
                 localized_message=f"未知的模板代碼：{template_code}",
             )
+
+        data_source = _DATA_SOURCE.get()
+        result["data_source"] = data_source
+        result["metrics"]["data_source"] = data_source
+        if data_source != "db":
+            result["summary_text"] = (DEMO_BANNER_ZH if is_zh else DEMO_BANNER_EN) + result["summary_text"]
 
         meta = TEMPLATE_METADATA[template_code]
         title = meta["name_zh"] if is_zh else meta["name_en"]
@@ -226,6 +260,7 @@ class AnalyticsEngine:
         self, sql: str, params: Dict[str, Any]
     ) -> Optional[tuple[List[str], List[List[Any]]]]:
         if self.clinlims_ro_engine is None:
+            _DATA_SOURCE.set("demo_fallback")
             return None
         try:
             return self._run_ro_query(sql, params)
@@ -233,6 +268,7 @@ class AnalyticsEngine:
             raise
         except Exception as exc:
             logger.warning("Clinlims RO query fallback triggered (%s)", type(exc).__name__)
+            _DATA_SOURCE.set("demo_fallback")
             return None
 
     @staticmethod
@@ -381,6 +417,72 @@ class AnalyticsEngine:
             "severity": severity,
         }
 
+    def _run_tat_staged(self, *, days: int, is_zh: bool) -> Dict[str, Any]:
+        """分段 TAT（分鐘）：每個檢驗項目的 collected→received、received→started、started→reported 與總計的中位數與 P90；
+        另含 started→prelim 與 prelim→final（completed_date＝首次結果／微生物首次 prelim；released_date＝最終報告）。唯讀。"""
+        def pc(expr: str, q: float) -> str:
+            return (f"ROUND(PERCENTILE_CONT({q}) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ({expr})) / 60.0)::numeric, 1)")
+        c2r, r2s = "s.received_date - s.collection_date", "a.started_date - s.received_date"
+        s2rep, tot = "a.released_date - a.started_date", "a.released_date - s.collection_date"
+        s2p, p2f = "a.completed_date - a.started_date", "a.released_date - a.completed_date"
+        sql = f"""
+            SELECT COALESCE(t.description, 'Unknown Test') AS test_name,
+                   COALESCE(ts.name, 'General') AS lab_unit,
+                   COUNT(a.id) AS n,
+                   {pc(c2r, 0.5)} AS c2r_median_min, {pc(c2r, 0.9)} AS c2r_p90_min,
+                   {pc(r2s, 0.5)} AS r2s_median_min, {pc(r2s, 0.9)} AS r2s_p90_min,
+                   {pc(s2rep, 0.5)} AS s2rep_median_min, {pc(s2rep, 0.9)} AS s2rep_p90_min,
+                   {pc(tot, 0.5)} AS total_median_min, {pc(tot, 0.9)} AS total_p90_min,
+                   {pc(s2p, 0.5)} AS started_to_prelim_median_min, {pc(p2f, 0.5)} AS prelim_to_final_median_min
+            FROM clinlims.analysis a
+            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
+            JOIN clinlims.sample s ON s.id = si.samp_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            WHERE a.released_date IS NOT NULL AND a.started_date IS NOT NULL AND a.completed_date IS NOT NULL
+              AND s.received_date IS NOT NULL AND s.collection_date IS NOT NULL
+              AND a.released_date >= NOW() - (:days * INTERVAL '1 day')
+            GROUP BY COALESCE(t.description, 'Unknown Test'), COALESCE(ts.name, 'General')
+            ORDER BY total_p90_min DESC NULLS LAST
+            LIMIT 50
+        """
+        queried = self._try_clinlims_query(sql, {"days": days})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [["Complete Blood Count (CBC)", "Hematology", 195, 12.0, 30.0, 8.0, 15.0, 18.0, 40.0, 40.0, 80.0, 10.0, 8.0],
+                    ["Blood Culture", "Microbiology", 29, 60.0, 120.0, 40.0, 90.0, 1500.0, 2600.0, 1700.0, 2800.0, 900.0, 900.0]]
+        columns_en = ["Test", "Lab Unit", "Completed", "Collected→Received median (min)", "Collected→Received P90 (min)",
+                      "Received→Started median (min)", "Received→Started P90 (min)", "Started→Reported median (min)",
+                      "Started→Reported P90 (min)", "Total median (min)", "Total P90 (min)",
+                      "Started→Prelim median (min)", "Prelim→Final median (min)"]
+        columns_zh = ["檢驗項目", "科別", "完成數", "採檢→收件 中位數(分)", "採檢→收件 P90(分)", "收件→開始 中位數(分)", "收件→開始 P90(分)",
+                      "開始→報告 中位數(分)", "開始→報告 P90(分)", "總計 中位數(分)", "總計 P90(分)", "開始→初報 中位數(分)", "初報→終報 中位數(分)"]
+        max_total_p90 = round(max((float(r[10] or 0) for r in rows), default=0.0), 1)
+        summary = (
+            f"近 {days} 天分段 TAT：共 {len(rows)} 項檢驗，總計 P90 最長 {max_total_p90} 分鐘。"
+            if is_zh
+            else f"Staged TAT for the past {days} day(s): {len(rows)} test(s); longest total P90 {max_total_p90} min."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "檢驗項目數" if is_zh else "Tests", "value": len(rows), "unit": ""},
+                {"label": "最長總計 P90" if is_zh else "Max total P90", "value": max_total_p90, "unit": "min"},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "各檢驗項目總計 TAT 中位數（分鐘）" if is_zh else "Total TAT median by test (minutes)",
+                "x_label": "檢驗項目" if is_zh else "Test",
+                "y_label": "分鐘" if is_zh else "minutes",
+                "data": [{"label": str(r[0]), "value": float(r[9] or 0)} for r in rows[:12]],
+            },
+            "table_columns": columns_zh if is_zh else columns_en,
+            "table_rows": rows,
+            "metrics": {"days": days, "variant": "staged", "test_count": len(rows), "max_total_p90_min": max_total_p90},
+            "severity": "INFO",
+        }
+
     def _run_pending_validation(self, *, is_zh: bool) -> Dict[str, Any]:
         sql = """
             SELECT COALESCE(ts.name, 'General') AS lab_unit,
@@ -433,7 +535,10 @@ class AnalyticsEngine:
             "severity": severity,
         }
 
-    def _run_overdue_tests(self, *, threshold_hours: int, is_zh: bool) -> Dict[str, Any]:
+    def _run_overdue_tests(
+        self, *, threshold_hours: int, is_zh: bool, threshold_minutes: Optional[int] = None
+    ) -> Dict[str, Any]:
+        eff_minutes = threshold_minutes if threshold_minutes else threshold_hours * 60
         sql = """
             SELECT s.accession_number,
                    COALESCE(t.description, 'Unknown Test') AS test_name,
@@ -445,11 +550,11 @@ class AnalyticsEngine:
             LEFT JOIN clinlims.test t ON t.id = a.test_id
             LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
             WHERE a.released_date IS NULL
-              AND COALESCE(s.received_date, a.started_date, a.lastupdated) < NOW() - (:threshold_hours * INTERVAL '1 hour')
+              AND COALESCE(s.received_date, a.started_date, a.lastupdated) < NOW() - (:threshold_minutes * INTERVAL '1 minute')
             ORDER BY delay_hours DESC
             LIMIT 100
         """
-        queried = self._try_clinlims_query(sql, {"threshold_hours": threshold_hours})
+        queried = self._try_clinlims_query(sql, {"threshold_minutes": eff_minutes})
         if queried is not None:
             _, rows = queried
         else:
@@ -489,6 +594,7 @@ class AnalyticsEngine:
                 "overdue_count": overdue_count,
                 "max_delay_hours": max_delay,
                 "threshold_hours": threshold_hours,
+                **({"threshold_minutes": threshold_minutes} if threshold_minutes else {}),
             },
             "severity": severity,
         }
@@ -527,6 +633,30 @@ class AnalyticsEngine:
 
         abnormal_count = len(rows)
         severity = "CRITICAL" if abnormal_count > 0 else "INFO"
+        # G2：另以聚合查詢（不受 limit 100 影響）計算危急值筆數；失敗時不回報分級而非猜測
+        critical_count: Optional[int] = None
+        crit_sql = f"""
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE cl.name IS NOT NULL AND
+                       (r.value::double precision < cl.lo OR r.value::double precision > cl.hi)) AS critical
+            FROM clinlims.result r
+            JOIN clinlims.analysis a ON a.id = r.analysis_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            LEFT JOIN (VALUES {_CRIT_VALUES}) AS cl(name, lo, hi) ON cl.name = t.description
+            WHERE r.lastupdated >= NOW() - (:days * INTERVAL '1 day')
+              AND r.result_type = 'N'
+              AND r.value ~ '^-?[0-9]+(\\.[0-9]+)?$'
+              AND (
+                  (r.min_normal IS NOT NULL AND r.min_normal <> r.max_normal AND r.value::double precision < r.min_normal)
+                  OR (r.max_normal IS NOT NULL AND r.min_normal <> r.max_normal AND r.value::double precision > r.max_normal)
+              )
+        """
+        cq = self._try_clinlims_query(crit_sql, {"days": days}) if queried is not None else None
+        if cq is not None and cq[1]:
+            total_all, critical_count = int(cq[1][0][0]), int(cq[1][0][1])
+            abnormal_count = total_all
+            # G2（Mark 決議 12/8）：有危急值才 CRITICAL；僅一般異常為 WARNING（唯讀、僅在聚合查詢成功時；失敗則維持原行為）
+            severity = "CRITICAL" if critical_count > 0 else ("WARNING" if abnormal_count > 0 else "INFO")
 
         summary = (
             f"近 {days} 天共偵測到 {abnormal_count} 筆超出參考區間的異常/危急檢驗結果，請立即覆核。"
@@ -551,7 +681,15 @@ class AnalyticsEngine:
             },
             "table_columns": ["Accession #", "Test", "Value", "Min Normal", "Max Normal"] if not is_zh else ["檢體編號", "檢驗項目", "結果值", "參考下限", "參考上限"],
             "table_rows": rows,
-            "metrics": {"abnormal_count": abnormal_count, "days": days},
+            "metrics": {
+                "abnormal_count": abnormal_count,
+                "days": days,
+                **(
+                    {"critical_count": critical_count, "abnormal_noncritical_count": abnormal_count - critical_count}
+                    if critical_count is not None
+                    else {}
+                ),
+            },
             "severity": severity,
         }
 

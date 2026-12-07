@@ -1,0 +1,10 @@
+id: S15
+title: 微生物 prelim→final 追蹤
+persona: U5
+grade: P
+note: 分不出 prelim 階段；以 released_date IS NULL 近似
+steps:
+- prompt: SELECT COUNT(*) AS pending_final FROM clinlims.analysis a JOIN clinlims.test
+    t ON t.id = a.test_id WHERE a.released_date IS NULL AND t.name LIKE '%CX'
+  expect:
+    table_min_rows: 1

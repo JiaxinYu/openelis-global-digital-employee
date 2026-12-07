@@ -1,0 +1,11 @@
+id: S02
+title: 異常值摘要
+persona: U1
+grade: S
+note: ''
+steps:
+- prompt: abnormal results last 3 days
+  expect:
+    template_code: MONITOR_ABNORMAL_RESULTS
+    data_source: db
+    table_min_rows: 1

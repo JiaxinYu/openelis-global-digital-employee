@@ -1,0 +1,12 @@
+id: S01
+title: 危急值/異常提醒
+persona: U1
+grade: P
+note: G2：目前無危急 vs 異常分級
+steps:
+- prompt: Show abnormal results
+  expect:
+    template_code: MONITOR_ABNORMAL_RESULTS
+    data_source: db
+    table_min_rows: 1
+    severity: CRITICAL

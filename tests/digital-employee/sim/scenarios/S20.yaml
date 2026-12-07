@@ -1,0 +1,10 @@
+id: S20
+title: 臨床醫師看待驗證清單
+persona: U3
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: pending validation
+  expect:
+    template_code: REPORT_PENDING_VALIDATION
+    data_source: db
