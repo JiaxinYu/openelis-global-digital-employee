@@ -1,0 +1,11 @@
+id: S31
+title: U7 看待驗證清單
+persona: U7
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- kind: db_restore
+- prompt: pending validation
+  expect:
+    template_code: REPORT_PENDING_VALIDATION
+    data_source: db

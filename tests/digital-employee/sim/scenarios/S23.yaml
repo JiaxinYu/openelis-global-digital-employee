@@ -1,0 +1,10 @@
+id: S23
+title: 管理員看未結不符合事件
+persona: U4
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: open nonconformities
+  expect:
+    template_code: MONITOR_OPEN_NONCONFORMITIES
+    data_source: db

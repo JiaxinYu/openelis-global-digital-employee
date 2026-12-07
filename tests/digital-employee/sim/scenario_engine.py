@@ -151,6 +151,11 @@ async def run_scenario(ctx: Ctx, scn: dict):
                 c.execute(text("UPDATE clinlims.system_user SET is_active='N' WHERE id=1004"))
             results.append(dict(step=i, kind=kind, ok=True, notes=[]))
             continue
+        elif kind == "db_restore":
+            with ctx.eng.begin() as c:
+                c.execute(text("UPDATE clinlims.system_user SET is_active='Y' WHERE id=1004"))
+            results.append(dict(step=i, kind=kind, ok=True, notes=[]))
+            continue
         elif kind == "trigger":
             res = await ctx.app.state.scheduler.execute_schedule_by_id(ctx.schedule_id, triggered_by="CRON")
             with ctx.eng.connect() as c:

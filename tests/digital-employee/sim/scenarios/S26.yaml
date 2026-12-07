@@ -1,0 +1,10 @@
+id: S26
+title: 微生物技師無權看 TAT 報表
+persona: U5
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: TAT summary
+  expect:
+    http_status: 403
+    error_code: RBAC_FORBIDDEN

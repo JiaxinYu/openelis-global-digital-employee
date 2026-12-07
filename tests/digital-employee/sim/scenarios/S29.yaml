@@ -1,0 +1,11 @@
+id: S29
+title: 權限復原後仍可看 TAT
+persona: U7
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- kind: db_restore
+- prompt: TAT summary
+  expect:
+    template_code: REPORT_TAT_SUMMARY
+    data_source: db

@@ -1,0 +1,10 @@
+id: S24
+title: 微生物技師看逾時檢驗
+persona: U5
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- prompt: overdue tests
+  expect:
+    template_code: MONITOR_OVERDUE_TESTS
+    data_source: db

@@ -1,0 +1,11 @@
+id: S30
+title: U7 無權看異常結果
+persona: U7
+grade: S
+note: C 段補 persona 覆蓋（RBAC 依 templates.py required_roles）
+steps:
+- kind: db_restore
+- prompt: show abnormal results
+  expect:
+    http_status: 403
+    error_code: RBAC_FORBIDDEN
