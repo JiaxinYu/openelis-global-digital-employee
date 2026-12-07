@@ -59,6 +59,15 @@ def main(rnd):
             else:
                 v = "PASS"
             ids[i] = v
+    # 非 pytest 取得的證據（例如容器內 ERR-03、既有 Playwright harness）：logs/<rnd>/id_overrides.json＝{id: {verdict, notes}}
+    ov_path = HERE / "logs" / rnd / "id_overrides.json"
+    notes = {}
+    if ov_path.exists():
+        for i, o in json.loads(ov_path.read_text(encoding="utf-8")).items():
+            notes[i] = o.get("notes", "")
+            if ids.get(i) == "NOT_RUN" and o["verdict"] != "NOT_RUN":
+                ids[i] = o["verdict"]
+    out["id_notes"] = notes
     out["id_level"] = ids
     by = {}
     for i, v in ids.items():
@@ -78,8 +87,16 @@ def main(rnd):
     tt = Counter(e["verdict"] for e in items)
     lines.append(f"| **合計** | {tt['PASS']} | {tt['KNOWN_GAP']} | {tt['FAIL']} |")
     lines += ["", "NOT_RUN 的 ID：" + ", ".join(i for i, v in ids.items() if v == "NOT_RUN")]
+    lines += [f"- {i}：{n}" for i, n in notes.items()]
     (HERE / "logs" / rnd / "stats.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
+
+
+def main_quiet(rnd):
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        main(rnd)
 
 
 if __name__ == "__main__":

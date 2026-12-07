@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--data", required=True)
     ap.add_argument("--delta-seconds", type=float, required=True)
     ap.add_argument("--url", default="http://127.0.0.1:18091")
+    ap.add_argument("--err03", action="store_true", help="SIM-ERR-03：最後停止 oe-agent-sim-api 容器（僅本專案）驗證連線錯誤，再啟動")
     a = ap.parse_args()
     delta = timedelta(seconds=a.delta_seconds)
     log, ok = [], True
@@ -66,6 +67,25 @@ def main():
     check("S05 data_source=db", st == 200 and an["data_source"] == "db", (st, an["data_source"]))
     check("S05 pending == oracle", set(got) == set(exp) and all(abs(got[k][0] - exp[k]["count"]) <= 1 and
           abs(got[k][1] - exp[k]["max_wait"]) <= 0.2 for k in exp), {"sections": sorted(got)})
+    if a.err03:
+        import subprocess
+        import time
+        subprocess.run(["sudo", "docker", "stop", "oe-agent-sim-api"], check=True, capture_output=True)
+        try:
+            try:
+                httpx.get(a.url + "/health", timeout=3)
+                check("ERR-03 stopped agent -> connection error", False, "request unexpectedly succeeded")
+            except httpx.TransportError as exc:   # ConnectError：可由 Bridge/Widget 當作「離線」處理
+                check("ERR-03 stopped agent -> connection error", True, type(exc).__name__)
+        finally:
+            subprocess.run(["sudo", "docker", "start", "oe-agent-sim-api"], check=True, capture_output=True)
+        for _ in range(30):
+            try:
+                if httpx.get(a.url + "/health", timeout=3).status_code == 200:
+                    break
+            except httpx.TransportError:
+                time.sleep(2)
+        check("ERR-03 agent restarted -> healthy", httpx.get(a.url + "/health", timeout=5).status_code == 200, "")
     for row in log:
         print(json.dumps(row, ensure_ascii=False, default=str))
     print("RESULT:", "PASS" if ok else "FAIL")

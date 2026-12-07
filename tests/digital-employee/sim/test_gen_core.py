@@ -21,7 +21,7 @@ def sha(p):
 def test_sim_gen_01_reproducible(tmp_path, sim_out):
     from labsim.generate import generate
     out1, m1 = sim_out
-    m2 = generate(seed=42, profile="small", out_dir=tmp_path / "again")
+    m2 = generate(seed=int(__import__("os").environ.get("SIM_SEED", "42")), profile="small", out_dir=tmp_path / "again")
     assert m1["files"] == m2["files"], "same seed must give identical sha256 for every file"
     assert len(m1["files"]) >= 12
     for rel, digest in m1["files"].items():
@@ -133,7 +133,9 @@ def test_sim_gen_09_abnormal_critical_rates(rows42):
             continue
         abn = sum(1 for r in rs if r["abnormal"]) / len(rs)
         crit = sum(1 for r in rs if r["critical"]) / len(rs)
-        assert abs(abn - t["abn"]) <= 0.03, (code, abn, t["abn"])
+        # T 類修正（R3 seed 43 發現）：固定 ±3pp 對 n≈300 的二項抽樣過緊（σ≈1.7pp）；改為 max(3pp, 3σ)
+        tol = max(0.03, 3 * (t["abn"] * (1 - t["abn"]) / len(rs)) ** 0.5)
+        assert abs(abn - t["abn"]) <= tol, (code, abn, t["abn"], tol)
         assert abs(crit - t["crit_rate"]) <= 0.01 or sum(1 for r in rs if r["critical"]) >= 1, (code, crit)
 
 

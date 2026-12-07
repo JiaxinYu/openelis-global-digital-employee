@@ -1,5 +1,6 @@
 """開發者自測（self-test），不是 QA 驗收。C 段補齊：SIM-GEN-03、SIM-TIME-01/02/03、SIM-ERR-04。"""
 import hashlib
+import os
 import json
 import statistics
 from collections import Counter
@@ -14,6 +15,7 @@ from labsim.ingest.common import tzinfo
 from labsim.oracle import Oracle, _name, _section, percentile_cont
 from labsim.timing import is_night
 
+SEED = int(os.environ.get("SIM_SEED", "42"))
 TEMPLATES = ["REPORT_LAB_VOLUME", "REPORT_TAT_SUMMARY", "REPORT_PENDING_VALIDATION", "MONITOR_OVERDUE_TESTS",
              "MONITOR_ABNORMAL_RESULTS", "MONITOR_OPEN_NONCONFORMITIES"]
 
@@ -34,21 +36,21 @@ def test_sim_gen_03_stream_independence(tmp_path, sim_out):
         return real(seed, name)
     g.stream = with_extra
     try:
-        m = g.generate(seed=42, profile="small", out_dir=tmp_path / "extra")
+        m = g.generate(seed=SEED, profile="small", out_dir=tmp_path / "extra")
     finally:
         g.stream = real
     assert _tree(m) == base, "adding a new stream changed existing output"
     # 純函式層：同名 stream 序列不受其他 stream 抽取次數影響
-    a = [rng.stream(42, "arrivals:chem").random() for _ in range(5)]
+    a = [rng.stream(SEED, "arrivals:chem").random() for _ in range(5)]
     for _ in range(100):
-        rng.stream(42, "timing:chem").random()
-    assert a == [rng.stream(42, "arrivals:chem").random() for _ in range(5)]
+        rng.stream(SEED, "timing:chem").random()
+    assert a == [rng.stream(SEED, "arrivals:chem").random() for _ in range(5)]
     # 正向對照（Inversion）：重新命名一個既有 stream → 輸出必須不同
     def renamed(seed, name):
         return real(seed, name + "-x" if name == "timing:chem" else name)
     g.stream = renamed
     try:
-        m2 = g.generate(seed=42, profile="small", out_dir=tmp_path / "renamed")
+        m2 = g.generate(seed=SEED, profile="small", out_dir=tmp_path / "renamed")
     finally:
         g.stream = real
     assert _tree(m2) != base
@@ -140,7 +142,7 @@ def test_sim_time_03_timing_report(rows42, sim_out):
     assert 40 * 0.85 * 0.5 <= chem <= 40 * 1.15 * 1.4, chem   # 設計 median 40 min（含 STAT×0.5／夜班×1.35 混合）
     path = simlib.SIM_DIR / "logs" / simlib.os.environ.get("SIM_ROUND", "R1") / "timing_report.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    rep["seed"] = sim_out[1].get("seed", 42)
+    rep["seed"] = SEED
     rep["samples"] = len({r["accession"] for r in rows42})
     path.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
     assert json.loads(path.read_text())["categories"]

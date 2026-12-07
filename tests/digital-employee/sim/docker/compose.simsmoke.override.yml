@@ -1,0 +1,21 @@
+# oe-agent-sim 容器沙盒 smoke 用 override（開發者自測）：只用本機既有映像（pull_policy: never）、改容器名與 loopback 埠。
+# 既有映像內建的 app 程式較舊（無 data_source 欄位）；不重建映像（需網路 pip），改以唯讀掛載本 worktree 的 app 程式。
+# 需先 export SIM_APP_DIR=<worktree>/services/digital-employee/app（run_all.sh --container 會自動設定）。
+services:
+  db.openelis.org:
+    container_name: oe-agent-sim-db
+    pull_policy: never
+    ports:
+      - "127.0.0.1:15433:5432"
+  digital-employee-migrate:
+    container_name: oe-agent-sim-migrate
+    image: openelis-global-digital-employee-digital-employee-migrate:latest
+    pull_policy: never
+  digital-employee-api:
+    container_name: oe-agent-sim-api
+    image: openelis-global-digital-employee-digital-employee-api:latest
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:18091:8000"
+    volumes:
+      - ${SIM_APP_DIR:?set SIM_APP_DIR}:/app/app:ro

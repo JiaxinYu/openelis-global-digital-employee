@@ -5,10 +5,17 @@
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 import simlib  # noqa: F401  (設定 sys.path)
 from simlib import read_jsonl
+
+
+# SIM_SEED（預設 42）：整個 sim 套件以該 seed 的資料執行（R3 以 42 與 43 各完整驗證一次）；sim_out43 固定為「另一個 seed」
+SIM_SEED = int(os.environ.get("SIM_SEED", "42"))
+OTHER_SEED = 43 if SIM_SEED == 42 else 42
 
 
 @pytest.fixture(scope="session")
@@ -16,14 +23,14 @@ def sim_out(tmp_path_factory):
     """seed 42 / small profile 完整輸出（session 內只產生一次）。"""
     from labsim.generate import generate
     out = tmp_path_factory.mktemp("labsim42")
-    return out, generate(seed=42, profile="small", out_dir=out)
+    return out, generate(seed=SIM_SEED, profile="small", out_dir=out)
 
 
 @pytest.fixture(scope="session")
 def sim_out43(tmp_path_factory):
     from labsim.generate import generate
     out = tmp_path_factory.mktemp("labsim43")
-    return out, generate(seed=43, profile="small", out_dir=out)
+    return out, generate(seed=OTHER_SEED, profile="small", out_dir=out)
 
 
 @pytest.fixture(scope="session")
