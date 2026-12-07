@@ -2,14 +2,32 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import socket
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from app.core.config import Settings
 
-# Internal Docker / local hostnames permitted in local_only mode
-_LOCAL_SAFE_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "ollama", "vllm", "local-llm"}
+# Internal Docker / local hostnames permitted in local_only mode.
+# Any other single-label (Docker service) name or internal FQDN must be listed explicitly via
+# the LOCAL_LLM_HOSTS setting; it is never treated as local just because DNS says so.
+_LOCAL_SAFE_HOSTNAMES = {"localhost", "ollama", "vllm", "local-llm"}
+
+# Address ranges that count as "local / private". Deliberately explicit instead of
+# ``ipaddress.ip_address(...).is_private``, which also includes 198.18.0.0/15 (RFC 2544 benchmarking),
+# the range that fake-IP DNS resolvers and transparent proxies hand out for *public* hostnames.
+_LOCAL_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
 
 _SENSITIVE_LOG_KEYS = {
     "secret",
@@ -28,48 +46,73 @@ _SENSITIVE_LOG_KEYS = {
 }
 
 
-def is_local_or_private_url(url: str) -> bool:
-    """Return True iff url points strictly to localhost or a private/internal network host."""
+def parse_local_llm_hosts(raw: Optional[str]) -> frozenset:
+    """Parse the comma/space separated LOCAL_LLM_HOSTS allowlist into lower-case host names.
+
+    An entry starting with a dot (``.corp.example``) allows every host name ending with that suffix.
+    """
+    if not raw:
+        return frozenset()
+    return frozenset(h.strip().lower().rstrip(".") for h in re.split(r"[,\s]+", raw) if h.strip())
+
+
+def _is_local_ip_literal(host: str) -> Optional[bool]:
+    """True/False for an IP literal, None when ``host`` is not an IP literal."""
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return any(ip_obj in net for net in _LOCAL_NETWORKS)
+
+
+def is_local_or_private_url(url: str, extra_local_hosts: Iterable[str] = ()) -> bool:
+    """Return True iff url points strictly to localhost or a private/internal network host.
+
+    The decision is made from the URL text only and NEVER from DNS answers: a resolver can return
+    fake-IP / private addresses for public names (sandbox or proxy networks) or be rebound, which
+    would make a cloud endpoint look local and silently disable local_only enforcement and PHI
+    redaction. Anything that is not clearly local (loopback/private IP literal, localhost, a built-in
+    container name, a ``.local``/``.internal`` name, or an entry of ``extra_local_hosts``) is treated
+    as cloud.
+    """
     if not url or not url.strip():
         return False
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in ("http", "https"):
+    try:
+        parsed = urlparse(url.strip())
+        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    except ValueError:
         return False
-    hostname = (parsed.hostname or "").strip().lower()
-    if not hostname:
+    if parsed.scheme not in ("http", "https") or not hostname:
         return False
+
+    literal = _is_local_ip_literal(hostname)
+    if literal is not None:
+        return literal
 
     if hostname in _LOCAL_SAFE_HOSTNAMES or hostname.endswith(".local") or hostname.endswith(".internal"):
         return True
 
-    # Direct IP literal check
-    try:
-        ip_obj = ipaddress.ip_address(hostname)
-        return ip_obj.is_loopback or ip_obj.is_private
-    except ValueError:
-        pass
+    for entry in extra_local_hosts or ():
+        entry = entry.strip().lower().rstrip(".")
+        if not entry:
+            continue
+        if entry.startswith("."):
+            if hostname.endswith(entry):
+                return True
+        elif hostname == entry:
+            return True
 
-    # If hostname has no dots (e.g., Docker Compose service name `ollama`), verify DNS or treat as private container DNS
-    if "." not in hostname:
-        return True
+    return False
 
-    # Resolve FQDN and ensure EVERY resolved IP is private or loopback
-    try:
-        infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-    except OSError:
-        return False
 
-    if not infos:
-        return False
-    for info in infos:
-        ip_str = info[4][0]
-        try:
-            ip_obj = ipaddress.ip_address(ip_str)
-            if not (ip_obj.is_loopback or ip_obj.is_private):
-                return False
-        except ValueError:
-            return False
-    return True
+def is_local_llm_endpoint(settings: Settings) -> bool:
+    """Apply ``is_local_or_private_url`` to the configured LLM base URL (honours LOCAL_LLM_HOSTS)."""
+    extra = parse_local_llm_hosts(getattr(settings, "local_llm_hosts", ""))
+    if extra:
+        return is_local_or_private_url(settings.llm_base_url, extra_local_hosts=extra)
+    return is_local_or_private_url(settings.llm_base_url)
 
 
 def validate_privacy_mode_on_startup(settings: Settings) -> None:
@@ -87,10 +130,10 @@ def validate_privacy_mode_on_startup(settings: Settings) -> None:
         )
 
     if settings.llm_provider == "openai_compatible":
-        if not settings.llm_base_url or not is_local_or_private_url(settings.llm_base_url):
+        if not settings.llm_base_url or not is_local_llm_endpoint(settings):
             raise RuntimeError(
                 f"FAIL-CLOSED PRIVACY VIOLATION: LLM_BASE_URL='{settings.llm_base_url}' "
-                "does not resolve to localhost or a private internal network in DEPLOYMENT_PRIVACY_MODE='local_only'."
+                "is not clearly localhost, a private-network IP or an allow-listed local host (LOCAL_LLM_HOSTS) in DEPLOYMENT_PRIVACY_MODE='local_only'."
             )
         return
 
@@ -106,7 +149,7 @@ def requires_phi_redaction(settings: Settings) -> bool:
     if settings.llm_provider in ("gemini", "anthropic"):
         return True
     if settings.llm_provider == "openai_compatible":
-        return not is_local_or_private_url(settings.llm_base_url)
+        return not is_local_llm_endpoint(settings)
     return True
 
 
