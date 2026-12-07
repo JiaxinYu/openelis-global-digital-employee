@@ -37,7 +37,7 @@ def main(rounds):
             evs = [e for e in ev if i in stats.ids_of(e["nodeid"])]
             note = st["id_notes"].get(i, "") or (KNOWN.get(i, "") if v == "PASS_WITH_KNOWN_GAP" else "")
             results.append(dict(round=rnd, test_id=i, title=titles.get(i, ""), **{"class": "K" if "KNOWN" in v else ("-" if v == "PASS" else ("N" if v == "NOT_RUN" else "?"))},
-                                verdict=v, attempts=max([e["attempt"] for e in evs], default=0),
+                                verdict=v, attempts=max([e["attempt"] for e in evs], default=(0 if v == "NOT_RUN" else 1)),
                                 duration_ms=sum(e["duration_ms"] for e in evs),
                                 evidence_paths=sorted({f"tests/digital-employee/sim/logs/{rnd}/{Path(e['raw_ref']).as_posix().split('/', 1)[0]}" for e in evs if e.get("raw_ref")})[:5],
                                 notes=note))

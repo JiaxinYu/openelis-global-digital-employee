@@ -2185,7 +2185,7 @@
    "title": "Agent 服務停止",
    "class": "-",
    "verdict": "PASS",
-   "attempts": 0,
+   "attempts": 1,
    "duration_ms": 0,
    "evidence_paths": [],
    "notes": "容器內停止 oe-agent-sim-api → 連線錯誤（ConnectError，無 500/堆疊）→ 重啟後 health 200（container_smoke.txt）；Widget 離線橫幅由既有 Playwright harness TC-NFR-001 驗證"
@@ -2946,7 +2946,7 @@
    "title": "Agent 服務停止",
    "class": "-",
    "verdict": "PASS",
-   "attempts": 0,
+   "attempts": 1,
    "duration_ms": 0,
    "evidence_paths": [],
    "notes": "容器內停止 oe-agent-sim-api → 連線錯誤（ConnectError，無 500/堆疊）→ 重啟後 health 200（container_smoke.txt）；Widget 離線橫幅由既有 Playwright harness TC-NFR-001 驗證"
