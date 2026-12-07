@@ -47,6 +47,18 @@ def _shift(s, delta):
     return (datetime.fromisoformat(s) + delta) if s else None
 
 
+def _is_real_schema(conn) -> bool:
+    """真實 OE schema：clinlims.sample 具有 is_confirmation 欄（QA seed 沒有）。"""
+    return bool(conn.execute(text("SELECT 1 FROM information_schema.columns WHERE table_schema='clinlims' AND "
+                                  "table_name='sample' AND column_name='is_confirmation'")).scalar())
+
+
+def _utc_naive(dt):
+    """真實 OE 的日期欄是 timestamp WITHOUT time zone（容器 DB 時區 Etc/UTC）→ 寫入 UTC naive。"""
+    from datetime import timezone
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt else None
+
+
 def clean(conn):
     conn.execute(text("""DELETE FROM clinlims.result WHERE analysis_id IN (SELECT a.id FROM clinlims.analysis a
         JOIN clinlims.sample_item si ON si.id=a.sampitem_id JOIN clinlims.sample s ON s.id=si.samp_id
@@ -74,6 +86,9 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
     with eng.begin() as c:
         c.execute(text(DDL))
         clean(c)
+        real = _is_real_schema(c)
+        summary["schema_mode"] = "real_oe" if real else "qa_seed"
+        conv = _utc_naive if real else (lambda d: d)
         if clean_only:
             return dict(summary, cleaned=True)
         nid = lambda tbl: (c.execute(text(f"SELECT COALESCE(MAX(id),0) FROM clinlims.{tbl}")).scalar() or 0) + 1
@@ -81,6 +96,8 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
         for r in c.execute(text("SELECT id,name FROM clinlims.test_section")):
             sec_id[r[1]] = r[0]
         next_sec = nid("test_section")
+        next_loc = nid("localization") if real else None
+        type_ids = {}
         test_id = {}
         for r in c.execute(text("SELECT id,name,description FROM clinlims.test")):
             test_id[(r[1], r[2])] = r[0]  # 以 (代碼, 描述) 辨識，避免誤用 QA seed 的同名項目（如 K＝Serum Potassium）
@@ -88,32 +105,57 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
         for row in parsed.accepted:
             s = _section_of(row["test"])
             if s not in sec_id:
-                c.execute(text("INSERT INTO clinlims.test_section(id,name,description,is_active) VALUES(:i,:n,:n,'Y')"),
-                          {"i": next_sec, "n": s})
+                if real:
+                    c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,:n,:n,:n)"),
+                              {"i": next_loc, "n": s})
+                    c.execute(text("INSERT INTO clinlims.test_section(id,name,description,is_active,name_localization_id) "
+                                   "VALUES(:i,:n,:n,'Y',:l)"), {"i": next_sec, "n": s, "l": next_loc})
+                    next_loc += 1
+                else:
+                    c.execute(text("INSERT INTO clinlims.test_section(id,name,description,is_active) VALUES(:i,:n,:n,'Y')"),
+                              {"i": next_sec, "n": s})
                 sec_id[s] = next_sec
                 next_sec += 1
             code = row["test"]
             if (code, _name_of(code)) not in test_id:
-                c.execute(text("INSERT INTO clinlims.test(id,name,description,test_section_id,is_active) VALUES(:i,:c,:d,:s,'Y')"),
-                          {"i": next_test, "c": code, "d": _name_of(code), "s": sec_id[s]})
+                if real:
+                    c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,:n,:n,:n)"),
+                              {"i": next_loc, "n": _name_of(code)})
+                    c.execute(text("INSERT INTO clinlims.test(id,name,description,test_section_id,is_active,guid,name_localization_id) "
+                                   "VALUES(:i,:c,:d,:s,'Y',:g,:l)"),
+                              {"i": next_test, "c": code, "d": _name_of(code), "s": sec_id[s], "g": f"sim26-{code}", "l": next_loc})
+                    next_loc += 1
+                else:
+                    c.execute(text("INSERT INTO clinlims.test(id,name,description,test_section_id,is_active) VALUES(:i,:c,:d,:s,'Y')"),
+                              {"i": next_test, "c": code, "d": _name_of(code), "s": sec_id[s]})
                 test_id[(code, _name_of(code))] = next_test
                 next_test += 1
+        tos = 1
+        if real:
+            row = c.execute(text("SELECT id FROM clinlims.type_of_sample ORDER BY id LIMIT 1")).first()
+            if row is None:
+                tos = nid("type_of_sample")
+                c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,'SIM whole blood','SIM whole blood','SIM whole blood')"), {"i": next_loc})
+                c.execute(text("INSERT INTO clinlims.type_of_sample(id,description,domain,name_localization_id,is_active) VALUES(:i,'SIM Whole Blood','H',:l,'Y')"), {"i": tos, "l": next_loc})
+                next_loc += 1
+            else:
+                tos = row[0]
         samp_id, item_id, ana_id, res_id = nid("sample"), nid("sample_item"), nid("analysis"), nid("result")
         sample_ids = {}
         samples, items, anas, ress, metas = [], [], [], [], []
         for row in parsed.accepted:
             acc = row["accession"]
             assert acc.startswith(ACC_PREFIX)
-            received = _shift(row["received"], delta)
+            received = conv(_shift(row["received"], delta))
             if acc not in sample_ids:
                 sample_ids[acc] = (samp_id, item_id)
                 samples.append(dict(i=samp_id, a=acc, r=received))
-                items.append(dict(i=item_id, s=samp_id, t=3 if row["test"] == "BLOODCX" else 1))
+                items.append(dict(i=item_id, s=samp_id, t=tos if real else (3 if row["test"] == "BLOODCX" else 1)))
                 samp_id += 1
                 item_id += 1
             sid, iid = sample_ids[acc]
-            an = _shift(row["analyzed"], delta)
-            rp = _shift(row["reported"], delta)
+            an = conv(_shift(row["analyzed"], delta))
+            rp = conv(_shift(row["reported"], delta))
             started = (received + (an - received) / 2) if an else None
             anas.append(dict(i=ana_id, si=iid, t=test_id[(row["test"], _name_of(row["test"]))], s=sec_id[_section_of(row["test"])], st=started,
                              c=an, r=rp, lu=rp or an or received))
@@ -126,11 +168,13 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
                               run=row["run_id"], rem=row["remark"], pr=row["priority"], src=row["source"],
                               rs=delta.total_seconds(), st=row["state"]))
             ana_id += 1
-        c.execute(text("INSERT INTO clinlims.sample(id,accession_number,entered_date,received_date,lastupdated) "
-                       "VALUES(:i,:a,:r,:r,:r)"), samples)
-        c.execute(text("INSERT INTO clinlims.sample_item(id,samp_id,typeosamp_id) VALUES(:i,:s,:t)"), items)
+        c.execute(text("INSERT INTO clinlims.sample(id,accession_number,entered_date,received_date,lastupdated"
+                       + (",is_confirmation" if real else "") + ") VALUES(:i,:a,:r,:r,:r" + (",false" if real else "") + ")"), samples)
+        c.execute(text("INSERT INTO clinlims.sample_item(id,samp_id,typeosamp_id" + (",sort_order,status_id" if real else "")
+                       + ") VALUES(:i,:s,:t" + (",1,1" if real else "") + ")"), items)
         c.execute(text("INSERT INTO clinlims.analysis(id,sampitem_id,test_id,test_sect_id,started_date,completed_date,"
-                       "released_date,lastupdated) VALUES(:i,:si,:t,:s,:st,:c,:r,:lu)"), anas)
+                       "released_date,lastupdated" + (",analysis_type" if real else "") + ") VALUES(:i,:si,:t,:s,:st,:c,:r,:lu"
+                       + (",'MANUAL'" if real else "") + ")"), anas)
         if ress:
             c.execute(text("INSERT INTO clinlims.result(id,analysis_id,result_type,value,min_normal,max_normal,lastupdated) "
                            "VALUES(:i,:a,:t,:v,:lo,:hi,:lu)"), ress)

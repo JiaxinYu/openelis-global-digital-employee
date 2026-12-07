@@ -88,6 +88,11 @@ ATTEMPT = os.environ.get("SIM_ATTEMPT", "1")
 LOG_DIR = simlib.SIM_DIR / "logs" / ROUND
 _state = {"seq": 0, "prev": "0" * 64, "results": []}
 _RAW = {}
+_ev = LOG_DIR / "events.jsonl"
+if _ev.exists() and _ev.stat().st_size:  # 同一 round 的後續 pytest 程序接續既有 hash 鏈
+    _lines = _ev.read_text(encoding="utf-8").splitlines()
+    _state["seq"] = json.loads(_lines[-1])["seq"]
+    _state["prev"] = hashlib.sha256(_lines[-1].encode()).hexdigest()
 
 
 def _tid(name):
