@@ -117,7 +117,7 @@ async def run_scenario(ctx: Ctx, scn: dict):
                 ctx.expect_audit(uid(who), f"EXECUTE_{at}")
             elif kind == "reject" and r.status_code == 200:
                 ctx.expect_audit(uid(who), f"REJECT_{at}")
-            elif r.status_code in (403, 410):
+            elif r.status_code in (403, 410, 409):   # 409（重放）自 C2 起寫稽核 CONFIRM_*（DENIED）
                 ctx.expect_audit(uid(who), f"CONFIRM_{at}")
         elif kind == "expire":
             with ctx.eng.begin() as c:
@@ -133,6 +133,7 @@ async def run_scenario(ctx: Ctx, scn: dict):
             rs = sorted([r1.status_code, r2.status_code])
             ok = rs == [200, 409]
             ctx.expect_audit(uid(who), "EXECUTE_" + st.get("action_type", "SCHEDULE_CREATE"))
+            ctx.expect_audit(uid(who), "CONFIRM_" + st.get("action_type", "SCHEDULE_CREATE"))   # 敗者 409 的重放稽核（C2 第 5 項）
             results.append(dict(step=i, kind=kind, ok=ok, notes=[] if ok else [f"statuses {rs}"],
                                 raw=[r1.json(), r2.json()]))
             ctx.raw.append(dict(scn=scn["id"], step=i, raw=[r1.json(), r2.json()]))

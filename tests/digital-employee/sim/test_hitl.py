@@ -103,16 +103,38 @@ async def test_sim_hitl_05_owner_mismatch_and_replay(sim_client, db, record_raw)
     assert ("3001", "CONFIRM_SCHEDULE_CREATE", "DENIED", "ACTION_OWNER_MISMATCH") in audits
 
 
-@pytest.mark.xfail(strict=True, reason="K：重放(409 ACTION_ALREADY_DECIDED)不寫稽核。development_spec 未要求，但計畫 SIM-HITL-05 期望留痕；"
-                   "修改需動 hitl/manager.py（本工作不動安全模組），交 Mark 決定")
 async def test_sim_hitl_05b_replay_is_audited(sim_client, db, record_raw):
+    """C2 第 5 項（家鑫核准後修復）：重放 confirm 仍回 409，並寫一筆稽核（actor、原始 action_id、原因 replay_rejected）；
+    不得重複執行；對「已被拒絕」的動作重放亦同。"""
     r = await propose(sim_client, record=record_raw)
     aid = r.json()["pending_action"]["action_id"]
-    await sim_client.post(f"/internal/v1/actions/{aid}/confirm", headers=headers_for("U2"))
+    first = await sim_client.post(f"/internal/v1/actions/{aid}/confirm", headers=headers_for("U2"))
+    assert first.status_code == 200
     again = await sim_client.post(f"/internal/v1/actions/{aid}/confirm", headers=headers_for("U2"))
     record_raw("replay", again.json(), persona="U2", status=again.status_code)
-    audits = q(db, "SELECT error_code FROM agent_meta.audit_logs")
-    assert ("ACTION_ALREADY_DECIDED",) in audits, f"replay (409) left no audit row: {audits}"
+    assert again.status_code == 409 and again.json()["error"]["code"] == "ACTION_ALREADY_DECIDED"
+    rows = q(db, "SELECT user_id, action_type, outcome, error_code, confirmation_action_id, input_summary "
+                 "FROM agent_meta.audit_logs WHERE error_code = 'ACTION_ALREADY_DECIDED'")
+    assert len(rows) == 1, rows
+    uid, atype, outcome, ecode, conf_id, summ = rows[0]
+    assert uid == "3002" and atype == "CONFIRM_SCHEDULE_CREATE" and outcome == "DENIED"
+    assert str(conf_id) == str(aid)
+    summ = summ if isinstance(summ, dict) else __import__("json").loads(summ)
+    assert summ["action_id"] == aid and summ["reason"] == "replay_rejected" and summ["original_status"] == "EXECUTED"
+    # 不得重複執行：EXECUTE 稽核與排程各 1
+    assert q(db, "SELECT COUNT(*) FROM agent_meta.audit_logs WHERE action_type = 'EXECUTE_SCHEDULE_CREATE'") == [(1,)]
+    assert q(db, "SELECT COUNT(*) FROM agent_meta.schedules") == [(1,)]
+    # 對已拒絕的動作重放 confirm：409＋稽核（original_status=REJECTED）
+    r2 = await propose(sim_client, record=record_raw)
+    aid2 = r2.json()["pending_action"]["action_id"]
+    assert (await sim_client.post(f"/internal/v1/actions/{aid2}/reject", headers=headers_for("U2"))).status_code == 200
+    again2 = await sim_client.post(f"/internal/v1/actions/{aid2}/confirm", headers=headers_for("U2"))
+    assert again2.status_code == 409
+    rows2 = q(db, "SELECT input_summary FROM agent_meta.audit_logs WHERE error_code = 'ACTION_ALREADY_DECIDED' "
+                  "AND confirmation_action_id = :a", a=aid2)
+    assert len(rows2) == 1
+    assert (rows2[0][0] if isinstance(rows2[0][0], dict) else __import__("json").loads(rows2[0][0]))["original_status"] == "REJECTED"
+
 
 
 async def test_sim_hitl_06_form_fill_never_auto_submits(sim_client, db, record_raw):
