@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # 一鍵重跑（開發者自測，非 QA 驗收）：產生資料 → 載入沙盒 → 既有 pytest 回歸 → sim pytest → 情境矩陣 → 統計 → （選項）容器 smoke → 彙整。
 # 用法：
-#   tests/digital-employee/sim/run_all.sh [--seed 42] [--round R3] [--container] [--aggregate "R1 R2 R3 R3_seed43"] [--skip-regression]
+#   tests/digital-employee/sim/run_all.sh [--seed 42] [--round R3] [--container] [--e2e] [--aggregate "R1 R2 R3 R3_seed43"] [--skip-regression]
 # 前置：本機 PostgreSQL（預設 127.0.0.1:${QA_PG_PORT:-5432}，資料庫 clinlims_sim 已備妥；見 tools/lab-sim/README.md 與 recon.md）；
 #       Python venv（VENV 環境變數，預設 <repo>/tests/digital-employee/.venv，或主 checkout 的同路徑）。無外網、不 pull 映像、不 push。
 # 注意：SIM-ERR-03（停止 agent 後的連線錯誤）只由 --container 步驟取得證據；不帶 --container 時 ERR-03 為 NOT_RUN（69 ID 統計會少 1 個 PASS）。
 # --container：另做容器沙盒 smoke（sudo docker compose 專案 oe-agent-sim；用本機既有映像；必要時只限該 bridge 的 iptables-legacy DOCKER-USER 規則，結束 down -v 並移除；
 #              動作記到 $ENV_LOG，預設 /workspace/research/openelis-agent-6h/logs/env_actions.log 或 logs/<round>/env_actions.log）。
 set -uo pipefail
-SEED=42; ROUND=R3; CONTAINER=0; AGG=""; REG=1
+SEED=42; ROUND=R3; CONTAINER=0; E2E=0; AGG=""; REG=1
 while [ $# -gt 0 ]; do case "$1" in
   --seed) SEED=$2; shift 2;; --round) ROUND=$2; shift 2;; --container) CONTAINER=1; shift;;
-  --aggregate) AGG=$2; shift 2;; --skip-regression) REG=0; shift;; *) echo "unknown arg $1"; exit 64;; esac; done
+  --e2e) E2E=1; shift;; --aggregate) AGG=$2; shift 2;; --skip-regression) REG=0; shift;; *) echo "unknown arg $1"; exit 64;; esac; done
 SIM="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; TD="$(dirname "$SIM")"; WT="$(cd "$TD/../.." && pwd)"
 VENV="${VENV:-$TD/.venv}"; [ -x "$VENV/bin/python" ] || VENV=/workspace/repos/openelis-global-digital-employee/tests/digital-employee/.venv
 PY="$VENV/bin/python"; [ -x "$PY" ] || { echo "找不到 venv：請設 VENV"; exit 66; }
@@ -89,6 +89,28 @@ PYEOF
   fi
 else
   step "6/7 容器 smoke：略過（未指定 --container）— 注意：SIM-ERR-03 將為 NOT_RUN"
+fi
+if [ "$E2E" = 1 ]; then
+  step "6b/7 E2E：既有 Playwright harness（20 項）＋ sim E2E（SIM-E2E-01/02，labsim 資料；截圖/trace 存 \$SHOTS）"
+  SHOTS="${SHOTS:-/workspace/research/openelis-agent-6h/screenshots}"; [ -w "$(dirname "$SHOTS")" ] || SHOTS="$LOGD/screens"
+  MAINFE=/workspace/repos/openelis-global-digital-employee/frontend/node_modules; made1=0; made2=0
+  [ -e "$TD/.venv" ] || { ln -s "$VENV" "$TD/.venv"; made1=1; }
+  [ -e "$WT/frontend/node_modules" ] || { ln -s "$MAINFE" "$WT/frontend/node_modules"; made2=1; }   # 暫時連結（結束移除；不安裝任何套件）
+  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"
+  (cd "$TD" && "$PY" e2e/run_e2e.py 2>&1 | tee "$LOGD/e2e_existing_harness.txt" | grep -E "SUMMARY|FAIL") ; e1=${PIPESTATUS[0]}
+  (cd "$TD" && "$PY" sim/e2e/run_sim_e2e.py --seed "$SEED" --round "$ROUND" --shots "$SHOTS" 2>&1 | tee "$LOGD/sim_e2e_run.txt" | grep -E "SIM-E2E") ; e2=${PIPESTATUS[0]}
+  [ "$made1" = 1 ] && rm -f "$TD/.venv"; [ "$made2" = 1 ] && rm -f "$WT/frontend/node_modules"
+  [ "$e1" = 0 ] || rc=1; [ "$e2" = 0 ] || rc=1
+  if [ "$e2" = 0 ]; then
+    "$PY" - "$LOGD/id_overrides.json" <<'PYEOF'
+import json, sys, os
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+d["SIM-E2E-01"] = {"verdict": "PASS", "notes": "新 Playwright（sim/e2e）：U1 經既有 Widget 問 abnormal／overdue，表格含 oracle 前 3 筆 SIM26- 檢體、無 console error；截圖 E2E_01_*.png、trace E2E_01_trace.zip"}
+d["SIM-E2E-02"] = {"verdict": "PASS", "notes": "新 Playwright：U2 提案排程→HITL 卡片→Reject→再提案→Confirm→Run Now→未讀紅點；稽核列與 DB 交叉驗證；截圖 E2E_02_*.png、trace E2E_02_trace.zip"}
+json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+PYEOF
+  fi
 fi
 step "7/7 統計與彙整"
 (cd "$SIM" && "$PY" stats.py "$ROUND" | head -40)
