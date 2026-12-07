@@ -143,6 +143,15 @@ def pytest_runtest_makereport(item, call):
         _write(d / "agent_response_raw.json", json.dumps(raws, ensure_ascii=False, indent=2, default=str))
         sha = hashlib.sha256((d / "agent_response_raw.json").read_bytes()).hexdigest()
         _write(d / "sha256.txt", f"agent_response_raw.json {sha}\n")
+    if verdict in ("FAIL", "KNOWN_GAP") and raws:   # SIM-LOG-02：agent 輸出不符預期 → 每筆原始回應登錄一行
+        why = ("".join(__import__("traceback").format_exception_only(call.excinfo.type, call.excinfo.value)).strip()
+               if call.excinfo is not None else "xfail(strict) known gap")
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOG_DIR / "unexpected_outputs.jsonl", "a", encoding="utf-8") as fh:
+            for x in raws:
+                fh.write(json.dumps(dict(test_id=tid, nodeid=item.nodeid, attempt=int(ATTEMPT), verdict=verdict,
+                                         prompt=x.get("prompt"), persona=x.get("persona"), http_status=x.get("http_status"),
+                                         raw_response=x.get("raw"), judgment=why[:500]), ensure_ascii=False, default=str) + "\n")
     _state["seq"] += 1
     ev = dict(seq=_state["seq"], ts_utc=datetime.utcnow().isoformat(timespec="milliseconds") + "Z", round=ROUND,
               test_id=tid, nodeid=item.nodeid, attempt=int(ATTEMPT), verdict=verdict, **{"class": cls},

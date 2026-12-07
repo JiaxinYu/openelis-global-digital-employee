@@ -34,6 +34,17 @@ def test_sim_log_01_failure_keeps_raw_output():
     assert "deliberate canary failure" in (att / "stderr.txt").read_text()
 
 
+def test_sim_log_02_unexpected_output_registered():
+    p, d = _run_canary("R0canary2")
+    assert p.returncode == 1
+    lines = [json.loads(x) for x in (d / "unexpected_outputs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 1, lines          # 只有 1 個失敗、1 筆 raw → 恰 1 筆
+    e = lines[0]
+    assert e["prompt"] == "canary prompt" and e["persona"] == "qa_admin"
+    assert e["raw_response"] == {"content": "canary raw agent response", "n": 1}
+    assert "deliberate canary failure" in e["judgment"] and e["verdict"] == "FAIL"
+
+
 def verify_chain(path: Path):
     prev = "0" * 64
     seqs = []
