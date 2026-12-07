@@ -67,6 +67,15 @@ def main():
     check("S05 data_source=db", st == 200 and an["data_source"] == "db", (st, an["data_source"]))
     check("S05 pending == oracle", set(got) == set(exp) and all(abs(got[k][0] - exp[k]["count"]) <= 1 and
           abs(got[k][1] - exp[k]["max_wait"]) <= 0.2 for k in exp), {"sections": sorted(got)})
+    # 4) C2 第 6 項：分段 TAT（真實 OE schema 的 sample.collection_date／analysis.started_date）
+    st, b = ask(c, "U3", "Show staged TAT by phase")
+    an = b["analytics"]
+    check("STAGED data_source=db", st == 200 and an["data_source"] == "db" and an["metrics"].get("variant") == "staged", (st, an["data_source"]))
+    exp = base.at(now()).staged_tat(7)
+    got = {r[0]: r for r in an["table_rows"]}
+    cols = [(3, "c2r_median"), (5, "r2s_median"), (7, "s2rep_median"), (9, "total_median"), (10, "total_p90")]
+    check("STAGED rows == oracle", set(got) == set(exp) and all(abs(float(got[k][i]) - exp[k][f]) <= 0.3 for k in exp for i, f in cols),
+          {"tests": len(got)})
     if a.err03:
         import subprocess
         import time

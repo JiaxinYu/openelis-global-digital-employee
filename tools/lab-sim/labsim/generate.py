@@ -153,6 +153,10 @@ def generate(seed: int, profile: str, out_dir, anchor: datetime = ANCHOR):
             _emit_sample(rows, r_tim, r_val, r_mic, base, cat, spec, collected, stat, ward_batch, downs[cat],
                          _pick_tests(cat, r_oth), cutoff, seed)
 
+    from .stages import derive_started
+    for r in rows:   # 分段 TAT：started（分析開始）＝由 received/analyzed 決定性推導（儀器檔無此欄）
+        r["started"] = (iso(derive_started(r["row_id"], datetime.fromisoformat(r["received"]), datetime.fromisoformat(r["analyzed"])))
+                        if r.get("received") and r.get("analyzed") else None)
     rows.sort(key=lambda x: (x["collected"], x["accession"], x["test"]))
     return plan_and_render(seed, profile, out_dir, rows, anchor, cutoff, days)
 

@@ -1,7 +1,8 @@
 """把解析後的合成資料寫入沙盒 clinlims 形狀表（superuser DSN）。所有寫入列 accession 皆 SIM26- 前綴。
 
 欄位對應（本沙盒 schema＝tests/digital-employee/fixtures/seed_clinlims.sql）：
-  sample.entered_date / received_date ← received；analysis.started_date ← received 與 analyzed 的中點（僅 analyzed 存在時）；
+  sample.entered_date / received_date ← received；sample.collection_date（真實 OE 同名同型別；QA seed 沙盒補欄）← collected（真實 schema 另寫 sample_item.collection_date timestamptz）；
+  analysis.started_date ← stages.derive_started(received, analyzed)（儀器檔無開始欄位，決定性推導；僅 analyzed 存在時）；
   analysis.completed_date ← analyzed（微生物＝最早 prelim 時間）；analysis.released_date ← reported（微生物＝F 時間）；
   result.value/min_normal/max_normal ← 值與參考範圍；result.lastupdated ← analyzed。
   單位／旗標／儀器／備註等放旁路表 sim_lab.result_meta（agent 的 oe_agent_ro 無權限讀取）。
@@ -149,14 +150,18 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             received = conv(_shift(row["received"], delta))
             if acc not in sample_ids:
                 sample_ids[acc] = (samp_id, item_id)
-                samples.append(dict(i=samp_id, a=acc, r=received))
-                items.append(dict(i=item_id, s=samp_id, t=tos if real else (3 if row["test"] == "BLOODCX" else 1)))
+                col = conv(_shift(row["collected"], delta))
+                samples.append(dict(i=samp_id, a=acc, r=received, col=col))
+                items.append(dict(i=item_id, s=samp_id, t=tos if real else (3 if row["test"] == "BLOODCX" else 1),
+                                  col=(col.replace(tzinfo=__import__("datetime").timezone.utc) if (real and col) else col)))
                 samp_id += 1
                 item_id += 1
             sid, iid = sample_ids[acc]
             an = conv(_shift(row["analyzed"], delta))
             rp = conv(_shift(row["reported"], delta))
-            started = (received + (an - received) / 2) if an else None
+            from ..stages import derive_started
+            started = (conv(derive_started(f"{acc}|{row['test']}", datetime.fromisoformat(row["received"]),
+                                           datetime.fromisoformat(row["analyzed"])) + delta) if row["analyzed"] else None)
             anas.append(dict(i=ana_id, si=iid, t=test_id[(row["test"], _name_of(row["test"]))], s=sec_id[_section_of(row["test"])], st=started,
                              c=an, r=rp, lu=rp or an or received))
             if row["value"] is not None:
@@ -168,10 +173,25 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
                               run=row["run_id"], rem=row["remark"], pr=row["priority"], src=row["source"],
                               rs=delta.total_seconds(), st=row["state"]))
             ana_id += 1
-        c.execute(text("INSERT INTO clinlims.sample(id,accession_number,entered_date,received_date,lastupdated"
-                       + (",is_confirmation" if real else "") + ") VALUES(:i,:a,:r,:r,:r" + (",false" if real else "") + ")"), samples)
-        c.execute(text("INSERT INTO clinlims.sample_item(id,samp_id,typeosamp_id" + (",sort_order,status_id" if real else "")
-                       + ") VALUES(:i,:s,:t" + (",1,1" if real else "") + ")"), items)
+        if not real:   # QA seed schema 沒有 sample.collection_date：沙盒補欄（型別與真實 OE 相同：timestamp without time zone）
+            had = c.execute(text("SELECT 1 FROM information_schema.columns WHERE table_schema='clinlims' AND table_name='sample' "
+                                 "AND column_name='collection_date'")).scalar()
+            if not had:
+                c.execute(text("ALTER TABLE clinlims.sample ADD COLUMN collection_date timestamp without time zone"))
+                summary["sandbox_added_columns"] = ["clinlims.sample.collection_date timestamp without time zone"]
+        if not real and c.execute(text("SELECT current_database()")).scalar() == "clinlims_sim":
+            # 沙盒（clinlims_sim）：analysis.started_date 與真實 OE 同型別（timestamp without time zone）。以 DB 時區換算成牆上時間，
+            # 與其他 timestamptz 欄位比較時（依 session 時區轉換）語意不變。其他 DB（例如 QA 用的 clinlims）不動。
+            dt = c.execute(text("SELECT data_type FROM information_schema.columns WHERE table_schema='clinlims' AND "
+                                "table_name='analysis' AND column_name='started_date'")).scalar()
+            if dt == "timestamp with time zone":
+                c.execute(text("ALTER TABLE clinlims.analysis ALTER COLUMN started_date TYPE timestamp without time zone "
+                               "USING (started_date AT TIME ZONE current_setting('TimeZone'))"))
+                summary.setdefault("sandbox_altered_columns", []).append("clinlims.analysis.started_date -> timestamp without time zone")
+        c.execute(text("INSERT INTO clinlims.sample(id,accession_number,entered_date,received_date,collection_date,lastupdated"
+                       + (",is_confirmation" if real else "") + ") VALUES(:i,:a,:r,:r,:col,:r" + (",false" if real else "") + ")"), samples)
+        c.execute(text("INSERT INTO clinlims.sample_item(id,samp_id,typeosamp_id" + (",sort_order,status_id,collection_date" if real else "")
+                       + ") VALUES(:i,:s,:t" + (",1,1,:col" if real else "") + ")"), items)
         c.execute(text("INSERT INTO clinlims.analysis(id,sampitem_id,test_id,test_sect_id,started_date,completed_date,"
                        "released_date,lastupdated" + (",analysis_type" if real else "") + ") VALUES(:i,:si,:t,:s,:st,:c,:r,:lu"
                        + (",'MANUAL'" if real else "") + ")"), anas)

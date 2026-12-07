@@ -50,8 +50,8 @@ class Oracle:
 
     def _shifted(self, r):
         r = dict(r)
-        for k in ("collected", "received", "analyzed", "reported"):
-            r[k] = datetime.fromisoformat(r[k]) + self.delta if r[k] else None
+        for k in ("collected", "received", "started", "analyzed", "reported"):
+            r[k] = datetime.fromisoformat(r[k]) + self.delta if r.get(k) else None
         return r
 
     # --- 與 6 個模板語意對應的預期值 ---
@@ -106,3 +106,26 @@ class Oracle:
                 g["samples"].add(r["accession"])
                 g["tests"] += 1
         return {k: dict(samples=len(v["samples"]), tests=v["tests"]) for k, v in groups.items()}
+
+    def staged_tat(self, days):
+        """分段 TAT（分鐘）：每個檢驗項目（描述）的 collected→received、received→started、started→reported、總計（collected→reported）
+        之中位數與 P90；另含 started→prelim（analyzed：微生物＝首次 prelim）與 prelim→final（reported − analyzed）。只計 reported 於近 days 天者。"""
+        lo = self.now - timedelta(days=days)
+        groups = {}
+        for r in self.rows:
+            if not (r["reported"] and r["received"] and r["analyzed"] and r.get("started") and r["reported"] >= lo):
+                continue
+            g = groups.setdefault(_name(r["test"]), dict(c2r=[], r2s=[], s2rep=[], total=[], s2p=[], p2f=[], section=_section(r["test"])))
+            col, rec, sta, ana, rep = r["collected"], r["received"], r["started"], r["analyzed"], r["reported"]
+            m = lambda a, b: (b - a).total_seconds() / 60.0
+            g["c2r"].append(m(col, rec)); g["r2s"].append(m(rec, sta)); g["s2rep"].append(m(sta, rep))
+            g["total"].append(m(col, rep)); g["s2p"].append(m(sta, ana)); g["p2f"].append(m(ana, rep))
+        out = {}
+        for name, g in groups.items():
+            o = dict(n=len(g["total"]), section=g["section"])
+            for k in ("c2r", "r2s", "s2rep", "total", "s2p", "p2f"):
+                o[k + "_median"] = percentile_cont(g[k], 0.5)
+                o[k + "_p90"] = percentile_cont(g[k], 0.9)
+            out[name] = o
+        return out
+

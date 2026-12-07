@@ -91,18 +91,20 @@ def test_sim_time_02_overdue_set_is_natural(loaded_db, tmp_path):
     """逾時集合 == oracle（前後夾擠），且分佈在多個科別、多個延遲區間（非人為塞入的少數筆）。"""
     eng, _ = make_engine(tmp_path)
     t0 = datetime.now(tzinfo("+08:00"))
-    res = eng.run_template("MONITOR_OVERDUE_TESTS", admin_ctx(), params={"threshold_minutes": 30})
+    res = eng.run_template("MONITOR_OVERDUE_TESTS", admin_ctx(), params={"threshold_minutes": 90})
     t1 = datetime.now(tzinfo("+08:00"))
     assert_real_db(res)
-    mk = lambda t: Oracle.from_dir(loaded_db["out"], now=t, delta=loaded_db["delta"]).overdue(0.5)
+    mk = lambda t: Oracle.from_dir(loaded_db["out"], now=t, delta=loaded_db["delta"]).overdue(1.5)   # 90 分鐘：不超過模板 LIMIT 100
     o0, o1 = mk(t0), mk(t1)
     key = lambda rs: {(r["accession"], _name(r["test"])) for r in rs}
     got = {(r[0], r[1]) for r in res["table_rows"]}
     stable, union = key(o0) & key(o1), key(o0) | key(o1)
     assert stable <= got <= union or len((stable - got) | (got - union)) <= 2
-    secs = Counter(_section(r["test"]) for r in o1)
-    assert len(secs) >= 3, secs   # C2 第 1 項：快照移到白天 10:30 後恢復為 ≥3 科別（seed 42/43/44）
-    bins = Counter(next(i for i, e in enumerate((1, 2, 6, 24, 1e9)) if (t1 - r["received"]).total_seconds() / 3600 < e) for r in o1)
+    # 分佈檢查用 30 分鐘門檻的 oracle 集合（資料層；不受模板 LIMIT 影響）；C2 第 1 項：快照移到白天 10:30 後恢復為 ≥3 科別
+    o30 = Oracle.from_dir(loaded_db["out"], now=t1, delta=loaded_db["delta"]).overdue(0.5)
+    secs = Counter(_section(r["test"]) for r in o30)
+    assert len(secs) >= 3, secs
+    bins = Counter(next(i for i, e in enumerate((1, 2, 6, 24, 1e9)) if (t1 - r["received"]).total_seconds() / 3600 < e) for r in o30)
     assert len(bins) >= 3, bins
 
 

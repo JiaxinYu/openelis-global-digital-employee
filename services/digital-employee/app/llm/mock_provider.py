@@ -228,7 +228,10 @@ class MockLLMProvider(LLMProvider):
                 tool_calls=[
                     LLMToolCall(
                         name="run_analytics_template",
-                        arguments={"template_code": detected_template, "params": {}},
+                        arguments={"template_code": detected_template,
+                                   "params": ({"mode": "staged"} if detected_template == "REPORT_TAT_SUMMARY"
+                                              and (_kw(lower, ("staged", "stages", "per-stage", "by stage", "phase", "phases"))
+                                                   or "分段" in text or "階段" in text) else {})},
                     )
                 ],
                 provider=self.provider_name,

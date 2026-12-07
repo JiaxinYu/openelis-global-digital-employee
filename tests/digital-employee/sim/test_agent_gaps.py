@@ -76,14 +76,14 @@ async def test_sim_agt_04_stat_minute_threshold(loaded_db, tmp_path):
     from datetime import timedelta
     eng, _ = make_engine(tmp_path)
     t0 = datetime.now(tzinfo("+08:00"))
-    res = eng.run_template("MONITOR_OVERDUE_TESTS", admin_ctx(), params={"threshold_minutes": 30})
+    res = eng.run_template("MONITOR_OVERDUE_TESTS", admin_ctx(), params={"threshold_minutes": 90})
     t1 = datetime.now(tzinfo("+08:00"))
     assert_real_db(res)
-    assert res["metrics"]["threshold_minutes"] == 30
-    mk = lambda t: {(r["accession"], _name(r["test"])) for r in Oracle.from_dir(loaded_db["out"], now=t, delta=loaded_db["delta"]).overdue(0.5)}
+    assert res["metrics"]["threshold_minutes"] == 90
+    mk = lambda t: {(r["accession"], _name(r["test"])) for r in Oracle.from_dir(loaded_db["out"], now=t, delta=loaded_db["delta"]).overdue(1.5)}
     lo, hi = mk(t0), mk(t1)
     got = {(r[0], r[1]) for r in res["table_rows"]}
-    assert 10 < len(lo) < 100  # 資料集中 >30 分鐘未放行者（自然堆疊），不受 limit 影響
+    assert 10 < len(lo) < 100  # 資料集中 >60 分鐘（快照移到白天後 30 分鐘門檻會超過模板 LIMIT 100，故改 60）未放行者（自然堆疊），不受 limit 影響
     stable, union = lo & hi, lo | hi
     assert stable <= got <= union or len((stable - got) | (got - union)) <= 2, (len(got), len(lo), len(hi))
     # 與預設 24h 相比必然更多（分鐘門檻確實生效）

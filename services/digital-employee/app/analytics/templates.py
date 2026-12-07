@@ -173,7 +173,11 @@ class AnalyticsEngine:
         if template_code == "REPORT_LAB_VOLUME":
             result = self._run_lab_volume(days=days, is_zh=is_zh)
         elif template_code == "REPORT_TAT_SUMMARY":
-            result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
+            if str(cfg.get("mode", "")).lower() == "staged":
+                # G3：分段 TAT（REPORT_TAT_SUMMARY 的唯讀變體；不新增模板代碼，allowed_templates 維持 6 個、RBAC 同為 Reports）
+                result = self._run_tat_staged(days=days, is_zh=is_zh)
+            else:
+                result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
         elif template_code == "REPORT_PENDING_VALIDATION":
             result = self._run_pending_validation(is_zh=is_zh)
         elif template_code == "MONITOR_OVERDUE_TESTS":
@@ -411,6 +415,72 @@ class AnalyticsEngine:
             "table_rows": rows,
             "metrics": {"days": days, "avg_tat_hours": avg_all, "max_p90_hours": max_p90, "breach_count": breaches},
             "severity": severity,
+        }
+
+    def _run_tat_staged(self, *, days: int, is_zh: bool) -> Dict[str, Any]:
+        """分段 TAT（分鐘）：每個檢驗項目的 collected→received、received→started、started→reported 與總計的中位數與 P90；
+        另含 started→prelim 與 prelim→final（completed_date＝首次結果／微生物首次 prelim；released_date＝最終報告）。唯讀。"""
+        def pc(expr: str, q: float) -> str:
+            return (f"ROUND(PERCENTILE_CONT({q}) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ({expr})) / 60.0)::numeric, 1)")
+        c2r, r2s = "s.received_date - s.collection_date", "a.started_date - s.received_date"
+        s2rep, tot = "a.released_date - a.started_date", "a.released_date - s.collection_date"
+        s2p, p2f = "a.completed_date - a.started_date", "a.released_date - a.completed_date"
+        sql = f"""
+            SELECT COALESCE(t.description, 'Unknown Test') AS test_name,
+                   COALESCE(ts.name, 'General') AS lab_unit,
+                   COUNT(a.id) AS n,
+                   {pc(c2r, 0.5)} AS c2r_median_min, {pc(c2r, 0.9)} AS c2r_p90_min,
+                   {pc(r2s, 0.5)} AS r2s_median_min, {pc(r2s, 0.9)} AS r2s_p90_min,
+                   {pc(s2rep, 0.5)} AS s2rep_median_min, {pc(s2rep, 0.9)} AS s2rep_p90_min,
+                   {pc(tot, 0.5)} AS total_median_min, {pc(tot, 0.9)} AS total_p90_min,
+                   {pc(s2p, 0.5)} AS started_to_prelim_median_min, {pc(p2f, 0.5)} AS prelim_to_final_median_min
+            FROM clinlims.analysis a
+            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
+            JOIN clinlims.sample s ON s.id = si.samp_id
+            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            WHERE a.released_date IS NOT NULL AND a.started_date IS NOT NULL AND a.completed_date IS NOT NULL
+              AND s.received_date IS NOT NULL AND s.collection_date IS NOT NULL
+              AND a.released_date >= NOW() - (:days * INTERVAL '1 day')
+            GROUP BY COALESCE(t.description, 'Unknown Test'), COALESCE(ts.name, 'General')
+            ORDER BY total_p90_min DESC NULLS LAST
+            LIMIT 50
+        """
+        queried = self._try_clinlims_query(sql, {"days": days})
+        if queried is not None:
+            _, rows = queried
+        else:
+            rows = [["Complete Blood Count (CBC)", "Hematology", 195, 12.0, 30.0, 8.0, 15.0, 18.0, 40.0, 40.0, 80.0, 10.0, 8.0],
+                    ["Blood Culture", "Microbiology", 29, 60.0, 120.0, 40.0, 90.0, 1500.0, 2600.0, 1700.0, 2800.0, 900.0, 900.0]]
+        columns_en = ["Test", "Lab Unit", "Completed", "Collected→Received median (min)", "Collected→Received P90 (min)",
+                      "Received→Started median (min)", "Received→Started P90 (min)", "Started→Reported median (min)",
+                      "Started→Reported P90 (min)", "Total median (min)", "Total P90 (min)",
+                      "Started→Prelim median (min)", "Prelim→Final median (min)"]
+        columns_zh = ["檢驗項目", "科別", "完成數", "採檢→收件 中位數(分)", "採檢→收件 P90(分)", "收件→開始 中位數(分)", "收件→開始 P90(分)",
+                      "開始→報告 中位數(分)", "開始→報告 P90(分)", "總計 中位數(分)", "總計 P90(分)", "開始→初報 中位數(分)", "初報→終報 中位數(分)"]
+        max_total_p90 = round(max((float(r[10] or 0) for r in rows), default=0.0), 1)
+        summary = (
+            f"近 {days} 天分段 TAT：共 {len(rows)} 項檢驗，總計 P90 最長 {max_total_p90} 分鐘。"
+            if is_zh
+            else f"Staged TAT for the past {days} day(s): {len(rows)} test(s); longest total P90 {max_total_p90} min."
+        )
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "檢驗項目數" if is_zh else "Tests", "value": len(rows), "unit": ""},
+                {"label": "最長總計 P90" if is_zh else "Max total P90", "value": max_total_p90, "unit": "min"},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "各檢驗項目總計 TAT 中位數（分鐘）" if is_zh else "Total TAT median by test (minutes)",
+                "x_label": "檢驗項目" if is_zh else "Test",
+                "y_label": "分鐘" if is_zh else "minutes",
+                "data": [{"label": str(r[0]), "value": float(r[9] or 0)} for r in rows[:12]],
+            },
+            "table_columns": columns_zh if is_zh else columns_en,
+            "table_rows": rows,
+            "metrics": {"days": days, "variant": "staged", "test_count": len(rows), "max_total_p90_min": max_total_p90},
+            "severity": "INFO",
         }
 
     def _run_pending_validation(self, *, is_zh: bool) -> Dict[str, Any]:
