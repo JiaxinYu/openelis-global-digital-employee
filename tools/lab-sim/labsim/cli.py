@@ -33,8 +33,13 @@ def main(argv=None):
         print(f"out: {out}")
     elif a.cmd == "load":
         from .ingest.loader import load_dataset
+        from .ingest.safety import SafetyError
         now = datetime.fromisoformat(a.now) if a.now else None
-        res = load_dataset(a.dsn, Path(a.data), rebase_now=a.rebase_now, now=now, tz=a.tz, clean_only=a.clean_only)
+        try:
+            res = load_dataset(a.dsn, Path(a.data), rebase_now=a.rebase_now, now=now, tz=a.tz, clean_only=a.clean_only)
+        except SafetyError as exc:
+            print(f"REFUSED: {exc}", file=sys.stderr)
+            return 2
         print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
     else:
         from .oracle import Oracle
