@@ -31,5 +31,6 @@ tests/digital-employee/sim/run_all.sh --seed 42 --round R3 --container          
 tests/digital-employee/sim/run_all.sh --seed 43 --round R3_seed43 --container --skip-regression
 (cd tests/digital-employee/sim && ../.venv/bin/python aggregate.py R1 R2 R3 R3_seed43)    # results.json / timing_report.json / regression_diff.txt
 ```
+**重要**：兩個 seed 都要帶 `--container`——SIM-ERR-03 只由容器步驟取得證據，不帶則 ERR-03 為 NOT_RUN（統計 65/1/3 而非 66/1/2）。
 `--container` 需 `sudo docker compose`（專案 oe-agent-sim，只用本機既有映像、不 pull；必要時加只限該 bridge 的 iptables-legacy DOCKER-USER 規則，結束 `down -v` 並移除）。
 單獨 pytest：`cd tests/digital-employee && QA_PG_PORT=5432 LABSIM_ALLOW_LOAD=1 LLM_PROVIDER=mock SIM_SEED=42 SIM_ROUND=R3 .venv/bin/python -m pytest sim -v`。

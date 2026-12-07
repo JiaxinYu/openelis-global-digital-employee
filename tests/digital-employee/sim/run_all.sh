@@ -4,6 +4,7 @@
 #   tests/digital-employee/sim/run_all.sh [--seed 42] [--round R3] [--container] [--aggregate "R1 R2 R3 R3_seed43"] [--skip-regression]
 # 前置：本機 PostgreSQL（預設 127.0.0.1:${QA_PG_PORT:-5432}，資料庫 clinlims_sim 已備妥；見 tools/lab-sim/README.md 與 recon.md）；
 #       Python venv（VENV 環境變數，預設 <repo>/tests/digital-employee/.venv，或主 checkout 的同路徑）。無外網、不 pull 映像、不 push。
+# 注意：SIM-ERR-03（停止 agent 後的連線錯誤）只由 --container 步驟取得證據；不帶 --container 時 ERR-03 為 NOT_RUN（69 ID 統計會少 1 個 PASS）。
 # --container：另做容器沙盒 smoke（sudo docker compose 專案 oe-agent-sim；用本機既有映像；必要時只限該 bridge 的 iptables-legacy DOCKER-USER 規則，結束 down -v 並移除；
 #              動作記到 $ENV_LOG，預設 /workspace/research/openelis-agent-6h/logs/env_actions.log 或 logs/<round>/env_actions.log）。
 set -uo pipefail
@@ -87,7 +88,7 @@ PYEOF
     cleanup; trap - EXIT
   fi
 else
-  step "6/7 容器 smoke：略過（未指定 --container）"
+  step "6/7 容器 smoke：略過（未指定 --container）— 注意：SIM-ERR-03 將為 NOT_RUN"
 fi
 step "7/7 統計與彙整"
 (cd "$SIM" && "$PY" stats.py "$ROUND" | head -40)
