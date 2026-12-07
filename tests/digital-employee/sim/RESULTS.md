@@ -36,5 +36,19 @@ G1–G4：G1 已修；G2/G3/G4 目前僅有紅燈探針（未修，R2 視時間�
 - 補齊 R2 的 NOT_RUN：GEN-03、ERR-03（容器內停止 agent）、ERR-04、TIME-01/02/03、LOG-02 皆 PASS；E2E-01/02 維持 NOT_RUN（既有 Playwright harness 20/20 PASS 但不含擬真資料／截圖，且不得新增 Playwright 測試）。
 - persona 覆蓋：每個 persona（U1–U7）≥4 個通過情境（U1:5、U2:6、U3–U7:4）。
 - G2 severity 已修（+2 行；既有 129 全綠；02b 轉綠）。G3 分段 TAT 維持 KNOWN_ISSUE（schema 證據 `logs/R3/g3_schema_evidence.txt`；注意：真實 OE schema 其實有 collection/received/started/completed/released 欄位，限制在沙盒 schema／loader／模板）。HITL-05b（重放 409 未稽核）維持 KNOWN_ISSUE，待家鑫/Mark 決議。
-- 開發期失敗（T 類）：TIME-02 科別假設被推翻（≥3→≥2）、GEN-09 在 seed 43 的固定容差過緊（改二項 3σ）、run_all 容器腳本兩個小錯；原始輸出在 `logs/R3_dev_iterations/`。
+- 開發期失敗（T 類）：TIME-02 科別假設被推翻（曾暫降 ≥2；C2 已修產生器快照時點後恢復 ≥3）、GEN-09 在 seed 43 的固定容差過緊（改二項 3σ）、run_all 容器腳本兩個小錯；原始輸出在 `logs/R3_dev_iterations/`。
 - `regression_diff.txt`（R1→R2→R3→R3s43）、`results.json`、`timing_report.json` 已入庫。
+
+## C2（Phase 3 修正）自測結果
+
+自測結果（非驗收）。三輪：`C2_R1`（seed 42，含既有 pytest 129、既有 Playwright 20、新 sim E2E、容器）、`C2_R1_seed43`（含 --e2e、--container）、`C2_R1_seed44`（--container，未帶 --e2e）。
+
+| 輪次 | sim pytest | 69-ID 層級 |
+|---|---|---|
+| C2_R1 | 161 PASS | 69 PASS |
+| C2_R1_seed43 | 161 PASS | 69 PASS |
+| C2_R1_seed44 | 161 PASS | 67 PASS、2 NOT_RUN（E2E-01/02，未帶 --e2e） |
+
+- ERR-03 與 E2E 之 ID 來自 `id_overrides.json`（容器探測／sim E2E），seed 43、44 也必須帶 `--container`。
+- 開發期失敗（T 類）見 `logs/C2_R1/retries.jsonl`；原始輸出在 `logs/C2_dev_iterations/`，前後對照證據在 `logs/C2_evidence/`。
+- 重跑：`tests/digital-employee/sim/run_all.sh --seed 42 --round C2_R1 --container --e2e`

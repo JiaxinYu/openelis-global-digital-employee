@@ -1,7 +1,7 @@
 """彙整（開發者自測，非 QA 驗收）：由各 round 的 stats.json／events.jsonl 產生
   results.json（schema：results[]={round,test_id,title,class,verdict,attempts,duration_ms,evidence_paths[],notes}＋scenarios[]＋screens[]）、
   regression_diff.txt（R1→R2→R3→R3s43 逐 ID 對照＋既有 pytest 129 前後）、timing_report.json（複製自指定 round）。
-用法：python aggregate.py R1 R2 R3 R3_seed43   （最後一個為第二 seed 的 round；timing 取第一個含 timing_report.json 的最後 round）"""
+用法：python aggregate.py R1 R2 R3 R3_seed43 C2_R1 C2_R1_seed43 C2_R1_seed44   （名稱含 seed 的是其他 seed；彙整的 scenarios／timing 取最後一個非 seed round）"""
 import csv
 import json
 import re
@@ -41,7 +41,7 @@ def main(rounds):
                                 duration_ms=sum(e["duration_ms"] for e in evs),
                                 evidence_paths=sorted({f"tests/digital-employee/sim/logs/{rnd}/{Path(e['raw_ref']).as_posix().split('/', 1)[0]}" for e in evs if e.get("raw_ref")})[:5],
                                 notes=note))
-    final = rounds[-2] if len(rounds) > 1 and rounds[-1].endswith("seed43") else rounds[-1]
+    final = next((r for r in reversed(rounds) if "seed" not in r), rounds[-1])   # 最後一個 seed 42 的 round
     scen = []
     sm = LOGS / final / "scenario_matrix.csv"
     if sm.exists():
