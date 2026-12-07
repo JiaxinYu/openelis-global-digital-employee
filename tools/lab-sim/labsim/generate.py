@@ -14,6 +14,7 @@ from .timing import TZ, downtime_windows, draw_arrival, draw_phases, is_night, l
 from .values import classify, draw_value, fmt_value
 
 ANCHOR = datetime(2026, 12, 1, 0, 0, 0, tzinfo=TZ)
+SNAPSHOT_OFFSET = timedelta(hours=10, minutes=30)  # 快照時點 = anchor + days 天 + 10:30（原為午夜，非微生物科在製品僅 1–2 支）
 ACC_PREFIX = "SIM26"
 
 
@@ -90,7 +91,7 @@ def generate(seed: int, profile: str, out_dir, anchor: datetime = ANCHOR):
 
     prof = PROFILES[profile]
     days = prof["days"]
-    cutoff = anchor + timedelta(days=days)
+    cutoff = anchor + timedelta(days=days) + SNAPSHOT_OFFSET   # 快照落在白天尖峰（預設 10:30），各科都有在製品
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     counter = [0]
@@ -115,7 +116,7 @@ def generate(seed: int, profile: str, out_dir, anchor: datetime = ANCHOR):
         spec = CATEGORIES[cat]
         for _ in range(n_samples):
             sample_cat_count[cat] += 1
-            collected = draw_arrival(r_arr, anchor, days, flat=(cat == "bg")).replace(microsecond=0)
+            collected = draw_arrival(r_arr, anchor, days, flat=(cat == "bg"), tail=SNAPSHOT_OFFSET).replace(microsecond=0)
             acc = new_acc()
             pid_n = r_pat.randrange(max(50, n_samples * 3 // 5))
             patient_id = f"SIMPID{cat[:2].upper()}{pid_n:05d}"

@@ -1,7 +1,7 @@
 """開發者自測（self-test），不是 QA 驗收。C 段補齊：SIM-GEN-03、SIM-TIME-01/02/03、SIM-ERR-04。"""
 import hashlib
-import os
 import json
+import os
 import statistics
 from collections import Counter
 from datetime import datetime
@@ -68,8 +68,10 @@ def test_sim_time_01_tat_long_tail_and_night_shift(rows42):
             continue
         h = (datetime.fromisoformat(r["reported"]) - datetime.fromisoformat(r["received"])).total_seconds() / 3600
         allv.append(h)
+        if r["stat"]:
+            continue   # T 類修正（C2 第 3 項後）：夜班 STAT 占比較高且 STAT 走優先通道（較快），會掩蓋夜班人力差異；日夜比較只用例行（同優先級）
         (night if is_night(datetime.fromisoformat(r["received"])) else day).append(h)
-    assert len(night) > 100 and len(day) > 500
+    assert len(night) > 100 and len(day) > 500, (len(night), len(day))
     assert percentile_cont(allv, 0.9) > statistics.mean(allv) > statistics.median(allv)   # 長尾
     assert statistics.mean(night) > statistics.mean(day), (statistics.mean(night), statistics.mean(day))
 
@@ -99,7 +101,7 @@ def test_sim_time_02_overdue_set_is_natural(loaded_db, tmp_path):
     stable, union = key(o0) & key(o1), key(o0) | key(o1)
     assert stable <= got <= union or len((stable - got) | (got - union)) <= 2
     secs = Counter(_section(r["test"]) for r in o1)
-    assert len(secs) >= 2, secs   # 計畫假設「≥3 科別」被推翻：自然堆疊集中於微生物與生化（實測 2 科別），見 C_final 假設表
+    assert len(secs) >= 3, secs   # C2 第 1 項：快照移到白天 10:30 後恢復為 ≥3 科別（seed 42/43/44）
     bins = Counter(next(i for i, e in enumerate((1, 2, 6, 24, 1e9)) if (t1 - r["received"]).total_seconds() / 3600 < e) for r in o1)
     assert len(bins) >= 3, bins
 
@@ -170,3 +172,53 @@ async def test_sim_err_04_bad_data_does_not_break_loader_or_agent(loaded_db, sim
         record_raw(p, b, prompt=p, persona="qa_admin", status=r.status_code)
         assert r.status_code == 200 and b["analytics"]["template_code"] == tpl, (p, r.status_code)
         assert_real_db(b["analytics"])
+
+
+# ---------------------------------------------------------------------------
+# C2 第 1、3 項：快照在製品（WIP）覆蓋各科別；STAT 與例行 TAT 明顯分離（seed 42/43/44 都要成立）
+# ---------------------------------------------------------------------------
+_GEN_CACHE = {}
+
+
+def _gen(seed, tmp_root):
+    if seed not in _GEN_CACHE:
+        from labsim.generate import generate
+        d = tmp_root / f"seed{seed}"
+        _GEN_CACHE[seed] = (d, generate(seed=seed, profile="small", out_dir=d))
+    return _GEN_CACHE[seed]
+
+
+@pytest.mark.parametrize("seed", [42, 43, 44])
+def test_sim_time_02b_snapshot_wip_covers_sections(seed, tmp_path_factory):
+    """快照（snapshot_cutoff）在白天尖峰：>30 分鐘未放行的在製品分佈於 ≥3 個科別，且微生物／生化／血液各 ≥10 筆。"""
+    d, man = _gen(seed, tmp_path_factory.mktemp("wip"))
+    cutoff = datetime.fromisoformat(man["snapshot_cutoff"])
+    assert 9 <= cutoff.hour <= 12, cutoff   # 白天尖峰，不是午夜
+    orc = Oracle.from_dir(d, now=cutoff, rebased=False)
+    ov = orc.overdue(0.5)
+    secs = Counter(_section(r["test"]) for r in ov)
+    path = simlib.SIM_DIR / "logs" / os.environ.get("SIM_ROUND", "R1") / f"time02_sections_seed{seed}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(seed=seed, snapshot_cutoff=man["snapshot_cutoff"], overdue_gt_30min_by_section=secs,
+                                    total=len(ov)), ensure_ascii=False, indent=1), encoding="utf-8")
+    assert len(secs) >= 3, secs
+    for sec in ("Microbiology", "Biochemistry", "Hematology"):
+        assert secs[sec] >= 10, secs
+
+
+@pytest.mark.parametrize("seed", [42, 43, 44])
+def test_sim_time_04_stat_clearly_faster_than_routine(seed, tmp_path_factory):
+    """各類別 STAT「收件→報告」中位數明顯短於例行（≤0.6×）；生化 STAT<60 分、例行≥100 分（不含離群）。"""
+    d, _ = _gen(seed, tmp_path_factory.mktemp("stat"))
+    rows = read_jsonl(d / "samples.jsonl")
+    med = {}
+    for cat in ("hema", "chem", "coag"):
+        for stat in (True, False):
+            v = [(datetime.fromisoformat(r["reported"]) - datetime.fromisoformat(r["received"])).total_seconds() / 60
+                 for r in rows if r["category"] == cat and r["loaded"] and r["reported"] and r["received"]
+                 and r["stat"] == stat and not r["outlier"]]
+            assert len(v) >= 50, (cat, stat, len(v))
+            med[(cat, stat)] = statistics.median(v)
+    for cat in ("hema", "chem", "coag"):
+        assert med[(cat, True)] <= 0.6 * med[(cat, False)], (cat, med[(cat, True)], med[(cat, False)])
+    assert med[("chem", True)] < 60 and med[("chem", False)] >= 100, med

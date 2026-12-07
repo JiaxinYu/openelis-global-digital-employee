@@ -19,15 +19,20 @@ def sec(minutes: float) -> timedelta:
     return timedelta(seconds=max(1.0, minutes * 60.0))
 
 
-def draw_arrival(r, anchor: datetime, days: int, flat: bool) -> datetime:
-    """非齊次泊松：先選日（週末 ×0.5），再選時（尖峰權重；血氣平坦），分秒均勻。"""
+def draw_arrival(r, anchor: datetime, days: int, flat: bool, tail: timedelta = timedelta(0)) -> datetime:
+    """非齊次泊松：先選日（週末 ×0.5），再選時（尖峰權重；血氣平坦），分秒均勻。
+    tail>0 時多一個「尾日」（第 days 天，只到 tail 為止），使快照時點之前持續有進件（拒絕抽樣，自然形成較少的尾日權重）。"""
+    n = days + (1 if tail else 0)
     day_w = []
-    for d in range(days):
+    for d in range(n):
         wd = (anchor + timedelta(days=d)).weekday()
         day_w.append(0.5 if wd >= 5 else 1.0)
-    d = r.choices(range(days), weights=day_w)[0]
-    h = r.randrange(24) if flat else r.choices(range(24), weights=HOUR_WEIGHTS)[0]
-    return anchor + timedelta(days=d, hours=h, seconds=r.randrange(3600) + r.random())
+    while True:
+        d = r.choices(range(n), weights=day_w)[0]
+        h = r.randrange(24) if flat else r.choices(range(24), weights=HOUR_WEIGHTS)[0]
+        t = anchor + timedelta(days=d, hours=h, seconds=r.randrange(3600) + r.random())
+        if t < anchor + timedelta(days=days) + tail:
+            return t
 
 
 def downtime_windows(r, anchor: datetime, days: int):
@@ -55,6 +60,8 @@ def draw_phases(r, cat: dict, collected: datetime, stat: bool, ward_batch: bool,
     m2, s2 = cat["ph2"]
     m3, s3 = cat["ph3"]
     scale = 0.5 if stat else 1.0
+    # 報告階段：STAT 走優先通道（×0.35）、例行走批次放行（×1.15）；全 STAT 的血氣站不調整
+    p3s = 1.0 if cat.get("stat_day", 0) >= 1.0 else (0.35 if stat else 1.15)
     outlier = None
     if r.random() < 0.02:
         outlier = r.choice([1, 2, 3])
@@ -74,6 +81,6 @@ def draw_phases(r, cat: dict, collected: datetime, stat: bool, ward_batch: bool,
         if a <= analyzed < b:
             analyzed = b + timedelta(seconds=r.expovariate(1 / 600.0))
             break
-    p3 = lognormal_minutes(r, m3, s3) * mult[3] * (1.5 if is_night(analyzed) else 1.0)
+    p3 = lognormal_minutes(r, m3, s3) * p3s * mult[3] * (1.5 if is_night(analyzed) else 1.0)
     reported = analyzed + sec(p3)
     return received, analyzed, reported, outlier
