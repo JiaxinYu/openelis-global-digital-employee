@@ -28,3 +28,13 @@ G1–G4：G1 已修；G2/G3/G4 目前僅有紅燈探針（未修，R2 視時間�
 - G4：詞界比對修復（紅→綠，AGT-11 不再 xfail）。
 - 發現：重放 409 未寫稽核（HITL-05b，K）。
 - 容器沙盒 smoke（compose 專案 oe-agent-sim）：3 情境 data_source=db 且與 oracle 一致，已 down -v 並移除 iptables 規則。
+
+## Round 3（2026-12-08，開發者自測；非最終驗收）
+命令：`tests/digital-employee/sim/run_all.sh --seed 42 --round R3 --container`、`... --seed 43 --round R3_seed43 --container --skip-regression`、`python aggregate.py R1 R2 R3 R3_seed43`。
+- **seed 42（R3）與 seed 43（R3_seed43）各完整驗證一次**：sim pytest 皆 **141 passed、1 xfailed（HITL-05b＝K）、0 failed**；既有 pytest 129 → 皆 129 passed；情境 S01–S31（34 項含 AUD）全 PASS；容器 smoke（3 情境＋ERR-03）皆 PASS。
+- 69 個測試 ID 層級：**66 PASS、1 PASS_WITH_KNOWN_GAP（HITL-05）、0 FAIL、2 NOT_RUN（E2E-01/02）**；兩個 seed 相同。依類別見 `logs/R3/stats.md`。
+- 補齊 R2 的 NOT_RUN：GEN-03、ERR-03（容器內停止 agent）、ERR-04、TIME-01/02/03、LOG-02 皆 PASS；E2E-01/02 維持 NOT_RUN（既有 Playwright harness 20/20 PASS 但不含擬真資料／截圖，且不得新增 Playwright 測試）。
+- persona 覆蓋：每個 persona（U1–U7）≥4 個通過情境（U1:5、U2:6、U3–U7:4）。
+- G2 severity 已修（+2 行；既有 129 全綠；02b 轉綠）。G3 分段 TAT 維持 KNOWN_ISSUE（schema 證據 `logs/R3/g3_schema_evidence.txt`；注意：真實 OE schema 其實有 collection/received/started/completed/released 欄位，限制在沙盒 schema／loader／模板）。HITL-05b（重放 409 未稽核）維持 KNOWN_ISSUE，待家鑫/Mark 決議。
+- 開發期失敗（T 類）：TIME-02 科別假設被推翻（≥3→≥2）、GEN-09 在 seed 43 的固定容差過緊（改二項 3σ）、run_all 容器腳本兩個小錯；原始輸出在 `logs/R3_dev_iterations/`。
+- `regression_diff.txt`（R1→R2→R3→R3s43）、`results.json`、`timing_report.json` 已入庫。

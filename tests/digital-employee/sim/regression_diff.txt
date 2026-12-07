@@ -1,80 +1,80 @@
 regression_diff（開發者自測；各 round 逐 ID verdict，→ 表示與前一欄不同）
 
-ID          R1                    R2                    R3                    R3_seed43             
-----------------------------------------------------------------------------------------------------
-SIM-GEN-01  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-02  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-03  NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-GEN-04  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-05  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-06  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-07  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-08  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-09  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-10  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-11  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-12  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-13  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-14  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-15  PASS                  PASS                  PASS                  PASS                  
-SIM-GEN-16  PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-01PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-02PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-03PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-04PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-05PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-06PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-07PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-08PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-09PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-10PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-11PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-12PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-13PASS                  PASS                  PASS                  PASS                  
-SIM-INGEST-14PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-01  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-02  KNOWN_GAP             PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP     <-- 變動
-SIM-AGT-03  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-04  KNOWN_GAP             PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-05  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-06  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-07  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-08  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-09  PASS                  PASS                  PASS                  PASS                  
-SIM-AGT-10  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-11  KNOWN_GAP             PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-12  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-13  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-14  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AGT-15  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-01 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-02 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-03 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-04 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-05 NOT_RUN               PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP     <-- 變動
-SIM-HITL-06 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-07 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-HITL-08 NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AUD-01  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AUD-02  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AUD-03  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-AUD-04  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-ERR-01  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-ERR-02  NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
-SIM-ERR-03  NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-ERR-04  NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-TIME-01 NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-TIME-02 NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-TIME-03 NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-LOG-01  PASS                  PASS                  PASS                  PASS                  
-SIM-LOG-02  NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
-SIM-LOG-03  PASS                  PASS                  PASS                  PASS                  
-SIM-E2E-01  NOT_RUN               NOT_RUN               NOT_RUN               NOT_RUN               
-SIM-E2E-02  NOT_RUN               NOT_RUN               NOT_RUN               NOT_RUN               
+ID            R1                    R2                    R3                    R3_seed43             
+------------------------------------------------------------------------------------------------------
+SIM-GEN-01    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-02    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-03    NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-GEN-04    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-05    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-06    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-07    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-08    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-09    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-10    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-11    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-12    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-13    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-14    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-15    PASS                  PASS                  PASS                  PASS                  
+SIM-GEN-16    PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-01 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-02 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-03 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-04 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-05 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-06 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-07 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-08 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-09 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-10 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-11 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-12 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-13 PASS                  PASS                  PASS                  PASS                  
+SIM-INGEST-14 PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-01    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-02    KNOWN_GAP             PASS_WITH_KNOWN_GAP   PASS                  PASS                    <-- 變動
+SIM-AGT-03    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-04    KNOWN_GAP             PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-05    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-06    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-07    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-08    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-09    PASS                  PASS                  PASS                  PASS                  
+SIM-AGT-10    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-11    KNOWN_GAP             PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-12    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-13    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-14    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AGT-15    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-01   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-02   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-03   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-04   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-05   NOT_RUN               PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP   PASS_WITH_KNOWN_GAP     <-- 變動
+SIM-HITL-06   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-07   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-HITL-08   NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AUD-01    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AUD-02    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AUD-03    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-AUD-04    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-ERR-01    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-ERR-02    NOT_RUN               PASS                  PASS                  PASS                    <-- 變動
+SIM-ERR-03    NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-ERR-04    NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-TIME-01   NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-TIME-02   NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-TIME-03   NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-LOG-01    PASS                  PASS                  PASS                  PASS                  
+SIM-LOG-02    NOT_RUN               NOT_RUN               PASS                  PASS                    <-- 變動
+SIM-LOG-03    PASS                  PASS                  PASS                  PASS                  
+SIM-E2E-01    NOT_RUN               NOT_RUN               NOT_RUN               NOT_RUN               
+SIM-E2E-02    NOT_RUN               NOT_RUN               NOT_RUN               NOT_RUN               
 
 既有 pytest（tests/digital-employee 預設 testpaths，不含 sim）：R1: 129 passed；R2: 129 passed；R3: 129 passed；R3_seed43: 129 passed
 R1: pytest 項目層級 {'PASS': 66, 'KNOWN_GAP': 6}；ID 層級 {'PASS': 37, 'NOT_RUN': 29, 'KNOWN_GAP': 3}
 R2: pytest 項目層級 {'PASS': 118, 'KNOWN_GAP': 2}；ID 層級 {'PASS': 58, 'NOT_RUN': 9, 'PASS_WITH_KNOWN_GAP': 2}
-R3: pytest 項目層級 {'PASS': 139, 'KNOWN_GAP': 2}；ID 層級 {'PASS': 65, 'PASS_WITH_KNOWN_GAP': 2, 'NOT_RUN': 2}
-R3_seed43: pytest 項目層級 {'PASS': 139, 'KNOWN_GAP': 2}；ID 層級 {'PASS': 65, 'PASS_WITH_KNOWN_GAP': 2, 'NOT_RUN': 2}
+R3: pytest 項目層級 {'PASS': 141, 'KNOWN_GAP': 1}；ID 層級 {'PASS': 66, 'PASS_WITH_KNOWN_GAP': 1, 'NOT_RUN': 2}
+R3_seed43: pytest 項目層級 {'PASS': 141, 'KNOWN_GAP': 1}；ID 層級 {'PASS': 66, 'PASS_WITH_KNOWN_GAP': 1, 'NOT_RUN': 2}
 verdict 有變動的 ID：SIM-GEN-03, SIM-AGT-02, SIM-AGT-04, SIM-AGT-07, SIM-AGT-10, SIM-AGT-11, SIM-AGT-12, SIM-AGT-13, SIM-AGT-14, SIM-AGT-15, SIM-HITL-01, SIM-HITL-02, SIM-HITL-03, SIM-HITL-04, SIM-HITL-05, SIM-HITL-06, SIM-HITL-07, SIM-HITL-08, SIM-AUD-01, SIM-AUD-02, SIM-AUD-03, SIM-AUD-04, SIM-ERR-01, SIM-ERR-02, SIM-ERR-03, SIM-ERR-04, SIM-TIME-01, SIM-TIME-02, SIM-TIME-03, SIM-LOG-02

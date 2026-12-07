@@ -1535,7 +1535,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 891,
+   "duration_ms": 971,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1557,7 +1557,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1595,
+   "duration_ms": 1715,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1568,7 +1568,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 47,
+   "duration_ms": 83,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1579,7 +1579,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 33,
+   "duration_ms": 41,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1590,7 +1590,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 14,
+   "duration_ms": 17,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1601,7 +1601,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 20,
+   "duration_ms": 25,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1612,7 +1612,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 6,
+   "duration_ms": 7,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1623,7 +1623,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 11,
+   "duration_ms": 14,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1634,7 +1634,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 12,
+   "duration_ms": 15,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1645,7 +1645,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 195,
+   "duration_ms": 196,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1656,7 +1656,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 9,
+   "duration_ms": 6,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1667,7 +1667,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 2,
+   "duration_ms": 3,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1689,7 +1689,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 141,
+   "duration_ms": 179,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1700,7 +1700,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1342,
+   "duration_ms": 1569,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1711,7 +1711,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 45,
+   "duration_ms": 64,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1744,7 +1744,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 45,
+   "duration_ms": 64,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1766,7 +1766,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 4,
+   "duration_ms": 5,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1799,7 +1799,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 24,
+   "duration_ms": 27,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1810,7 +1810,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 62,
+   "duration_ms": 81,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1821,7 +1821,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 7,
+   "duration_ms": 10,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1832,7 +1832,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 4367,
+   "duration_ms": 4079,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1854,7 +1854,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 429,
+   "duration_ms": 537,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1865,7 +1865,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 301,
+   "duration_ms": 339,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1873,14 +1873,12 @@
    "round": "R3",
    "test_id": "SIM-AGT-02",
    "title": "危急 vs 異常分級（S01）",
-   "class": "K",
-   "verdict": "PASS_WITH_KNOWN_GAP",
+   "class": "-",
+   "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 681,
-   "evidence_paths": [
-    "tests/digital-employee/sim/logs/R3/logs"
-   ],
-   "notes": "G2：severity 規則（任何 abnormal 皆 CRITICAL）— KNOWN_ISSUE，證據 test_sim_agt_02b…/xfail strict"
+   "duration_ms": 871,
+   "evidence_paths": [],
+   "notes": ""
   },
   {
    "round": "R3",
@@ -1889,7 +1887,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 291,
+   "duration_ms": 302,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1900,7 +1898,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 589,
+   "duration_ms": 549,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1911,7 +1909,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 269,
+   "duration_ms": 305,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1922,7 +1920,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 515,
+   "duration_ms": 548,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1933,7 +1931,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 376,
+   "duration_ms": 423,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1944,7 +1942,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 303,
+   "duration_ms": 363,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1955,7 +1953,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 154,
+   "duration_ms": 158,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1966,7 +1964,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 146,
+   "duration_ms": 145,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1977,7 +1975,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 605,
+   "duration_ms": 648,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1988,7 +1986,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 108,
+   "duration_ms": 102,
    "evidence_paths": [],
    "notes": ""
   },
@@ -1999,7 +1997,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 219,
+   "duration_ms": 232,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2010,7 +2008,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 75,
+   "duration_ms": 71,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2021,7 +2019,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 292,
+   "duration_ms": 351,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2032,7 +2030,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 66,
+   "duration_ms": 70,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2043,7 +2041,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 78,
+   "duration_ms": 90,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2054,7 +2052,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 77,
+   "duration_ms": 81,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2065,7 +2063,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 3297,
+   "duration_ms": 3307,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2076,7 +2074,7 @@
    "class": "K",
    "verdict": "PASS_WITH_KNOWN_GAP",
    "attempts": 1,
-   "duration_ms": 191,
+   "duration_ms": 221,
    "evidence_paths": [
     "tests/digital-employee/sim/logs/R3/logs"
    ],
@@ -2089,7 +2087,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 50,
+   "duration_ms": 61,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2100,7 +2098,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 212,
+   "duration_ms": 65,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2111,7 +2109,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 107,
+   "duration_ms": 114,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2144,7 +2142,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 27,
+   "duration_ms": 29,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2155,7 +2153,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 70,
+   "duration_ms": 72,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2177,7 +2175,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1088,
+   "duration_ms": 1242,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2199,7 +2197,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 533,
+   "duration_ms": 605,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2210,7 +2208,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 111,
+   "duration_ms": 113,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2221,7 +2219,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 397,
+   "duration_ms": 494,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2232,7 +2230,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 123,
+   "duration_ms": 127,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2243,7 +2241,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1375,
+   "duration_ms": 1416,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2254,7 +2252,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1586,
+   "duration_ms": 1239,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2265,7 +2263,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1456,
+   "duration_ms": 1216,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2298,7 +2296,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 799,
+   "duration_ms": 984,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2320,7 +2318,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1727,
+   "duration_ms": 1828,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2331,7 +2329,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 60,
+   "duration_ms": 48,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2342,7 +2340,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 40,
+   "duration_ms": 26,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2353,7 +2351,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 14,
+   "duration_ms": 12,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2364,7 +2362,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 21,
+   "duration_ms": 20,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2375,7 +2373,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 6,
+   "duration_ms": 5,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2386,7 +2384,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 12,
+   "duration_ms": 9,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2397,7 +2395,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 14,
+   "duration_ms": 12,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2408,7 +2406,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 152,
+   "duration_ms": 151,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2452,7 +2450,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 133,
+   "duration_ms": 129,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2463,7 +2461,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1324,
+   "duration_ms": 1277,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2474,7 +2472,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 56,
+   "duration_ms": 55,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2507,7 +2505,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 56,
+   "duration_ms": 55,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2562,7 +2560,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 23,
+   "duration_ms": 22,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2573,7 +2571,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 75,
+   "duration_ms": 76,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2584,7 +2582,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 10,
+   "duration_ms": 7,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2595,7 +2593,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 3960,
+   "duration_ms": 4862,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2606,7 +2604,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 2,
+   "duration_ms": 1,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2617,7 +2615,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 421,
+   "duration_ms": 455,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2628,7 +2626,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 298,
+   "duration_ms": 301,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2636,14 +2634,12 @@
    "round": "R3_seed43",
    "test_id": "SIM-AGT-02",
    "title": "危急 vs 異常分級（S01）",
-   "class": "K",
-   "verdict": "PASS_WITH_KNOWN_GAP",
+   "class": "-",
+   "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 748,
-   "evidence_paths": [
-    "tests/digital-employee/sim/logs/R3_seed43/logs"
-   ],
-   "notes": "G2：severity 規則（任何 abnormal 皆 CRITICAL）— KNOWN_ISSUE，證據 test_sim_agt_02b…/xfail strict"
+   "duration_ms": 752,
+   "evidence_paths": [],
+   "notes": ""
   },
   {
    "round": "R3_seed43",
@@ -2652,7 +2648,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 277,
+   "duration_ms": 297,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2663,7 +2659,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 510,
+   "duration_ms": 542,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2674,7 +2670,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 264,
+   "duration_ms": 242,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2685,7 +2681,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 485,
+   "duration_ms": 477,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2696,7 +2692,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 390,
+   "duration_ms": 252,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2707,7 +2703,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 306,
+   "duration_ms": 336,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2718,7 +2714,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 167,
+   "duration_ms": 264,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2740,7 +2736,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 623,
+   "duration_ms": 548,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2751,7 +2747,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 100,
+   "duration_ms": 95,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2762,7 +2758,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 236,
+   "duration_ms": 219,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2773,7 +2769,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 80,
+   "duration_ms": 76,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2784,7 +2780,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 489,
+   "duration_ms": 404,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2795,7 +2791,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 59,
+   "duration_ms": 57,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2806,7 +2802,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 72,
+   "duration_ms": 81,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2817,7 +2813,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 68,
+   "duration_ms": 75,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2828,7 +2824,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 3285,
+   "duration_ms": 3286,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2839,7 +2835,7 @@
    "class": "K",
    "verdict": "PASS_WITH_KNOWN_GAP",
    "attempts": 1,
-   "duration_ms": 179,
+   "duration_ms": 180,
    "evidence_paths": [
     "tests/digital-employee/sim/logs/R3_seed43/logs"
    ],
@@ -2852,7 +2848,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 50,
+   "duration_ms": 246,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2863,7 +2859,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 207,
+   "duration_ms": 62,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2874,7 +2870,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 107,
+   "duration_ms": 106,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2885,7 +2881,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 27,
+   "duration_ms": 28,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2896,7 +2892,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 22,
+   "duration_ms": 15,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2907,7 +2903,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 24,
+   "duration_ms": 26,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2918,7 +2914,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 83,
+   "duration_ms": 66,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2940,7 +2936,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1101,
+   "duration_ms": 1089,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2962,7 +2958,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 567,
+   "duration_ms": 521,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2973,7 +2969,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 101,
+   "duration_ms": 117,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2984,7 +2980,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 466,
+   "duration_ms": 440,
    "evidence_paths": [],
    "notes": ""
   },
@@ -2995,7 +2991,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 146,
+   "duration_ms": 147,
    "evidence_paths": [],
    "notes": ""
   },
@@ -3006,7 +3002,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1453,
+   "duration_ms": 1105,
    "evidence_paths": [],
    "notes": ""
   },
@@ -3017,7 +3013,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1532,
+   "duration_ms": 1496,
    "evidence_paths": [],
    "notes": ""
   },
@@ -3028,7 +3024,7 @@
    "class": "-",
    "verdict": "PASS",
    "attempts": 1,
-   "duration_ms": 1403,
+   "duration_ms": 1458,
    "evidence_paths": [],
    "notes": ""
   },
