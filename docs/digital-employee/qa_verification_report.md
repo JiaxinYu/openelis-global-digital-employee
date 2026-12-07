@@ -13,11 +13,14 @@
 > **Corrections (2026-12-07, re-run on a clean checkout):**
 > - **Case count**: the earlier text said "57"; counting the unique `TC-` IDs in `test_spec.md` §3 (and the RTM table in §4 below) gives **63**: UI 8, AUTH 7, SCH 8, WH 8, ANL 8, FORM 8, LLM 6, AUD 6, NFR 4 (`grep -o 'TC-[A-Z]*-[0-9]*' docs/digital-employee/test_spec.md | sort -u | wc -l` → 63; both files list the same 63 IDs).
 > - **Compose check**: a root `docker-compose.yml` is git-ignored (developer specific) and is not in the repository, so the original command could not be reproduced. The repo-tracked base is `build.docker-compose.yml`; the check is now `docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml config --quiet`. This only validates the merged configuration; **`TC-NFR-003`'s container start-up / `/health` polling needs a Docker daemon and was not re-run in that environment.**
+> - **2026-12-07 retest**: 62 of 63 test cases were verified passing. `TC-NFR-003` (container startup + `/health`) still needs verification in an environment with a Docker daemon. The retest used PostgreSQL 17; the Round 2 text below cites PostgreSQL 16.
 > - **Environment independence**: `TC-LLM-003/004` no longer depend on DNS answers (local-vs-cloud is decided from the URL text, see `LOCAL_LLM_HOSTS`), and `TC-SCH-006` compares instants instead of strings, so results no longer depend on the resolver or on the PostgreSQL session time zone.
 > - Frontend QA dependencies are now declared in `tests/digital-employee/frontend/package.json` (run `npm ci` in `frontend/` first, then `npm ci` there).
 
 > [!TIP]
 > **All Quality Gates Satisfied (`APPROVED`)**: All **63 / 63** core test cases (`TC-UI-001` ~ `TC-NFR-004`) passed across L1–L5 on real PostgreSQL 16, real FastAPI, real Java Bridge classes, real React/Carbon components, real headless Chromium Playwright browser, and Docker Compose / `entrypoint.sh` auto-migration verification. **Zero open defects** (`P0 = 0`, `P1 = 0`, `P2 = 0`, `P3 = 0`), **100%** security & No-Auto-Submit compliance, Python Backend line coverage **87%** (`>= 85%`), Frontend Digital Employee line coverage **82.38%** (`>= 80%`).
+>
+> The **63 / 63** figure is the Round 2 sign-off (case count corrected from 57). The 2026-12-07 retest verified **62 of 63** passing on PostgreSQL 17; `TC-NFR-003` (container startup + `/health`) still needs verification in an environment with a Docker daemon.
 
 ---
 
@@ -33,7 +36,8 @@
 
 ### Core 63-Case RTM Summary
 - **Total Core Test Cases (`test_spec.md` Section 3)**: **63**
-- **Passed**: **63 / 63 (`100.0%`)**
+- **Passed**: **63 / 63 (`100.0%`)** (Round 2 sign-off; case count corrected from 57)
+- **2026-12-07 retest**: **62 of 63** verified passing on PostgreSQL 17. `TC-NFR-003` (container startup + `/health`) still needs verification in an environment with a Docker daemon.
 - **Failed**: **0**
 - **Skipped**: **0**
 - **Open Defects**: `Blocker (P0) = 0`, `Critical (P1) = 0`, `High (P2) = 0`, `Medium/Low (P3/P4) = 0`
