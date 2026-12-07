@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     llm_base_url: str = Field(default="", alias="LLM_BASE_URL")
     llm_api_key: str = Field(default="", alias="LLM_API_KEY")
     llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS")
+    # Comma/space separated host names that are explicitly trusted as LOCAL LLM endpoints
+    # (e.g. "llm-gw.hospital.example,.lan.example"). Built-in: localhost, loopback/private IP literals,
+    # ollama, vllm, local-llm, *.local, *.internal. DNS answers are never used to decide.
+    local_llm_hosts: str = Field(default="", alias="LOCAL_LLM_HOSTS")
 
     # Clinical Privacy Mode: dev_hybrid | local_only
     deployment_privacy_mode: Literal["dev_hybrid", "local_only"] = Field(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 from sqlalchemy import text
 
@@ -217,7 +219,12 @@ class TestSchedules:
         # Spec TC-SCH-006: Manual Run Now MUST NOT alter original scheduled next_run_at
         sch_list = await api_client.get("/internal/v1/schedules", headers=headers)
         updated_sch = next(s for s in sch_list.json()["schedules"] if s["id"] == sid)
-        assert updated_sch["next_run_at"].startswith("2030-01-07T08:00:00"), (
+        # Compare the INSTANT, not the string: next_run_at is a timestamptz and the API serialises it
+        # with the DB session's UTC offset (e.g. "+08:00" when PostgreSQL runs in Asia/Taipei), so the
+        # same moment can be rendered as 08:00+00:00 or 16:00+08:00.
+        actual_next_run = datetime.fromisoformat(updated_sch["next_run_at"])
+        assert actual_next_run.tzinfo is not None, "next_run_at must be timezone-aware"
+        assert actual_next_run == datetime.fromisoformat(fixed_next_run), (
             f"TC-SCH-006 violation: MANUAL Run Now altered next_run_at from {fixed_next_run} "
             f"to {updated_sch['next_run_at']}"
         )

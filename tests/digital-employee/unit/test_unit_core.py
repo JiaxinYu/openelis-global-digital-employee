@@ -19,6 +19,7 @@ from app.core.logging import JsonLogFormatter, metrics_registry
 from app.core.privacy import (
     PHIRedactor,
     is_local_or_private_url,
+    parse_local_llm_hosts,
     requires_phi_redaction,
     scrub_sensitive_data,
     validate_privacy_mode_on_startup,
@@ -281,6 +282,103 @@ class TestPrivacyAndLLMUnit:
         )
         assert is_local_or_private_url("http://127.0.0.1:11434/v1") is True
         assert is_local_or_private_url("https://api.openai.com/v1") is False
+
+    def test_tc_llm_003_local_decision_ignores_dns_answers(self, monkeypatch):
+        """Regression: fake-IP / rebinding DNS must not make a cloud host look local (fail-closed)."""
+        import socket
+
+        def fake_ip_dns(*args, **kwargs):  # what sandbox / proxy networks do for *every* public name
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.1", 443))]
+
+        monkeypatch.setattr(socket, "getaddrinfo", fake_ip_dns)
+        assert is_local_or_private_url("https://api.openai.com/v1") is False
+        assert is_local_or_private_url("https://llm.example.com/v1") is False
+        with pytest.raises(RuntimeError, match="FAIL-CLOSED"):
+            validate_privacy_mode_on_startup(
+                Settings(
+                    DEPLOYMENT_PRIVACY_MODE="local_only",
+                    LLM_PROVIDER="openai_compatible",
+                    LLM_BASE_URL="https://api.openai.com/v1",
+                )
+            )
+        assert requires_phi_redaction(
+            Settings(
+                DEPLOYMENT_PRIVACY_MODE="dev_hybrid",
+                LLM_PROVIDER="openai_compatible",
+                LLM_BASE_URL="https://api.openai.com/v1",
+            )
+        ) is True
+
+    def test_tc_llm_003_local_decision_never_calls_dns(self, monkeypatch):
+        import socket
+
+        def boom(*args, **kwargs):
+            raise AssertionError("DNS must not be consulted to decide local vs cloud")
+
+        monkeypatch.setattr(socket, "getaddrinfo", boom)
+        for url in (
+            "https://api.openai.com/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://ollama:11434/v1",
+            "http://unknown-host:11434/v1",
+        ):
+            is_local_or_private_url(url)
+
+    @pytest.mark.parametrize(
+        "url,expected",
+        [
+            ("http://localhost:11434/v1", True),
+            ("http://LOCALHOST.:11434/v1", True),
+            ("http://127.0.0.1:11434/v1", True),
+            ("http://[::1]:11434/v1", True),
+            ("http://10.1.2.3/v1", True),
+            ("http://172.16.5.4/v1", True),
+            ("http://192.168.1.10/v1", True),
+            ("http://[::ffff:127.0.0.1]/v1", True),
+            ("http://ollama:11434/v1", True),
+            ("http://vllm:8000/v1", True),
+            ("http://gpu01.internal/v1", True),
+            ("http://gpu01.local/v1", True),
+            ("https://api.openai.com/v1", False),
+            ("https://api.anthropic.com", False),
+            ("http://198.18.0.1/v1", False),  # RFC 2544 range used by fake-IP resolvers: not "private"
+            ("http://8.8.8.8/v1", False),
+            ("http://172.32.0.1/v1", False),
+            ("http://2130706433/v1", False),  # integer-encoded IP: unclear -> treat as cloud
+            ("http://unlisted-single-label/v1", False),  # needs explicit LOCAL_LLM_HOSTS entry
+            ("http://localhost@api.openai.com/v1", False),  # userinfo trick
+            ("http://localhost.evil.example/v1", False),
+            ("ftp://localhost/v1", False),
+            ("", False),
+            ("not a url", False),
+        ],
+    )
+    def test_tc_llm_003_local_url_classification(self, url, expected):
+        assert is_local_or_private_url(url) is expected
+
+    def test_tc_llm_003_explicit_local_host_allowlist(self):
+        extra = parse_local_llm_hosts("llm-gw.hospital.example, .lan.example")
+        assert is_local_or_private_url("https://llm-gw.hospital.example/v1", extra_local_hosts=extra) is True
+        assert is_local_or_private_url("https://a.lan.example/v1", extra_local_hosts=extra) is True
+        assert is_local_or_private_url("https://lan.example.evil.com/v1", extra_local_hosts=extra) is False
+        assert is_local_or_private_url("https://api.openai.com/v1", extra_local_hosts=extra) is False
+        assert is_local_or_private_url("https://llm-gw.hospital.example/v1") is False
+        cfg = Settings(
+            DEPLOYMENT_PRIVACY_MODE="local_only",
+            LLM_PROVIDER="openai_compatible",
+            LLM_BASE_URL="https://llm-gw.hospital.example/v1",
+            LOCAL_LLM_HOSTS="llm-gw.hospital.example",
+        )
+        validate_privacy_mode_on_startup(cfg)
+        assert requires_phi_redaction(cfg) is False
+        with pytest.raises(RuntimeError, match="FAIL-CLOSED"):
+            validate_privacy_mode_on_startup(
+                Settings(
+                    DEPLOYMENT_PRIVACY_MODE="local_only",
+                    LLM_PROVIDER="openai_compatible",
+                    LLM_BASE_URL="https://llm-gw.hospital.example/v1",
+                )
+            )
 
     def test_tc_llm_004_phi_redactor_strips_all_clinical_pii(self):
         redactor = PHIRedactor()

@@ -232,7 +232,7 @@ def main() -> int:
         pw_env = os.environ.copy()
         pw_env.update(
             {
-                "PLAYWRIGHT_BROWSERS_PATH": "/opt/ms-playwright",
+                "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright"),
                 "QA_E2E_BASE_URL": f"http://127.0.0.1:{VITE_PORT}",
                 "QA_E2E_CONTROL_URL": f"http://127.0.0.1:{CONTROL_PORT}",
                 "QA_E2E_WEBHOOK_URL": f"http://127.0.0.1:{WEBHOOK_PORT}/hook",

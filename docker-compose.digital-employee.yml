@@ -1,13 +1,14 @@
 # =============================================================================
 # OpenELIS Global Digital Employee — Docker Compose Extension
-# Compatible with OpenELIS Global 2 Light Mode (`docker-compose.yml`).
+# Overlay for the OpenELIS Global 2 base compose file `build.docker-compose.yml` (tracked in this repo).
+# (A root `docker-compose.yml` is git-ignored / developer specific and is NOT in the repository.)
 #
 # Usage (Standard / Mock or Cloud LLM):
-#   docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+#   docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
 #       --env-file .env --env-file .env.digital-employee up -d
 #
 # Usage (On-Premises Local LLM with Ollama):
-#   docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+#   docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
 #       --env-file .env --env-file .env.digital-employee --profile local-llm up -d
 # =============================================================================
 
@@ -59,6 +60,7 @@ services:
       - LLM_MODEL=${LLM_MODEL:-mock-v1}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - LLM_API_KEY=${LLM_API_KEY:-}
+      - LOCAL_LLM_HOSTS=${LOCAL_LLM_HOSTS:-}
       - DEPLOYMENT_PRIVACY_MODE=${DEPLOYMENT_PRIVACY_MODE:-dev_hybrid}
       - SQL_STATEMENT_TIMEOUT_MS=${SQL_STATEMENT_TIMEOUT_MS:-10000}
       - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
