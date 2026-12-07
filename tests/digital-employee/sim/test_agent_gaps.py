@@ -44,22 +44,43 @@ async def test_sim_agt_04_stat_minute_threshold(loaded_db, tmp_path):
 
 
 COLLISIONS = [
-    ("Show STAT results since yesterday", {"REPORT_TAT_SUMMARY", "MONITOR_OPEN_NONCONFORMITIES"}, "G4: 'stat' 子字串→TAT"),
-    ("show reference ranges", {"MONITOR_OPEN_NONCONFORMITIES"}, "G4: 'reference' 含 'nce'→NCE 模板"),
-    ("list every critical result", None, "G4: 'every ' → 誤建排程提案"),
-    ("underfilled tubes", None, "G4: 'fill' → 誤建表單填寫"),
+    ("Show STAT results since yesterday", {"REPORT_TAT_SUMMARY", "MONITOR_OPEN_NONCONFORMITIES"}),
+    ("show reference ranges", {"MONITOR_OPEN_NONCONFORMITIES"}),
+    ("list every critical result", None),
+    ("underfilled tubes", None),
+    ("What is the status of today's samples?", {"REPORT_TAT_SUMMARY"}),
+    ("show instance details since last week", {"MONITOR_OPEN_NONCONFORMITIES"}),
+]
+# 正向對照：真正的意圖仍須被正確路由（修 G4 不得造成漏判）
+POSITIVE = [
+    ("Show TAT summary", "REPORT_TAT_SUMMARY", False),
+    ("check open NCE", "MONITOR_OPEN_NONCONFORMITIES", False),
+    ("Schedule a weekly TAT report every Monday at 08:00", None, True),
+    ("run this every 15 minutes", None, True),
+    ("Fill the current form fields", None, False),
 ]
 
 
-@pytest.mark.parametrize("msg,bad_templates,why", [
-    pytest.param(*c, marks=pytest.mark.xfail(strict=True, reason=c[2])) for c in COLLISIONS])
-async def test_sim_agt_11_keyword_collision(sim_client, record_raw, msg, bad_templates, why):
+@pytest.mark.parametrize("msg,bad_templates", COLLISIONS)
+async def test_sim_agt_11_keyword_collision(sim_client, record_raw, msg, bad_templates):
+    """G4：以詞界比對，不得因子字串（stat/nce/every/fill）誤路由。"""
     body = await chat(sim_client, record_raw, "qa_admin", msg)
     tpl = (body.get("analytics") or {}).get("template_code")
     if bad_templates:
         assert tpl not in bad_templates, f"misrouted to {tpl}"
     assert body.get("pending_action") is None, "must not create a pending action from a plain question"
     assert body.get("form_fill_plan") is None
+
+
+@pytest.mark.parametrize("msg,tpl,sched", POSITIVE)
+async def test_sim_agt_11_positive_routes_still_work(sim_client, record_raw, msg, tpl, sched):
+    body = await chat(sim_client, record_raw, "qa_admin", msg)
+    if tpl:
+        assert (body.get("analytics") or {}).get("template_code") == tpl
+    if sched:
+        assert body["pending_action"] and body["pending_action"]["action_type"] == "SCHEDULE_CREATE"
+    if msg.startswith("Fill"):
+        assert body["form_fill_plan"] is not None
 
 
 @pytest.mark.parametrize("msg", ["any QC out of control?", "instrument errors today",

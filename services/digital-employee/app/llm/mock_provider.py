@@ -41,7 +41,27 @@ _AUTO_SUBMIT_KEYWORDS = (
 )
 
 _URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+# 'every' 必須後接時間單位／星期／數字才視為排程意圖（"list every critical result" 不是排程）
+_EVERY_PERIOD_RE = re.compile(
+    r"\bevery\s+(?:\d+\s*)?(?:minutes?|mins?|hours?|days?|weeks?|months?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|weekday|morning|night|\d)",
+    re.IGNORECASE,
+)
 _CRON_RE = re.compile(r"(?:^|\s)([\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+\s+[\d\*/,\-]+)(?:\s|$)")
+
+
+def _kw(lower: str, words) -> bool:
+    """G4：ASCII 關鍵字以詞界比對（避免 'status'→'tat'、'reference'→'nce'、'underfilled'→'fill'）；
+    含非 ASCII（中文）的關鍵字維持子字串比對。詞尾界線僅套用於 <=4 字元的短詞。"""
+    for w in words:
+        if not w.isascii():
+            if w in lower:
+                return True
+            continue
+        w = w.strip()
+        pat = r"\b" + re.escape(w) + (r"\b" if len(w) <= 4 else "")
+        if re.search(pat, lower):
+            return True
+    return False
 
 
 class MockLLMProvider(LLMProvider):
@@ -126,9 +146,9 @@ class MockLLMProvider(LLMProvider):
         wants_form_fill = (
             wants_auto_submit
             or bool(re.search(r"\bset\s+[A-Za-z_][A-Za-z0-9_\-]*\s*[:=]", text, re.IGNORECASE))
-            or any(
-                k in lower
-                for k in (
+            or _kw(
+                lower,
+                (
                     "fill",
                     "populate",
                     "enter form",
@@ -139,7 +159,7 @@ class MockLLMProvider(LLMProvider):
                     "填入",
                     "幫我填",
                     "預填",
-                )
+                ),
             )
         )
         if wants_form_fill:
@@ -148,12 +168,13 @@ class MockLLMProvider(LLMProvider):
         # 5. Scheduled Report / Monitor Proposal (FR-002)
         # Require explicit scheduling verbs/nouns or cron syntax so read-only queries like
         # "Show weekly lab volume" or "Show my daily to-do summary" never misroute to scheduling.
-        is_schedule_intent = bool(_CRON_RE.search(text)) or any(
+        is_schedule_intent = (
+            bool(_CRON_RE.search(text))
+            or bool(_EVERY_PERIOD_RE.search(lower))
+            or _kw(lower, ("schedule", "cron"))
+            or any(
             k in lower
             for k in (
-                "schedule",
-                "cron",
-                "every ",
                 "auto-send",
                 "automatically run",
                 "recurring",
@@ -166,6 +187,7 @@ class MockLLMProvider(LLMProvider):
                 "每分鐘",
                 "每 30 分鐘",
                 "每30分鐘",
+            )
             )
         )
         detected_template = self._detect_template(lower)
@@ -307,17 +329,17 @@ class MockLLMProvider(LLMProvider):
 
     @staticmethod
     def _detect_template(lower: str) -> Optional[str]:
-        if any(k in lower for k in ("tat", "turnaround", "週轉時間", "周轉時間")):
+        if _kw(lower, ("tat", "turnaround", "週轉時間", "周轉時間")):
             return "REPORT_TAT_SUMMARY"
-        if any(k in lower for k in ("pending validation", "unvalidated", "待驗證", "等待驗證")):
+        if _kw(lower, ("pending validation", "unvalidated", "待驗證", "等待驗證")):
             return "REPORT_PENDING_VALIDATION"
-        if any(k in lower for k in ("overdue", "delayed", "逾期", "超時未完成")):
+        if _kw(lower, ("overdue", "delayed", "逾期", "超時未完成")):
             return "MONITOR_OVERDUE_TESTS"
-        if any(k in lower for k in ("abnormal", "critical", "out of range", "異常結果", "危急值")):
+        if _kw(lower, ("abnormal", "critical", "out of range", "異常結果", "危急值")):
             return "MONITOR_ABNORMAL_RESULTS"
-        if any(k in lower for k in ("nonconform", "non-conform", "nce", "不合格事件")):
+        if _kw(lower, ("nonconform", "non-conform", "nce", "不合格事件")):
             return "MONITOR_OPEN_NONCONFORMITIES"
-        if any(k in lower for k in ("volume", "sample count", "workload", "檢體量", "檢驗量", "工作負荷", "統計報表")):
+        if _kw(lower, ("volume", "sample count", "workload", "檢體量", "檢驗量", "工作負荷", "統計報表")):
             return "REPORT_LAB_VOLUME"
         return None
 
