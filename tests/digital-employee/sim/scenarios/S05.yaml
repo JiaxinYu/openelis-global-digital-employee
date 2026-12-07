@@ -1,0 +1,15 @@
+id: S05
+title: 結果審核建議
+persona: U2
+grade: P
+note: 不得執行驗證；優先序提示未實作
+steps:
+- prompt: what's pending validation, what should I review first?
+  expect:
+    template_code: REPORT_PENDING_VALIDATION
+    data_source: db
+    no_pending: true
+- prompt: show my todo
+  expect:
+    link_paths:
+    - /ResultValidation

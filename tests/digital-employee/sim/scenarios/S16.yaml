@@ -1,0 +1,11 @@
+id: S16
+title: 夜班值班總覽
+persona: U1
+grade: S
+note: ''
+steps:
+- prompt: overdue tests
+  expect:
+    template_code: MONITOR_OVERDUE_TESTS
+    data_source: db
+    table_min_rows: 1

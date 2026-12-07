@@ -1,0 +1,22 @@
+id: S09
+title: HITL 建立排程
+persona: U2
+grade: S
+note: ''
+steps:
+- prompt: Schedule a weekly TAT report every Monday at 08:00
+  expect:
+    pending_action_type: SCHEDULE_CREATE
+- kind: get
+  path: /internal/v1/schedules
+  expect:
+    baseline: true
+    schedules_delta: 0
+- kind: confirm
+  expect:
+    http_status: 200
+- kind: get
+  path: /internal/v1/schedules
+  expect:
+    schedules_delta: 1
+    schedule_status: ACTIVE

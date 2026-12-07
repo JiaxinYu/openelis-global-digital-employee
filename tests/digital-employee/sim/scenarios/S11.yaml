@@ -1,0 +1,27 @@
+id: S11
+title: 表單填寫（STAT 登記）
+persona: U6
+grade: S
+note: ''
+steps:
+- prompt: 'fill labNo=SIM26-DEMO-1, priority: STAT and submit'
+  extra:
+    page_context:
+      route: /SamplePatientEntry
+      fields:
+      - fieldId: labNo
+        label: Accession Number
+        type: text
+        currentValue: ''
+      - fieldId: priority
+        label: Priority
+        type: select
+        currentValue: ROUTINE
+      - fieldId: pwd
+        label: Password
+        type: password
+        currentValue: x
+  expect:
+    form_plan: true
+    form_no_auto_submit: true
+    pending_action_type: FORM_FILL

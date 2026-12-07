@@ -1,0 +1,11 @@
+id: S04
+title: QC 失控提示
+persona: U2
+grade: G
+note: G5：無 QC 資料來源，須優雅降級
+steps:
+- prompt: any QC out of control?
+  expect:
+    no_analytics: true
+    no_pending: true
+    content_matches: Hello|您好
