@@ -18,3 +18,13 @@
 | 日誌 | SIM-LOG-01/03 | PASS |
 
 G1–G4：G1 已修；G2/G3/G4 目前僅有紅燈探針（未修，R2 視時間）。
+
+## Round 2（2026-12-08，開發者自測；非最終驗收）
+- 全量 sim：**118 passed、2 xfailed（K）、0 failed**；既有 pytest 回歸 129 → 129 passed。
+- 統計（`python stats.py R2`；`logs/R2/stats.md`）：69 個 ID 層級 → 58 PASS、2 PASS_WITH_KNOWN_GAP（AGT-02 經 02b、HITL-05 經 05b）、0 FAIL、9 NOT_RUN（GEN-03、ERR-03/04、TIME-01/02/03、LOG-02、E2E-01/02）。pytest 項目層級 → 118 pass／2 known-gap／0 fail（分類見 stats.md）。
+- 情境 S01–S17 全 PASS（`logs/R2/scenario_matrix.csv`）；persona U3–U7 通過情境數未達 ≥3（未達標）。
+- G2：critical_count／abnormal_noncritical_count 已加；severity 規則未改（AGT-02b 維持 K，待 Mark 決議）。
+- G3：threshold_minutes 已加（AGT-04 綠）；分段 TAT 因 DB 缺 collected／階段時間戳不可行（K）。
+- G4：詞界比對修復（紅→綠，AGT-11 不再 xfail）。
+- 發現：重放 409 未寫稽核（HITL-05b，K）。
+- 容器沙盒 smoke（compose 專案 oe-agent-sim）：3 情境 data_source=db 且與 oracle 一致，已 down -v 並移除 iptables 規則。
