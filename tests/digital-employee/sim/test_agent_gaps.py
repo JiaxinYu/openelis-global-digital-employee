@@ -40,22 +40,33 @@ async def test_sim_agt_02_critical_vs_abnormal_split(loaded_db, sim_client, reco
     assert min(tot_lo, tot_hi) <= m["abnormal_count"] <= max(tot_lo, tot_hi) + 1, (m, tot_lo, tot_hi)
 
 
-@pytest.mark.xfail(strict=True, reason="K（需 Mark 決策）：severity 仍為『有任何異常即 CRITICAL』；改為僅危急者 CRITICAL 會違反既有 QA 測試 "
-                   "test_webhooks_and_notifications 的 severity==CRITICAL 斷言，故未改")
 async def test_sim_agt_02b_severity_only_critical_when_critical(tmp_path, monkeypatch):
-    """單元層（模板邏輯，非資料正確性）：有異常但 0 筆危急時，severity 不應為 CRITICAL。以固定回傳取代 DB 查詢。"""
+    """G2（Mark 決議 12/8 後修復）：單元層（模板邏輯）。有異常但 0 筆危急 → WARNING（非 CRITICAL）；
+    有危急 → CRITICAL；無異常 → INFO（正向對照，避免只改成永遠不 CRITICAL）。以固定回傳取代 DB 查詢。"""
     eng, _ = make_engine(tmp_path)
-    calls = []
+    rows = [["SIM26-X-1", "Potassium", "5.4", 3.5, 5.1], ["SIM26-X-2", "ALT", "55", 7.0, 40.0]]
 
-    def fake(sql, params):
-        calls.append(sql)
-        if "COUNT(*)" in sql:
-            return ["total", "critical"], [[2, 0]]
-        return ["a", "b", "c", "d", "e"], [["SIM26-X-1", "Potassium", "5.4", 3.5, 5.1], ["SIM26-X-2", "ALT", "55", 7.0, 40.0]]
-    monkeypatch.setattr(eng, "_try_clinlims_query", fake)
-    res = eng.run_template("MONITOR_ABNORMAL_RESULTS", admin_ctx())
+    def run(total, crit, detail_rows):
+        def fake(sql, params):
+            if "COUNT(*)" in sql:
+                return ["total", "critical"], [[total, crit]]
+            return ["a", "b", "c", "d", "e"], detail_rows
+        monkeypatch.setattr(eng, "_try_clinlims_query", fake)
+        return eng.run_template("MONITOR_ABNORMAL_RESULTS", admin_ctx())
+    res = run(2, 0, rows)
     assert res["metrics"]["critical_count"] == 0 and res["metrics"]["abnormal_noncritical_count"] == 2
-    assert res["severity"] != "CRITICAL"
+    assert res["severity"] == "WARNING"
+    assert run(2, 1, rows)["severity"] == "CRITICAL"
+    assert run(0, 0, [])["severity"] == "INFO"
+
+
+async def test_sim_agt_02c_severity_matches_critical_count_on_real_db(loaded_db, tmp_path):
+    """G2：真實 DB（data_source=db）下，severity 與 oracle 的危急值筆數一致（>0 → CRITICAL）。"""
+    eng, _ = make_engine(tmp_path)
+    res = eng.run_template("MONITOR_ABNORMAL_RESULTS", admin_ctx())
+    assert_real_db(res)
+    assert res["metrics"]["critical_count"] > 0
+    assert res["severity"] == "CRITICAL"
 
 
 async def test_sim_agt_04_stat_minute_threshold(loaded_db, tmp_path):

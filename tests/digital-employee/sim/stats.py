@@ -81,7 +81,7 @@ def main(rnd):
         lines.append(f"| {cat} | {n} | {c['PASS']} | {c['PASS_WITH_KNOWN_GAP']} | {c['KNOWN_GAP']} | {c['FAIL']} | {c['NOT_RUN']} |")
     t = Counter(ids.values())
     lines.append(f"| **合計** | 69 | {t['PASS']} | {t['PASS_WITH_KNOWN_GAP']} | {t['KNOWN_GAP']} | {t['FAIL']} | {t['NOT_RUN']} |")
-    lines += ["", "## pytest 參數化項目層級（依類別；SCENARIO＝S01–S17 情境測試）", "| 類別 | PASS | KNOWN_GAP | FAIL |", "|---|---|---|---|"]
+    lines += ["", "## pytest 參數化項目層級（依類別；SCENARIO＝S01–S31 情境測試）", "| 類別 | PASS | KNOWN_GAP | FAIL |", "|---|---|---|---|"]
     for k, c in sorted(lvl2.items()):
         lines.append(f"| {k} | {c['PASS']} | {c['KNOWN_GAP']} | {c['FAIL']} |")
     tt = Counter(e["verdict"] for e in items)

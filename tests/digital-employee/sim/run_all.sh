@@ -35,8 +35,10 @@ step "5/7 情境矩陣 S01–S31（scenario_matrix.csv）"
 
 if [ "$CONTAINER" = 1 ]; then
   step "6/7 容器沙盒 smoke（oe-agent-sim，seed=$SEED 資料）"
-  C="sudo docker compose -p oe-agent-sim -f $WT/build.docker-compose.yml -f $WT/docker-compose.digital-employee.yml -f $SIM/docker/compose.simsmoke.override.yml"
-  export SIM_APP_DIR="$WT/services/digital-employee/app"; BR=""
+  # sudo 會重設環境變數，故把 SIM_APP_DIR 直接代入一份 override 副本（放在 logs 下）
+  sed "s|\${SIM_APP_DIR:?set SIM_APP_DIR}|$WT/services/digital-employee/app|" "$SIM/docker/compose.simsmoke.override.yml" > "$LOGD/compose.override.rendered.yml"
+  C="sudo docker compose -p oe-agent-sim -f $WT/build.docker-compose.yml -f $WT/docker-compose.digital-employee.yml -f $LOGD/compose.override.rendered.yml"
+  BR=""
   log(){ echo "$(date) [docker smoke $ROUND seed=$SEED] $*" >> "$ENV_LOG"; }
   cleanup(){
     sudo docker logs oe-agent-sim-api > "$LOGD/container_api.log" 2>&1; sudo docker logs oe-agent-sim-migrate > "$LOGD/container_migrate.log" 2>&1
@@ -59,7 +61,10 @@ if [ "$CONTAINER" = 1 ]; then
     CDSN=$("$PY" - "$WT/build.docker-compose.yml" <<'PYEOF'
 import re, sys, psycopg
 txt = open(sys.argv[1], encoding="utf-8").read()
-for pw in dict.fromkeys(re.findall(r"DB(?:_SUPERUSER)?_PASSWORD=(\S+)", txt)):
+def default(v):   # compose 變數替換 ${VAR:-預設值} → 預設值
+    m = re.fullmatch(r"\$\{[^:}]+:-([^}]*)\}", v)
+    return m.group(1) if m else v
+for pw in dict.fromkeys(default(v) for v in re.findall(r"DB(?:_SUPERUSER)?_PASSWORD=(\S+)", txt)):
     try:
         psycopg.connect(f"host=127.0.0.1 port=15433 dbname=clinlims user=admin password={pw}", connect_timeout=5).close()
         print(f"postgresql+psycopg://admin:{pw}@127.0.0.1:15433/clinlims"); break

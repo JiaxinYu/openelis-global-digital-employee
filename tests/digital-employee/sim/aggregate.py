@@ -50,20 +50,20 @@ def main(rounds):
     screens = sorted(p.name for p in (LOGS / final / "screens").glob("*")) if (LOGS / final / "screens").exists() else []
     (HERE / "results.json").write_text(json.dumps(dict(results=results, scenarios=scen, screens=screens, timing_report="timing_report.json"),
                                                   ensure_ascii=False, indent=1), encoding="utf-8")
-    tr = next((LOGS / r / "timing_report.json" for r in reversed(rounds) if (LOGS / r / "timing_report.json").exists()), None)
+    tr = next((LOGS / r / "timing_report.json" for r in [final] + rounds[::-1] if (LOGS / r / "timing_report.json").exists()), None)
     if tr:
         shutil.copy(tr, HERE / "timing_report.json")
     # --- regression_diff.txt ---
     names = [r for r in rounds]
     lines = ["regression_diff（開發者自測；各 round 逐 ID verdict，→ 表示與前一欄不同）", "",
-             f"{'ID':<12}" + "".join(f"{n:<22}" for n in names), "-" * (12 + 22 * len(names))]
+             f"{'ID':<14}" + "".join(f"{n:<22}" for n in names), "-" * (14 + 22 * len(names))]
     changed = []
     for i in per_round[names[0]]["id_level"]:
         vs = [per_round[n]["id_level"][i] for n in names]
         mark = any(vs[k] != vs[k - 1] for k in range(1, len(vs)))
         if mark:
             changed.append(i)
-        lines.append(f"{i:<12}" + "".join(f"{v:<22}" for v in vs) + ("  <-- 變動" if mark else ""))
+        lines.append(f"{i:<14}" + "".join(f"{v:<22}" for v in vs) + ("  <-- 變動" if mark else ""))
     lines += ["", "既有 pytest（tests/digital-employee 預設 testpaths，不含 sim）：" + "；".join(f"{n}: {regression_line(n)}" for n in names)]
     for n in names:
         t = per_round[n]

@@ -585,6 +585,8 @@ class AnalyticsEngine:
         if cq is not None and cq[1]:
             total_all, critical_count = int(cq[1][0][0]), int(cq[1][0][1])
             abnormal_count = total_all
+            # G2（Mark 決議 12/8）：有危急值才 CRITICAL；僅一般異常為 WARNING（唯讀、僅在聚合查詢成功時；失敗則維持原行為）
+            severity = "CRITICAL" if critical_count > 0 else ("WARNING" if abnormal_count > 0 else "INFO")
 
         summary = (
             f"近 {days} 天共偵測到 {abnormal_count} 筆超出參考區間的異常/危急檢驗結果，請立即覆核。"
