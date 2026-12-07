@@ -1,7 +1,8 @@
 """Idempotent PostgreSQL migration runner for OpenELIS Digital Employee.
 
-Usage:
-    ADMIN_DATABASE_URL=postgresql://clinlims:clinlims@db.openelis.org:5432/clinlims \
+Usage (ADMIN_DATABASE_URL must be a superuser / CREATEROLE account such as the
+database superuser `admin`; the regular `clinlims` app account cannot CREATE ROLE):
+    ADMIN_DATABASE_URL=postgresql://admin:<ADMIN_PASSWORD>@db.openelis.org:5432/clinlims \
     OE_AGENT_RO_PASSWORD=strong_ro_pass \
     OE_AGENT_APP_PASSWORD=strong_app_pass \
     python -m app.db.migrate

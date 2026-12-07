@@ -28,6 +28,8 @@ Built on top of **OpenELIS Global 2** (`Java 21 / Spring Boot` + `React IBM Carb
 ```bash
 cp .env.digital-employee.example .env.digital-employee
 # Edit BRIDGE_SHARED_SECRET / WEBHOOK_SECRET_ENCRYPTION_KEY as needed
+# Also set ADMIN_DATABASE_URL (see "Migration admin connection" below); its password
+# must equal ADMIN_PASSWORD from the OpenELIS .env
 
 # Development / Mock mode (with OpenELIS)
 docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
@@ -39,6 +41,27 @@ docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.ym
 docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
   --profile ollama --env-file .env.digital-employee up -d
 ```
+
+#### Migration admin connection (`ADMIN_DATABASE_URL`)
+
+The one-shot `digital-employee-migrate` container runs
+`services/digital-employee/migrations/001_agent_meta_and_roles.sql`, which must
+`CREATE ROLE` (`oe_agent_ro`, `oe_agent_app`), create the `agent_meta` schema and
+`GRANT` privileges. This requires a superuser (or `CREATEROLE`) connection:
+
+- Use the database superuser `admin`:
+  `ADMIN_DATABASE_URL=postgresql://admin:<password>@db.openelis.org:5432/clinlims`.
+- **Consistency requirement:** `<password>` must equal `ADMIN_PASSWORD` in the OpenELIS
+  `.env` (`build.docker-compose.yml` passes it to the DB container as
+  `DB_SUPERUSER_PASSWORD=${ADMIN_PASSWORD:-superuser}`). If `ADMIN_DATABASE_URL` is unset,
+  the compose default is `postgresql://admin:${ADMIN_PASSWORD:-superuser}@...`, which is
+  consistent automatically.
+- URL-encode special characters in the password (`@` → `%40`, `/` → `%2F`, `:` → `%3A`).
+- **Why not `clinlims`?** `db/dbInit/permissions.psql` creates `clinlims` as an ordinary
+  application account (not superuser, no `CREATEROLE`), so the migration fails with
+  `permission denied to create role`.
+- This connection is used only by the migrate container. Runtime `DATABASE_URL` /
+  `CLINLIMS_RO_DATABASE_URL` use the low-privilege `oe_agent_app` / `oe_agent_ro` accounts.
 
 ### 2. Local Python Service Development
 
