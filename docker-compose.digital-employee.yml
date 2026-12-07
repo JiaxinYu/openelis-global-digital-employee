@@ -32,7 +32,11 @@ services:
       - default
     command: ["python", "-m", "app.db.migrate"]
     environment:
-      - ADMIN_DATABASE_URL=${ADMIN_DATABASE_URL:-postgresql://clinlims:${OE_DB_PASSWORD:-clinlims}@db.openelis.org:5432/clinlims}
+      # Migration needs CREATE ROLE / schema / GRANT, so it connects as the DB superuser `admin`
+      # (password = ADMIN_PASSWORD, same as DB_SUPERUSER_PASSWORD in build.docker-compose.yml).
+      # The `clinlims` app account is not a superuser and fails with "permission denied to create role".
+      # URL-encode special characters if you override this URL.
+      - ADMIN_DATABASE_URL=${ADMIN_DATABASE_URL:-postgresql://admin:${ADMIN_PASSWORD:-superuser}@db.openelis.org:5432/clinlims}
       - OE_AGENT_RO_PASSWORD=${OE_AGENT_RO_PASSWORD:-oe_agent_ro_change_me}
       - OE_AGENT_APP_PASSWORD=${OE_AGENT_APP_PASSWORD:-oe_agent_app_change_me}
 
