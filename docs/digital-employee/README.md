@@ -30,13 +30,13 @@ cp .env.digital-employee.example .env.digital-employee
 # Edit BRIDGE_SHARED_SECRET / WEBHOOK_SECRET_ENCRYPTION_KEY as needed
 
 # Development / Mock mode (with OpenELIS)
-docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
   --env-file .env.digital-employee up -d
 
 # Air-gapped / Local-only LLM deployment (Ollama)
 # Set DEPLOYMENT_PRIVACY_MODE=local_only, LLM_PROVIDER=openai_compatible,
 # LLM_BASE_URL=http://ollama:11434/v1 in .env.digital-employee
-docker compose -f docker-compose.yml -f docker-compose.digital-employee.yml \
+docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml \
   --profile ollama --env-file .env.digital-employee up -d
 ```
 
@@ -72,12 +72,19 @@ npm run build
   ```bash
   bash tests/digital-employee/java/run_java_bridge_tests.sh
   ```
-- **Frontend Component Tests (Vitest)**:
+- **Frontend Component Tests (Vitest)** (the Vitest config reuses React/Carbon/plugins from `frontend/node_modules`, so install `frontend/` first):
   ```bash
+  (cd frontend && npm ci)
   cd tests/digital-employee/frontend
-  npm install && npx vitest run --coverage
+  npm ci && ./node_modules/.bin/vitest run --config ./vitest.config.mjs --coverage
   ```
-- **Playwright Chromium E2E**:
+- **Playwright Chromium E2E** (browsers are looked up in `$PLAYWRIGHT_BROWSERS_PATH`, default `/opt/ms-playwright`):
   ```bash
+  PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright npx playwright install chromium   # once; any writable path works
   python3 tests/digital-employee/e2e/run_e2e.py
   ```
+- **Compose configuration check** (the base file is `build.docker-compose.yml`; a root `docker-compose.yml` is git-ignored):
+  ```bash
+  docker compose -f build.docker-compose.yml -f docker-compose.digital-employee.yml config --quiet
+  ```
+- **LLM privacy (`local_only`)**: whether `LLM_BASE_URL` is "local" is decided from the URL text only (loopback/private IP literal, `localhost`, `ollama`/`vllm`/`local-llm`, `*.local`, `*.internal`, or a host listed in `LOCAL_LLM_HOSTS`), never from DNS answers; anything else is treated as a cloud endpoint (startup is refused in `local_only`, PHI is redacted in `dev_hybrid`).
