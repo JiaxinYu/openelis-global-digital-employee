@@ -1,0 +1,84 @@
+{
+  "_disclaimer": "SYNTHETIC, NON-CLINICAL TEST DATA. 合成、非臨床、僅供測試。",
+  "breakpoint_version": "SYNTH-CLSI-like-2026",
+  "days": 4,
+  "files": {
+    "ast_readings.jsonl": {
+      "records": 1176,
+      "sha256": "786eaf192c624841dba175373b6ff29d0718c01ccb5bf788b2bf0951f851f1a3"
+    },
+    "ast_runs.jsonl": {
+      "records": 93,
+      "sha256": "37e6361e485fcc245825aac34daa49ce826a61ee5f10831db0815601f2e8c1c2"
+    },
+    "breakpoints_synthetic.json": {
+      "records": null,
+      "sha256": "aed88dd3257aee39a399a5197c7ce3fa570e3290bc45b1240a1033cbc53c7657"
+    },
+    "confirm_tests.jsonl": {
+      "records": 27,
+      "sha256": "50f14630be03a7b9140ff2d36cc4d9269da2f0cd8ea4e7848163e013c7ba7ab0"
+    },
+    "critical_communications.jsonl": {
+      "records": 6,
+      "sha256": "6c072a73010eb60acc524a155e53a7369fcf5abc9b6ffa95c4b00b1026bb1789"
+    },
+    "culture_readings.jsonl": {
+      "records": 848,
+      "sha256": "451b59a09f1a43148e53e5d3430c52ed7e78c7eb5c0f1b5be1a227186c49fd22"
+    },
+    "encounters.jsonl": {
+      "records": 171,
+      "sha256": "3eb19a334a2a0cb98756f410fdf04092a15de6f89314c8cfe2080d7e473b7e25"
+    },
+    "isolates.jsonl": {
+      "records": 101,
+      "sha256": "39f3676d032137e4a556eb9da3343655b95d96b90850c66595e1e9d2f96499d0"
+    },
+    "mapping.md": {
+      "records": null,
+      "sha256": "15e34e2a5f05bf526c5661a4e8fcb59f6b87617e84ff36d025c58619b810aa75"
+    },
+    "patients.jsonl": {
+      "records": 171,
+      "sha256": "a9543ea59f4a49b3d7a285419817846c2ef9e3aaf2714c8a843b1c8d8fbefe12"
+    },
+    "prior_history.jsonl": {
+      "records": 102,
+      "sha256": "266d52d0e46220197a81c707228a07cc2fea6ad8bb051cbcd56400b38359f627"
+    },
+    "report_versions.jsonl": {
+      "records": 520,
+      "sha256": "c38a2c4e88b547985b79e9aeeb5b0e49e7ae8d18c05c5905fe8e172e256cd9c9"
+    },
+    "specimens.jsonl": {
+      "records": 217,
+      "sha256": "3a2d5e29531324844959a98209b6b8a04fc69e69d40be06b469391d123e78939"
+    },
+    "truth_labels.jsonl": {
+      "records": 101,
+      "sha256": "fc8dc24025d90da3cd8cbb26f383044d58dacfab5dfab482842b9692dacf01e5"
+    }
+  },
+  "generator": "microsynth",
+  "generator_version": "0.1.0",
+  "inject_dirty": false,
+  "prevalence": {
+    "crab": 0.6,
+    "cre_ecl": 0.08,
+    "cre_ecoli": 0.02,
+    "cre_kpn": 0.11,
+    "crpa": 0.2,
+    "esbl_ecoli": 0.27,
+    "esbl_kpn": 0.32,
+    "esbl_pmi": 0.06,
+    "mr_cons": 0.7,
+    "mrsa": 0.5,
+    "vre_efa": 0.03,
+    "vre_efm": 0.4
+  },
+  "profile": "mini",
+  "schema_version": "microsynth-1",
+  "seed": 42,
+  "start_date": "2026-03-02"
+}
