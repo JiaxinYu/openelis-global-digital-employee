@@ -30,7 +30,7 @@ export function loadPlaywright() {
   throw new Error("找不到 playwright（設定 PW_MODULE，並用 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright）");
 }
 
-/** 帳密檔：每行 login:password。只回傳查詢函式；絕不印出內容。 */
+/** 帳密檔：每行 login=password 或 login:password（兩種皆可；登入名不含 : =，密碼可含）。只回傳查詢函式；絕不印出內容。 */
 export function loadCreds(file) {
   const st = fs.statSync(file);
   if ((st.mode & 0o077) !== 0) throw new Error("憑證檔權限過寬（需 chmod 600）：" + path.basename(file));
@@ -38,8 +38,8 @@ export function loadCreds(file) {
   for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
     const t = line.trim();
     if (!t || t.startsWith("#")) continue;
-    const i = t.indexOf(":");
-    if (i > 0) map[t.slice(0, i)] = t.slice(i + 1);
+    const m = t.match(/^([A-Za-z0-9_.-]+)[:=](.*)$/); // login:password 或 login=password
+    if (m) map[m[1]] = m[2];
   }
   return (login) => {
     if (!(login in map)) throw new Error("憑證檔沒有帳號 " + login);
