@@ -219,10 +219,10 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.hitl.ready": "可填入",
     "digitalEmployee.hitl.skipped": "已略過",
     "digitalEmployee.hitl.emptyVal": "（空白）",
-    "digitalEmployee.hitl.secretOnceTitle": "Webhook 簽章密鑰（僅顯示一次）",
+    "digitalEmployee.hitl.secretOnceTitle": "Webhook 簽章金鑰（僅顯示一次）",
     "digitalEmployee.hitl.secretOnceHint":
-      "請立即複製並妥善保存此 HMAC-SHA256 密鑰，關閉後將無法再次檢視。",
-    "digitalEmployee.hitl.copySecret": "複製密鑰",
+      "請立即複製並妥善儲存此 HMAC-SHA256 金鑰，關閉後將無法再次檢視。",
+    "digitalEmployee.hitl.copySecret": "複製金鑰",
     "digitalEmployee.hitl.copied": "已複製",
 
     "digitalEmployee.chart.exportCsv": "匯出 CSV",

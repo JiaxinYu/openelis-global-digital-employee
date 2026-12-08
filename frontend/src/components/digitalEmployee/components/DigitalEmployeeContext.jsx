@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { IntlContext } from "react-intl";
 import { useLocation } from "react-router-dom";
 import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
 import digitalEmployeeClient from "../api/digitalEmployeeClient";
@@ -16,7 +17,12 @@ import {
   scanCurrentPageContext,
   undoLastFill,
 } from "../bridge/FormActionBridge";
-import { getMessage, getStoredLocale, setStoredLocale } from "../i18n/messages";
+import {
+  getMessage,
+  getStoredLocale,
+  normalizeLocale,
+  setStoredLocale,
+} from "../i18n/messages";
 
 const DigitalEmployeeContext = createContext(null);
 
@@ -90,6 +96,20 @@ export function DigitalEmployeeProvider({ children }) {
     const normalized = setStoredLocale(nextLocale);
     setLocaleState(normalized);
   }, []);
+
+  // Follow the application (react-intl) locale: zh* -> zh-TW, anything else -> en.
+  // The in-widget toggle still works until the application locale changes again.
+  const intlContext = useContext(IntlContext);
+  const appLocale = intlContext?.locale;
+  useEffect(() => {
+    if (!appLocale) {
+      return;
+    }
+    const target = normalizeLocale(appLocale);
+    if (target !== localeRef.current) {
+      setLocale(target);
+    }
+  }, [appLocale, setLocale]);
 
   const toggleLocale = useCallback(() => {
     setLocale(localeRef.current === "en" ? "zh-TW" : "en");
