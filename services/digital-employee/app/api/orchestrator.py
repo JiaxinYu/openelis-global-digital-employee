@@ -92,18 +92,20 @@ class AgentOrchestrator:
         db.add(user_msg)
         db.commit()
 
-        # Fetch recent conversation history (last 10 messages)
+        # Fetch recent conversation history (last 10 messages, oldest first).
+        # NOTE: must take the NEWEST rows (desc + limit) and then reverse; "asc + limit 20" returned the
+        # first 20 messages of a long conversation, so the current user message never reached the LLM.
         history_rows = (
             db.execute(
                 select(Message)
                 .where(Message.conversation_id == conv.id)
-                .order_by(asc(Message.created_at))
-                .limit(20)
+                .order_by(desc(Message.created_at))
+                .limit(10)
             )
             .scalars()
             .all()
         )
-        llm_messages = [{"role": m.role, "content": m.content} for m in history_rows[-10:]]
+        llm_messages = [{"role": m.role, "content": m.content} for m in reversed(history_rows)]
 
         llm_resp = await self.llm_provider.generate(
             messages=llm_messages,
