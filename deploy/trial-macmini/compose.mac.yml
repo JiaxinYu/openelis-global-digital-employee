@@ -1,0 +1,204 @@
+# AST.AI 試用站（Mac mini 版）：完整 OpenELIS Global（官方 amd64 映像，經 Rosetta）＋數位員工（arm64 原生 build）＋ Cloudflare quick tunnel
+# 與 box 版（/workspace/trial-site-full/compose.full.yml）差異：
+#  - OE 映像加 platform: linux/amd64；Java 堆積上限（webapp 2g、fhir 1g）與 mem_limit
+#  - 數位員工 / de-bridge 映像在 Mac 上由 ./de-service（feat/trial-azure-openai）原生 build
+#  - 不用 llm-egress：Mac 直接連 Azure OpenAI（TLS 驗證照常）
+#  - front_proxy.mjs 改在容器內跑（SSE /notifications/stream 仍回 204，Widget 30 秒輪詢）
+#  - cloudflared named tunnel astai-trial：固定網址 https://trial.astai.me（原本 quick tunnel（trycloudflare.com）的設定備份在 compose.mac.quick.yml.bak）
+name: oe-full
+x-oe: &oe
+  platform: linux/amd64
+  pull_policy: missing
+services:
+  certs:
+    <<: *oe
+    image: itechuw/openelis-global-2:${OE_TAG}
+    restart: "no"
+    user: "0:0"
+    entrypoint: [ "/bin/sh", "/ensure-install-keys.sh" ]
+    environment: [ KEYSTORE_PW=kspass, TRUSTSTORE_PW=tspass ]
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+      - keys-vol:/etc/ssl/private/
+      - certs-vol:/etc/ssl/certs/
+      - ../../scripts/certs/ensure-install-keys.sh:/ensure-install-keys.sh:ro
+
+  db.openelis.org:
+    <<: *oe
+    image: itechuw/openelis-global-2-database:${OE_TAG}
+    restart: unless-stopped
+    mem_limit: 1g
+    env_file: [ ../../volume/database/database.env ]
+    environment:
+      - DB_PASSWORD=clinlims
+      - DB_SUPERUSER_PASSWORD=${ADMIN_PASSWORD}
+    ports: [ "127.0.0.1:15434:5432" ]
+    volumes: [ db-data:/var/lib/postgresql/data, ./db:/restore:ro ]
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "127.0.0.1", "-q", "-d", "clinlims", "-U", "clinlims" ]
+      timeout: 45s
+      interval: 10s
+      retries: 10
+
+  oe.openelis.org:
+    <<: *oe
+    image: itechuw/openelis-global-2:${OE_TAG}
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+      certs: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 3g
+    networks:
+      default: { ipv4_address: 172.20.9.121 }
+    environment:
+      - TZ=Asia/Taipei
+      - OE_DB_PASSWORD=clinlims
+      - SSL_KEYSTORE_PASSWORD=kspass
+      - SSL_TRUSTSTORE_PASSWORD=tspass
+      - SPRING_LIQUIBASE_CONTEXTS=test
+      - ORG_OPENELISGLOBAL_UAT_SCENARIOS_ENABLED=false
+      - CATALINA_OPTS=-Xms512m -Xmx2g -XX:+UseSerialGC -Ddatasource.url=jdbc:postgresql://db.openelis.org:5432/clinlims -Ddatasource.username=clinlims -Doe.ssl.truststorepath=/etc/openelis-global/truststore -Doe.ssl.keystorepath=/etc/openelis-global/keystore
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+      - reporting-data:/var/lib/openelis-global/reporting
+      - ../../volume/analyzer/analyzer-test-map.csv:/var/lib/openelis-global/analyzer/analyzer-test-map.csv
+      - ../../volume/menu/menu_config.json:/var/lib/openelis-global/menu/menu_config.json
+      - ../../volume/modules:/var/lib/openelis-global/modules:ro
+    secrets: [ initial-admin-password, common.properties ]
+
+  fhir.openelis.org:
+    <<: *oe
+    image: itechuw/openelis-global-2-fhir:${OE_TAG}
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+      certs: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      TZ: Asia/Taipei
+      JAVA_OPTS: "-Xms256m -Xmx1g -XX:+UseSerialGC -Djavax.net.ssl.trustStore=/etc/openelis-global/truststore -Djavax.net.ssl.trustStoreType=pkcs12 -Djavax.net.ssl.keyStore=/etc/openelis-global/keystore -Djavax.net.ssl.keyStoreType=pkcs12"
+      CATALINA_OPTS: "-Dhapi.ssl.truststorepath=/etc/openelis-global/truststore -Dhapi.ssl.keystorepath=/etc/openelis-global/keystore"
+      FHIR_DATASOURCE_URL: "jdbc:postgresql://db.openelis.org:5432/clinlims?currentSchema=clinlims"
+      FHIR_DATASOURCE_USERNAME: "clinlims"
+      SSL_KEYSTORE_PASSWORD: kspass
+      SSL_TRUSTSTORE_PASSWORD: tspass
+      FHIR_DATASOURCE_PASSWORD: clinlims
+      FHIR_SERVER_ADRESS: "http://fhir.openelis.org:8080/fhir/"
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+
+  frontend.openelis.org:
+    <<: *oe
+    image: itechuw/openelis-global-2-frontend:${OE_TAG}
+    restart: unless-stopped
+    volumes: [ ./fe-dist:/usr/share/nginx/html:ro ]
+
+  proxy:
+    <<: *oe
+    image: itechuw/openelis-global-2-proxy:${OE_TAG}
+    ports: [ "127.0.0.1:18443:443" ]
+    environment: [ OE_HTTPS_PORT=443 ]
+    command: [ "/bin/sh", "-c", "envsubst '$$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'" ]
+    volumes:
+      - certs-vol:/etc/nginx/certs/
+      - keys-vol:/etc/nginx/keys/
+      - ../trial-full/nginx-full.conf:/etc/nginx/nginx.conf.template:ro
+    restart: unless-stopped
+    depends_on:
+      certs: { condition: service_completed_successfully }
+
+  digital-employee-migrate:
+    image: astai/digital-employee:arm64
+    build: { context: ../../services/digital-employee }
+    restart: "no"
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+    command: [ "python", "-m", "app.db.migrate" ]
+    environment:
+      - ADMIN_DATABASE_URL=postgresql://admin:${ADMIN_PASSWORD}@db.openelis.org:5432/clinlims
+      - OE_AGENT_RO_PASSWORD=${OE_AGENT_RO_PASSWORD}
+      - OE_AGENT_APP_PASSWORD=${OE_AGENT_APP_PASSWORD}
+
+  digital-employee-api:
+    image: astai/digital-employee:arm64
+    restart: unless-stopped
+    mem_limit: 768m
+    depends_on:
+      digital-employee-migrate: { condition: service_completed_successfully }
+    environment:
+      - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET}
+      - BRIDGE_MAX_SKEW_SECONDS=30
+      - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
+      - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims
+      - DEFAULT_TIMEZONE=Asia/Taipei
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - LLM_MODEL=${LLM_MODEL:-mock-v1}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY_FILE=/run/secrets/llm_api_key
+      - LLM_HTTPS_PROXY=
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-45}
+      - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-low}
+      - AZURE_OPENAI_AUTH_HEADER=${AZURE_OPENAI_AUTH_HEADER:-api-key}
+      - AZURE_OPENAI_API=${AZURE_OPENAI_API:-responses}
+      - DEPLOYMENT_PRIVACY_MODE=dev_hybrid
+    secrets:
+      - source: llm_api_key
+        target: llm_api_key
+
+  de-bridge:
+    image: astai/digital-employee:arm64
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: [ digital-employee-api ]
+    entrypoint: [ "python", "-u", "/bridge/de_bridge.py" ]
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8099), 3)" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET}
+      - OE_SESSION_URL=https://oe.openelis.org:8443/api/OpenELIS-Global/session
+      - DE_API_URL=http://digital-employee-api:8000
+      - SSE_MAX_STREAMS=20
+      - SSE_READ_TIMEOUT=60
+      - SSE_MAX_SECONDS=300
+    volumes: [ ../trial-full/de_bridge.py:/bridge/de_bridge.py:ro ]
+
+  front-proxy:
+    image: node:22-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: [ proxy ]
+    command: [ "node", "/fp/front_proxy.mjs" ]
+    environment: [ FULL_FRONT_PORT=18082, FULL_FRONT_HOST=0.0.0.0, FULL_OE_HOST=proxy, FULL_OE_HTTPS_PORT=443, FULL_FRONT_SSE=off ]
+    ports: [ "127.0.0.1:18082:18082" ]
+    volumes: [ ./front_proxy.mjs:/fp/front_proxy.mjs:ro ]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: [ front-proxy ]
+    # named tunnel（取代 quick tunnel）：設定與 credentials 在 ./cloudflared（credentials 權限 600，內容不印出）
+    user: "501:20"
+    command: [ "tunnel", "--config", "/etc/cloudflared/config.yml", "run", "astai-trial" ]
+    volumes: [ ./cloudflared:/etc/cloudflared:ro ]
+
+secrets:
+  initial-admin-password: { file: ./secrets/initial-admin-password }
+  common.properties: { file: ./secrets/common.properties }
+  llm_api_key: { file: ./secrets/llm_api_key }
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config: [ { subnet: 172.20.9.0/24 } ]
+
+volumes:
+  db-data:
+  key_trust-store-volume:
+  certs-vol:
+  keys-vol:
+  reporting-data:

@@ -124,9 +124,17 @@ if ! pgrep -f "node $TRIAL_DIR/front_proxy.mjs" >/dev/null; then
   (cd "$TRIAL_DIR" && FULL_FRONT_PORT="$FRONT_PORT" FULL_OE_HTTPS_PORT="$OE_HTTPS_PORT" FULL_FRONT_SSE="${FULL_FRONT_SSE:-off}" setsid nohup node "$TRIAL_DIR/front_proxy.mjs" > logs/front_proxy.log 2>&1 < /dev/null &)
   log "front_proxy.mjs started on 127.0.0.1:$FRONT_PORT"
 fi
-if ! pgrep -f "$TRIAL_DIR/run_tmole_full.sh" >/dev/null; then
-  (setsid nohup "$TRIAL_DIR/run_tmole_full.sh" > /dev/null 2>&1 < /dev/null &)
-  log "tunnelmole supervisor (run_tmole_full.sh) started"; sleep 12
+# 公開通道：預設 etunnel（outbound WebSocket over 443）；TUNNEL_PROVIDER=tunnelmole 改回 tunnelmole
+# （tunnelmole client 走 service.tunnelmole.com:8083；2026-12-08 15:16 起 box 的 egress proxy 擋掉非 443 埠）
+if [ "${TUNNEL_PROVIDER:-etunnel}" = "tunnelmole" ]; then
+  if ! pgrep -f "$TRIAL_DIR/run_tmole_full.sh" >/dev/null; then
+    (setsid nohup "$TRIAL_DIR/run_tmole_full.sh" > /dev/null 2>&1 < /dev/null &)
+    log "tunnelmole supervisor (run_tmole_full.sh) started"; sleep 12
+  fi
+elif ! pgrep -f "$TRIAL_DIR/tunnels/run_etunnel_full.sh" >/dev/null; then
+  [ -x "$TRIAL_DIR/tunnels/etunnel/node_modules/.bin/etunnel" ] || "$TRIAL_DIR/tunnels/apply_etunnel_patch.sh" || log "WARN: etunnel install failed"
+  (setsid nohup bash "$TRIAL_DIR/tunnels/run_etunnel_full.sh" > /dev/null 2>&1 < /dev/null &)
+  log "etunnel supervisor (tunnels/run_etunnel_full.sh) started"; sleep 12
 fi
 echo "公開網址："; cat logs/current_url.txt 2>/dev/null || echo "（尚未取得，見 logs/tunnelmole.log）"
 echo "登入帳密：admin → OE_ADMIN_PASSWORD 或 $TRIAL_DIR/.creds；DEMO astai2026 → DEMO_USER_PASSWORD 或 $TRIAL_DIR/.creds_demo（皆不進 git）"

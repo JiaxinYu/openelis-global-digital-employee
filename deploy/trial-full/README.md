@@ -208,3 +208,23 @@ Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGH
 3. **labsim loader 雙 schema**：`tools/lab-sim/labsim/ingest/loader.py` 依 `clinlims.localization` 有沒有 `english` 欄決定寫法；OE 3.4 寫 `localization_value`，id 用 `localization_value_seq`（沒有 sequence 才用 MAX+1）。
 4. **只動合成資料**：`oe_ui_link.sql` 只處理 `SIM26-` 開頭的檢體與新建的 SIM 病人。
 5. **停止範圍**：`stop.sh` 只處理本資料夾啟動的程序與 compose 專案 `oe-full`。
+
+## 公開通道：tunnelmole 失效 → 備援 etunnel（2026-12-08）
+
+- **事故**：15:16 起 tunnelmole 公開網址從外部只回 404。tunnelmole client 連 `wss://service.tunnelmole.com:8083`，
+  從 box 對 8083 的 TLS 握手在送出 ClientHello 後被關閉（ECONNRESET；openssl、node 皆同），443 的 HTTPS 正常。
+  box 對外只允許 HTTPS 443（Pingora egress proxy），研判是 egress 開始擋非 443 埠（或 tunnelmole 服務端 8083 故障）。
+  `run_tmole_full.sh` 的 `url=` 取自 log 中最後一個網址，所以一直顯示同一個舊網址。
+- **其他備援**：cloudflared quick tunnel 的 edge 連線走 7844（TLS EOF）；localhost.run / pinggy（SSH over 443）被 Pingora 回 400；
+  localtunnel 的資料通道走高位埠（500）。**etunnel**（`@easytunnel/et-sdk` 1.7.56，outbound `wss://t.etun.uk/tunnel`，443，免帳號）可用。
+- **etunnel 的兩個修正**（`tunnels/etunnel-oe-full.patch`；`tunnels/apply_etunnel_patch.sh` 安裝固定版本並套用）：
+  1. etunnel client 用 fetch 取本地回應，會把 gzip 解壓後重新壓縮，但保留原本的 Content-Length → 瀏覽器
+     `ERR_CONTENT_LENGTH_MISMATCH`、頁面空白。修正：送出前把 Content-Length 改成實際 body 長度。
+  2. etunnel 的 fetch 會自動跟隨 302，而且忽略 Host 標頭 → OE 未登入的 302 指向 `https://127.0.0.1:18082/...`，跟隨失敗變 502。
+     修正：etunnel 用 `redirect: 'manual'`；`front_proxy.mjs` 讀 `logs/current_url.txt` 的公開主機名
+     （可用 `FULL_PUBLIC_HOST` 覆寫、`FULL_PUBLIC_HOST=off` 停用），設為上游的 Host / X-Forwarded-Host，並改寫 Location 裡的 127.0.0.1/localhost。
+- **監督程序**：`tunnels/run_etunnel_full.sh`：每 30 秒檢查公開 `/login`，連續 3 次失敗就重啟 etunnel；網址改變時重啟 front_proxy。
+  `start.sh` 預設啟動它（`TUNNEL_PROVIDER=tunnelmole` 可改回 tunnelmole），`stop.sh` 會停掉它。
+- **SSE**：front_proxy 仍對 `/notifications/stream` 回 204，`fe-dist/index.html` 仍注入 `window.__DE_DISABLE_SSE__ = true`（Widget 用 30 秒輪詢）。
+- **限制**：etunnel 是第三方服務，試用站流量（只有合成資料）會經過它；匿名 tunnel **3 小時到期**，之後重連會換新網址（以 `logs/current_url.txt` 為準）；
+  免費方案頻寬約 1 Mbps，首次載入 OE 前端主 JS（gzip 約 1.4 MB）約 11 秒。
