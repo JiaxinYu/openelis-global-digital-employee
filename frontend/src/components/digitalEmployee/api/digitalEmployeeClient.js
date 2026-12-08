@@ -154,6 +154,23 @@ export const digitalEmployeeClient = {
     return requestJson("/health", { method: "GET", locale, signal });
   },
 
+  // Weekly rating: the SERVER decides (ISO week, Asia/Taipei); the widget only renders what it is told
+  getRatingStatus(locale = "en", signal) {
+    return requestJson("/rating/status", { method: "GET", locale, signal });
+  },
+
+  submitRating({ stars, comment }, locale = "en") {
+    return requestJson("/rating/submit", {
+      method: "POST",
+      locale,
+      body: { stars, comment: comment || null },
+    });
+  },
+
+  skipRating(locale = "en") {
+    return requestJson("/rating/skip", { method: "POST", locale, body: {} });
+  },
+
   getContext(locale = "en", signal) {
     return requestJson("/context", { method: "GET", locale, signal });
   },

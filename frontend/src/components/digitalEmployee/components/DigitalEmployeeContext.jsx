@@ -55,6 +55,8 @@ export function DigitalEmployeeProvider({ children }) {
   const [guardLockedUntil, setGuardLockedUntil] = useState("");
   const [health, setHealth] = useState(null);
   const [agentContext, setAgentContext] = useState(null);
+  // Weekly rating: true while the SERVER says this user has not answered / skipped this ISO week (Asia/Taipei)
+  const [ratingDue, setRatingDue] = useState(false);
 
   const [conversationId, setConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -146,6 +148,56 @@ export function DigitalEmployeeProvider({ children }) {
     );
     return () => clearTimeout(timer);
   }, [guardLockedUntil]);
+
+  // Each time the widget is opened the server records "opened this week" and decides whether to ask (never decided from localStorage)
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || guardLockedUntil) return undefined;
+    let active = true;
+    digitalEmployeeClient
+      .getRatingStatus(localeRef.current)
+      .then((st) => {
+        if (active) setRatingDue(Boolean(st && st.should_ask));
+      })
+      .catch((err) => {
+        if (active) setRatingDue(false);
+        if (err && err.code === "GUARD_SUSPENDED") handleApiError(err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isAuthenticated, guardLockedUntil, handleApiError]);
+
+  const answerRating = useCallback(async (call) => {
+    try {
+      await call();
+      setRatingDue(false);
+      return { ok: true };
+    } catch (err) {
+      if (err && err.status === 409) {
+        setRatingDue(false); // already answered this week (e.g. another tab)
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        message:
+          err && err.status === 400 ? err.localizedMessage || err.message : "",
+      };
+    }
+  }, []);
+
+  const submitRating = useCallback(
+    (payload) =>
+      answerRating(() =>
+        digitalEmployeeClient.submitRating(payload, localeRef.current),
+      ),
+    [answerRating],
+  );
+
+  const skipRating = useCallback(
+    () =>
+      answerRating(() => digitalEmployeeClient.skipRating(localeRef.current)),
+    [answerRating],
+  );
 
   const refreshNotifications = useCallback(
     async ({ unreadOnly = false } = {}) => {
@@ -623,6 +675,9 @@ export function DigitalEmployeeProvider({ children }) {
       setActiveTab,
       isOffline,
       guardLockedUntil,
+      ratingDue,
+      submitRating,
+      skipRating,
       health,
       agentContext,
       retryConnection,
@@ -668,6 +723,9 @@ export function DigitalEmployeeProvider({ children }) {
       activeTab,
       isOffline,
       guardLockedUntil,
+      ratingDue,
+      submitRating,
+      skipRating,
       health,
       agentContext,
       retryConnection,

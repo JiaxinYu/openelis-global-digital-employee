@@ -38,6 +38,7 @@ import SafeMarkdown from "./SafeMarkdown";
 import ChartRenderer from "./ChartRenderer";
 import DigitalEmployeeAvatar from "./DigitalEmployeeAvatar";
 import HitlActionCard from "./HitlActionCard";
+import WeeklyRatingCard from "./WeeklyRatingCard";
 import "../digitalEmployee.scss";
 
 const DEFAULT_TEMPLATES = [
@@ -135,6 +136,9 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     messages,
     isSending,
     guardLockedUntil,
+    ratingDue,
+    submitRating,
+    skipRating,
     sendMessage,
     startNewChat,
     pageContext,
@@ -688,6 +692,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
               </div>
 
               <div className="de-chat-messages" data-testid="de-chat-messages">
+                {ratingDue && !guardLockedUntil && (
+                  <WeeklyRatingCard
+                    t={t}
+                    onSubmit={submitRating}
+                    onSkip={skipRating}
+                  />
+                )}
                 {messages.length === 0 ? (
                   <div className="de-chat-welcome">
                     <h4>{t("digitalEmployee.chat.welcomeTitle")}</h4>

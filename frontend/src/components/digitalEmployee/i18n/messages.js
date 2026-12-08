@@ -35,6 +35,20 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.guard.locked":
       "Your account is suspended for prompt abuse. Input is locked until {time}.",
     "digitalEmployee.guard.lockedPlaceholder": "Suspended - input locked",
+    "digitalEmployee.rating.question":
+      "How would you rate the Digital Lab Technologist's overall performance this week?",
+    "digitalEmployee.rating.starLabel": "{n} of 3 stars",
+    "digitalEmployee.rating.commentLabel": "Optional comment",
+    "digitalEmployee.rating.commentPlaceholder":
+      "Optional comment (max 500 characters). Please do not enter patient information.",
+    "digitalEmployee.rating.submit": "Submit",
+    "digitalEmployee.rating.skip": "Skip",
+    "digitalEmployee.rating.thanks":
+      "Thank you for your feedback! We will ask again next week.",
+    "digitalEmployee.rating.skipped": "Skipped. We will ask again next week.",
+    "digitalEmployee.rating.pickStars": "Please choose 1 to 3 stars.",
+    "digitalEmployee.rating.error":
+      "Could not save your rating. Please try again later.",
     "digitalEmployee.chat.thinking": "Analyzing request...",
     "digitalEmployee.chat.welcomeTitle": "How can I assist your lab today?",
     "digitalEmployee.chat.welcomeSubtitle":
@@ -184,6 +198,17 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.guard.locked":
       "您的帳號因濫用提示詞停權中，輸入已鎖定，預計 {time} 恢復。",
     "digitalEmployee.guard.lockedPlaceholder": "停權中，無法輸入",
+    "digitalEmployee.rating.question": "你對數位醫檢師本週整體表現的評價？",
+    "digitalEmployee.rating.starLabel": "{n} 顆星（滿分 3 顆）",
+    "digitalEmployee.rating.commentLabel": "選填意見",
+    "digitalEmployee.rating.commentPlaceholder":
+      "選填意見（上限 500 字），請勿輸入病人資料。",
+    "digitalEmployee.rating.submit": "送出",
+    "digitalEmployee.rating.skip": "略過",
+    "digitalEmployee.rating.thanks": "感謝您的回饋！下週會再詢問。",
+    "digitalEmployee.rating.skipped": "已略過，下週會再詢問。",
+    "digitalEmployee.rating.pickStars": "請選擇 1 到 3 顆星。",
+    "digitalEmployee.rating.error": "無法儲存評分，請稍後再試。",
     "digitalEmployee.chat.thinking": "正在分析處理中...",
     "digitalEmployee.chat.welcomeTitle": "今天需要數位員工協助什麼？",
     "digitalEmployee.chat.welcomeSubtitle":

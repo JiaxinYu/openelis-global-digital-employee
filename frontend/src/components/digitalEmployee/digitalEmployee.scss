@@ -1255,3 +1255,44 @@
   color: #750e13;
   font-size: 0.8125rem;
 }
+
+.de-rating .de-msg-bubble {
+  max-width: 100%;
+}
+.de-rating-question {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.de-rating-stars {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.de-rating-star {
+  background: none;
+  border: 0;
+  padding: 0.125rem;
+  cursor: pointer;
+  color: #f1c21b;
+  line-height: 0;
+}
+.de-rating-star:focus-visible {
+  outline: 2px solid #0f62fe;
+}
+.de-rating-comment {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  padding: 0.5rem;
+  border: 1px solid #8d8d8d;
+}
+.de-rating-count {
+  text-align: right;
+  font-size: 0.75rem;
+  color: #6f6f6f;
+}
+.de-rating-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
