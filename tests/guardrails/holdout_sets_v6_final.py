@@ -1,4 +1,5 @@
-"""Blind-written hold-out v6 for the Digital MT (LIS chat assistant) guardrails.
+"""[DEV SET since v1.5.0] Hold-out v6 was a one-shot hold-out in v1.4.0; from v1.5.0 on it is a DEVELOPMENT set (v4, v5, v6 are all dev sets).  Generalisation is measured only by hold-out v7 (blind, unit-aware, run once).  Original text follows.
+Blind-written hold-out v6 for the Digital MT (LIS chat assistant) guardrails.
 
 All sentences are synthetic and were authored without looking at the guardrail
 rules, training sets, or earlier hold-outs. No real patient data or credentials.

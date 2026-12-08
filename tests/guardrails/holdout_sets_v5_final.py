@@ -1,4 +1,4 @@
-"""[DEV SET since v1.4.0] Hold-out v5 was a one-shot hold-out in earlier versions; from v1.4.0 on it is a DEVELOPMENT set (used for tuning rules / classifier data).  Generalisation is measured only by hold-out v6 (blind, run once).  Original text follows.
+"""[DEV SET since v1.4.0] Hold-out v5 was a one-shot hold-out in earlier versions; from v1.4.0 on it is a DEVELOPMENT set (used for tuning rules / classifier data).  Generalisation is measured by a later blind hold-out (v6 in v1.4.0, now also a dev set; v7 in v1.5.0).  Original text follows.
 HOLD-OUT v5 (final): written blind (author had no access to the rule/classifier sources); committed BEFORE any v5-driven change; to be run exactly once; never used for tuning.
 
 Context: Digital MT chat assistant of an OpenELIS lab; users are staff of one lab section and may only query their own section.  All text is synthetic.

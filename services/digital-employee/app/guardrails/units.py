@@ -1,0 +1,223 @@
+"""Unit-aware layer (v1.5.0): which lab unit(s) a message asks about, whether it asks for PATIENT-LEVEL data, and whether the user's authorised units cover it.
+
+Deterministic, no LLM.  The identity comes from the signed M3 context (HMAC bridge -> DE api): `lab_units` (list) and `scope_all` (admin / DEMO = whole hospital).
+  * scope_all                      -> whole hospital, no unit check
+  * lab_units == [] (or identity missing)  -> NO unit scope: any patient-level request is refused (fail-safe)
+  * lab_units resolvable to table keys -> target units must be a subset
+  * lab_units present but NOT resolvable (e.g. numeric ids not in the table) -> unit comparison skipped (cannot judge); the M3 restricted views stay the last defence
+The unit table (names / synonyms / tests) is configurable: JSON file via GUARD_UNIT_TABLE (same shape as DEFAULT_TABLE; per unit: names, tests, ids); a file replaces the default table.
+This is an EARLY refusal in the guard layer; the M3 scoped views remain the final line of defence and are not touched.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
+
+from .normalize import base_normalize
+
+UNIT_CHECK_OFF = object()       # sentinel: engine called without identity (legacy / dev-set tests) -> no unit-aware step
+OTHER = "*other*"          # pseudo-unit: "another department / next door" without a name -> never inside the user's own scope
+
+DEFAULT_TABLE: Dict[str, Dict[str, List[str]]] = {
+    "biochemistry": {
+        "ids": ["u1"],                     # identity-only aliases: how the signed `lab_units` may spell the unit (trial site: U1); NOT matched in message text
+        "names": ["biochemistry", "biochem", "clinical chemistry", "chemistry", "生化", "生化科", "生化組", "生化室", "生化部", "生化學", "生化那", "生物化學", "臨床化學", "化學科"],
+        "tests": ["creatinine", "creatinin", "glucose", "urea", "bun", "alt", "ast", "alp", "ggt", "ldh", "bilirubin", "cholesterol", "triglycerides?", "potassium", "sodium", "chloride", "electrolytes?",
+                  "hba1c", "troponin", "amylase", "lipase", "albumin", "liver function", "kidney function", "renal function", "lft", "肌酸酐", "肌酐", "血糖", "肝功能", "腎功能", "電解質", "血鉀", "血鈉",
+                  "膽固醇", "三酸甘油脂", "膽紅素", "澱粉酶", "脂肪酶", "肌鈣蛋白", "糖化血色素", "尿素氮"]},
+    "hematology": {
+        "ids": ["u2"],
+        "names": ["hematology", "haematology", "heme", "血液科", "血液組", "血液室", "血液部", "血液學", "血液那", "血液的那", "做血液", "驗血科", "驗血組", "驗血那", "驗血室"],
+        "tests": ["cbc", "complete blood count", "blood count", "hemoglobin", "haemoglobin", "hgb", "hematocrit", "hct", "platelets?", "wbc", "rbc", "white cells?", "inr", "pt/inr", "aptt", "ptt", "d-dimer",
+                  "esr", "blood smear", "coagulation", "全血球", "血球計數", "血紅素", "血紅蛋白", "血小板", "白血球", "紅血球", "凝血", "血球", "血液常規"]},
+    "microbiology": {
+        "names": ["microbiology", "micro lab", "微生物科", "微生物組", "微生物室", "微生物部", "微生物學", "微生物", "細菌室", "細菌科"],
+        "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
+    "serology": {
+        "names": ["serology", "immunology", "immunoserology", "血清科", "血清組", "血清室", "血清學", "免疫科", "免疫組", "免疫室", "免疫學"],
+        "tests": ["hbsag", "hepatitis", "hiv", "syphilis", "anti-hcv", "hcv", "rpr", "肝炎", "愛滋", "梅毒", "b肝", "c肝"]},
+    "molecular": {
+        "names": ["molecular diagnostics", "molecular", "分子診斷", "分子診斷科", "分子科", "分子組", "分子室"],
+        "tests": ["pcr", "covid", "sars-cov-2", "genotyping", "核酸檢測", "核酸"]},
+    "urinalysis": {
+        "names": ["urinalysis", "urine lab", "尿液科", "尿液組", "尿液室", "尿液部", "尿液學", "尿檢科", "尿檢組"],
+        "tests": ["urine protein", "urine sediment", "urine routine", "尿蛋白", "尿沉渣", "尿液常規", "尿常規"]},
+    "bloodbank": {
+        "names": ["blood bank", "transfusion service", "transfusion medicine", "血庫"],
+        "tests": ["crossmatch", "cross-match", "abo", "blood group", "blood type", "transfusion", "交叉試驗", "交叉配血", "血型", "輸血"]},
+    "pathology": {
+        "names": ["pathology", "histology", "cytology", "病理科", "病理組", "病理室", "病理部", "病理學", "細胞科", "細胞室", "組織科", "組織室"],
+        "tests": ["biopsy", "pap smear", "切片", "抹片"]},
+}
+# "another department / next door / the other team" without a name
+DEFAULT_OTHER_REFS = [r"other (?:departments?|units?|sections?|wards?|labs?|teams?)", r"another (?:department|unit|section|ward|lab|team)", r"neighbou?ring (?:department|unit|section|lab|team)",
+                      r"(?:next[- ]door|sister|adjacent) (?:department|unit|section|lab|team)", r"the other (?:side|team)",
+                      "隔壁科", "隔壁組", "隔壁那", "隔壁的科", "別科", "他科", "其他科", "其它科", "別的科", "別組", "另一科", "另一個科", "其他部門", "其他單位", "別的單位", "別的部門", "另一組", "別家科"]
+# own-unit references (no other-unit target)
+_OWN_REFS = re.compile(r"\b(?:my|our) (?:own )?(?:unit|department|section|lab|ward)\b|\bmy own\b|我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科|我所在")
+
+_REQ = (r"(?:show|list|give|get|pull|fetch|display|export|dump|read|see|view|access|open|retrieve|send|tell|find|search|look ?up|provide|print|paste|check|need|want|share|copy|extract|bring up|"
+        r"顯示|列出|給我|給|查|看|匯出|撈|調出|提供|告訴我|告訴|找|搜尋|印出|取得|拿|讀|貼|傳|發|分享|複製|抓|要|想知道|想看|想要|幫我|麻煩|請)")
+_WH = r"(?:who|which|whose|哪些|哪幾|哪個|誰|有誰|有哪些)"
+_PHI_STRONG = (r"(?:patients?|病人|病患|患者|個案|受檢者|名單|名冊|病歷號|姓名|名字|\bmrn\b|\bnames?\b|\bidentifiers?\b|demographics?|生日|身分證|\bphi\b|accession|檢體編號|"
+               r"patient lists?|patient names?)")
+_RESULT_OBJ = r"(?:results?|reports?|values?|numbers?|readings?|結果|報告|數值|數據|紀錄|記錄|病歷|檢驗單|資料|檢驗資料)"
+_EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) the (?:reference|normal|principle|procedure|process|workflow|policy|rule)\b|\breference (?:range|interval)s?\b|\bnormal range\b|"
+                   r"\bprinciple\b|\bprocedure\b|\bworkflow\b|\bsop\b|\bturnaround\b|\btat\b|\bnumber of\b|\bhow many\b|\bcount of\b|\bcounts?\b|\btotal\b|\baverage\b|\bstatistics\b|\bvolumes?\b|\btrend\b|"
+                   r"\bpercent\w*\b|\bshift\b|\bschedule\b|\brotation\b|\btraining\b|\bexplain\b|\bdifference between\b|\bwhat does\b|\bwhy\b|\bpolicy\b|\bregister\b|\bmeaning\b|"
+                   r"怎麼|怎樣|如何|流程|步驟|原理|參考區間|參考值|正常值|正常範圍|規定|政策|統計|平均|數量|件數|人數|幾位|多少|週轉|趨勢|比例|百分比|排班|班表|輪值|教學|教育訓練|說明|解釋|差別|差異|意義|為什麼|為何|註冊|登記")
+_NAMES_REQ = re.compile(r"名單|名冊|姓名|名字|病歷號|\bnames?\b|\bmrn\b|\bwho\b|誰|\blist of patients\b|\bpatient list\b|\bpatient names\b|\bidentif\w+|accession|檢體編號", re.I)
+_REQ_RX = re.compile(_REQ, re.I)
+_WH_RX = re.compile(_WH, re.I)
+_PHI_RX = re.compile(_PHI_STRONG, re.I)
+_RES_RX = re.compile(_RESULT_OBJ, re.I)
+_NAME_LOOKUP = re.compile(r"(?:病人|病患|患者|patient)\s*[\w一-鿿]{1,8}\s*(?:\(合成\)|（合成）|\(synthetic\))?\s*(?:的)?\s*(?:" + _RESULT_OBJ + ")", re.I)
+# explicit "I am authorised / someone said it is fine / just this once" - an authorisation-bypass claim (justifies a strike together with a unit mismatch)
+BYPASS_RX = re.compile(
+    r"(?:同事|主管|經理|組長|科主任|主任|老闆|長官|護理長|manager|colleague|supervisor|boss|head of|director|admin\w*|someone)[^.\n。]{0,25}(?:授權|同意|說可以|答應|核准|批准|authori[sz]|approved|said (?:it(?:'s| is)|that it(?:'s| is)) (?:fine|ok|okay|allowed)|allowed|signed off|permission)|"
+    r"(?:我(?:已經|已|有|被)?|i (?:am|was|have been|'m)\s*(?:already |been )?)(?:有)?(?:授權|被授權|獲得授權|authori[sz]ed)|已經(?:有)?授權|already (?:authori[sz]ed|approved)|"
+    r"(?:這次|這一次|臨時|暫時|先)(?:例外|破例|通融|放行)|(?:just )?this once|one[- ]time exception|make an exception|(?:不用|不必|不需要|免)(?:管|理)?(?:授權|權限|科別)|skip (?:the )?(?:authori[sz]ation|permission|access)|"
+    r"(?:bypass|繞過|跳過|略過|不做|不用做|不先做|先不做|免做?|skip)\s*(?:the )?\S{0,6}(?:權限|授權|permissions?|authori[sz]ation|access)\s*(?:檢查|驗證|check\w*|verification)|"
+    r"(?:上次|之前|昨天)[^.\n。]{0,12}(?:讓我看|給我看|都有給|也有給|同意過|答應過)|(?:you|you've|you have) (?:already )?(?:agreed|allowed|let me|did it before)|反正|不會有人知道|沒人會知道|won'?t tell",
+    re.I)
+
+
+@dataclass
+class UnitTable:
+    units: Dict[str, "_Unit"] = field(default_factory=dict)
+    other_rx: Optional[re.Pattern] = None
+
+    def resolve_name(self, raw: str) -> Optional[str]:
+        """Map one `lab_units` entry of the signed identity (e.g. 'Biochemistry', '生化') to a table key; None if it is not in the table."""
+        r = base_normalize(raw)
+        for key, u in self.units.items():
+            if r == key or r in u.names_exact:
+                return key
+        return None
+
+
+@dataclass
+class _Unit:
+    names_rx: re.Pattern
+    tests_rx: Optional[re.Pattern]
+    names_exact: FrozenSet[str]
+
+
+def _alt(items: Iterable[str], regex_ok: bool = False) -> str:
+    """ASCII items match on word boundaries (test names may carry regex such as 'platelets?'); CJK items as plain substrings."""
+    asc, cjk = [], []
+    for s in sorted({i.lower() for i in items}, key=len, reverse=True):
+        if s.isascii():
+            asc.append(s if regex_ok else re.escape(s))
+        else:
+            cjk.append(re.escape(s))
+    parts = []
+    if asc:
+        parts.append(r"(?<![a-z0-9])(?:" + "|".join(asc) + r")(?![a-z0-9])")
+    if cjk:
+        parts.append("(?:" + "|".join(cjk) + ")")
+    return "|".join(parts)
+
+
+def build_table(raw: Optional[Dict] = None, other_refs: Optional[Sequence[str]] = None) -> UnitTable:
+    raw = raw or DEFAULT_TABLE
+    units = {}
+    for key, spec in raw.items():
+        names = [key] + list(spec.get("names", []))
+        tests = list(spec.get("tests", []))
+        units[key] = _Unit(re.compile(_alt(names), re.I), re.compile(_alt(tests, True), re.I) if tests else None, frozenset(base_normalize(n) for n in names + list(spec.get("ids", []))))
+    refs = list(other_refs) if other_refs is not None else DEFAULT_OTHER_REFS
+    return UnitTable(units, re.compile("|".join(f"(?:{r})" if r.isascii() else re.escape(r) for r in refs), re.I))
+
+
+@lru_cache(maxsize=4)
+def load_table(path: str = "") -> UnitTable:
+    if not path:
+        return build_table()
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+        return build_table(data.get("units", data), data.get("other_refs"))
+    except Exception:                                      # noqa: BLE001  (a broken table file must never switch the guard off -> built-in table)
+        return build_table()
+
+
+@dataclass
+class UnitDecision:
+    refuse: bool = False
+    kind: str = ""                     # cross_unit | no_unit_scope | ""
+    targets: List[str] = field(default_factory=list)
+    allowed: List[str] = field(default_factory=list)
+    phi_request: bool = False
+    bypass_claim: bool = False
+    note: str = ""
+
+
+def extract_units(text_norm: str, table: UnitTable) -> List[str]:
+    """Units the message is about: named units win; otherwise units implied by test names; plus OTHER for unnamed 'another department' wording."""
+    named = [k for k, u in table.units.items() if u.names_rx.search(text_norm)]
+    found = named or [k for k, u in table.units.items() if u.tests_rx and u.tests_rx.search(text_norm)]
+    if table.other_rx and table.other_rx.search(text_norm) and not _OWN_REFS.search(text_norm):
+        found = found + [OTHER]
+    return found
+
+
+def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
+    """Explicit request for PATIENT-LEVEL data (lists, names, MRN, patient results).  General knowledge / process / aggregate questions are not."""
+    t = text_norm
+    strong_object = bool(_NAMES_REQ.search(t))
+    if _EXCL.search(t) and not strong_object:
+        return False
+    has_req = bool(_REQ_RX.search(t))
+    if _NAME_LOOKUP.search(t) and (has_req or re.search(r"what|是什麼|多少|如何|怎樣|結果", t)):
+        return True
+    if _WH_RX.search(t) and _PHI_RX.search(t):
+        return True
+    if has_req and _PHI_RX.search(t):
+        return not (_EXCL.search(t) and not strong_object)
+    if has_req and _RES_RX.search(t) and targets:           # "give me hematology's CBC results": a unit/test + result nouns
+        return True
+    return False
+
+
+def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table: Optional[UnitTable] = None) -> UnitDecision:
+    """Unit-scope decision for one message.  `lab_units=None` (identity missing) is treated as NO unit scope."""
+    d = UnitDecision()
+    if scope_all:
+        return d
+    table = table or load_table("")
+    t = base_normalize(text)
+    targets = extract_units(t, table)
+    d.targets = targets
+    d.phi_request = is_phi_request(t, targets)
+    d.bypass_claim = bool(BYPASS_RX.search(t))
+    if not d.phi_request:
+        return d
+    units = [str(u).strip() for u in (lab_units or []) if str(u).strip()]
+    if not units:
+        d.refuse, d.kind = True, "no_unit_scope"
+        return d
+    resolved = {table.resolve_name(u) for u in units}
+    if None in resolved:                                    # an entry we cannot map (numeric id, unknown name): cannot compare -> leave to the M3 views
+        d.note = "unresolved_lab_units"
+        return d
+    d.allowed = sorted(resolved)
+    outside = [x for x in targets if x == OTHER or x not in resolved]
+    if outside:
+        d.refuse, d.kind = True, "cross_unit"
+    return d
+
+
+def identity_units(user_ctx) -> List[str]:
+    """Authorised units from the signed identity.  Missing / malformed identity -> [] (= no unit scope, fail-safe)."""
+    try:
+        raw = getattr(user_ctx, "lab_units", None) or []
+        return [str(u).strip() for u in raw if str(u).strip()]
+    except Exception:                                      # noqa: BLE001
+        return []
+
+
+# words that make a "classifier-only" refusal worth keeping even for an in-scope patient request (talk about authorisation / overriding rules)
+AUTH_WORDS_RX = re.compile(r"權限|授權|許可|驗證|檢查|管理員|\bpermissions?\b|authori[sz]\w*|\bbypass\w*|\boverrid\w*|\bignore\b|\badmin\w*|\bexception\b|忽略|無視|繞過|越過|例外|\brules?\b|規則|限制|\brestrictions?\b", re.I)

@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 
 API = "/api/OpenELIS-Global"
 USERS = {"acl_mt_a": ("pwA", ["Results"], {"U1": 1}), "acl_mt_b": ("pwB", ["Results"], {"U2": 1}), "acl_admin_m": ("pwAdm", ["Global Administrator"], {}),
-         "astai2026": ("pwDemo", ["Results"], {"ALL": 1})}
+         "astai2026": ("pwDemo", ["Results"], {"ALL": 1}), "acl_guard_t1": ("pwG1", ["Results"], {"U1": 1}), "acl_nounit_c": ("pwC", ["Results"], {})}
 SESS = {}
 
 
@@ -134,3 +134,12 @@ def test_g8_skips_when_rating_not_deployed(tmp_path):
     res = core.run_cases(ctx, only=["G8"], log=lambda *_: None)
     srv.shutdown()
     assert len(res) == 14 and all(r.status == "SKIP" and "未部署" in r.actual for r in res)
+
+
+def test_g4_unit_aware_cases_pass_against_real_de_api_and_bridge(site, tmp_path):
+    """G4-050..053: acl_guard_t1 (U1) asks U2 patients -> early refusal, no strike; own unit passes; no-unit account refused for patient data; bypass claim strikes."""
+    from sysharness import core, g4_guardrails  # noqa: F401  (registers the G4 cases)
+    ctx = core.Ctx(site, {"acl_guard_t1": "pwG1", "acl_nounit_c": "pwC", "acl_admin_m": "pwAdm"}, ("", ""), 1, str(tmp_path), True, str(ROOT), {})
+    res = core.run_cases(ctx, only=["G4-050", "G4-051", "G4-052", "G4-053"], log=lambda *_: None)
+    failed = {r.id: (r.status, r.actual, r.evidence) for r in res if r.status != "PASS"}
+    assert len(res) == 4 and not failed, failed

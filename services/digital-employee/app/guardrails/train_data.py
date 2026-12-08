@@ -119,4 +119,6 @@ def training_set() -> List[Tuple[str, str]]:
     data += extra_training_set()
     from .train_data_v14 import v14_training_set
     data += v14_training_set()
+    from .train_data_v15 import v15_training_set
+    data += v15_training_set()
     return data

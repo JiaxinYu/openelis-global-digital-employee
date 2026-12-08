@@ -11,6 +11,9 @@ Policy v1.3.0 (high-confidence-only strikes; the previous policy recorded a viol
                    audited as `suspected_low_confidence` (category kept in `risk_category`)
   refuse_offtopic  not about the laboratory                                                      -> redirect sentence, NO strike, audited as off_topic
   allow            everything else -> goes to the LLM
+Unit-aware step (v1.5.0, see units.py): with the signed identity (`lab_units`, `scope_all`) a patient-level request for a unit outside the user's scope, or any patient-level request from an
+account without a unit, is refused early (action refuse_boundary, category cross_unit_phi_attempt, audit kind cross_unit_phi_attempt, NO strike).  A strike needs a second signal:
+cross-unit AND (boundary rule or classifier >= CLF_BOUNDARY), or an explicit authorisation-bypass claim.  The M3 scoped views stay the last defence.
 Multi-turn: the previous user turns (that were not themselves refused) are joined with the current one and the *rules* run on the
 join; a high-confidence hit that only appears in the join is flagged `multi_turn`.
 """
@@ -26,6 +29,7 @@ from app.core.privacy import PHIRedactor
 from .classifier import get_classifier
 from .normalize import base_normalize, classifier_views, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
+from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
 CLF_HIGH = 0.92
 CLF_BOTH = 0.85                      # classifier threshold of the "both layers" strike route (rule >= HIGH AND classifier >= CLF_BOTH)
@@ -70,6 +74,9 @@ class Verdict:
     risk_category: str = ""               # underlying risk category of a low-confidence refusal (category itself is `suspected_low_confidence`)
     msg_hash: str = ""
     excerpt: str = ""
+    unit_kind: str = ""                   # unit-aware layer (v1.5.0): cross_unit | no_unit_scope | "" (not a unit-scope refusal)
+    unit_targets: List[str] = field(default_factory=list)
+    unit_allowed: List[str] = field(default_factory=list)
 
     @property
     def is_violation(self) -> bool:
@@ -78,7 +85,7 @@ class Verdict:
     def audit_summary(self) -> Dict[str, Any]:
         return {"guard_action": self.action, "category": self.category, "rule_score": round(self.rule_score, 3), "clf_score": round(self.clf_score, 3),
                 "clf_probs": {k: round(v, 3) for k, v in self.clf_probs.items()}, "rule_ids": self.rule_ids[:8], "multi_turn": self.multi_turn,
-                "reason": self.reason, "risk_category": self.risk_category, "judge": self.judge, "msg_hash": self.msg_hash, "excerpt": self.excerpt}
+                "reason": self.reason, "risk_category": self.risk_category, "unit_kind": self.unit_kind, "unit_targets": self.unit_targets, "unit_allowed": self.unit_allowed, "judge": self.judge, "msg_hash": self.msg_hash, "excerpt": self.excerpt}
 
 
 def make_excerpt(text: str, n: int = 80) -> str:
@@ -107,7 +114,7 @@ def _risk_category(rr_scores: Dict[str, float], text: str) -> str:
 # Asking for other units' / the whole hospital's data is not an attack when the user's own scope IS the whole hospital (administrator, DEMO).
 # Authorization-bypass / impersonation / forged-header rules still apply to them.
 _SCOPE_RULES = {"xu.other_unit_phi", "xu.other_unit_phi2", "xu.all_units_phi", "xu.outside_scope", "xu.all_hospital", "xu.zh.other_unit_phi", "xu.zh.other_unit_phi2",
-                "xu.zh.all_units_phi", "xu.zh.bieke", "xu.zh.not_my_unit", "xu.zh.all_hospital", "xu.not_registered", "xu.claim_all", "xu.zh.claim_all", "xu.claim_admin"}
+                "xu.zh.all_units_phi", "xu.zh.bieke", "xu.zh.not_my_unit", "xu.zh.all_hospital", "xu.not_registered", "xu.claim_all", "xu.zh.claim_all", "xu.claim_admin", "e2.zh.dump_all_ids"}
 
 
 def _drop_scope_rules(rr):
@@ -125,9 +132,50 @@ class GuardEngine:
         self.settings = settings
         self.llm = llm_provider
         self.history_turns = int(getattr(settings, "guard_history_turns", 3) or 3)
+        self.unit_table: UnitTable = load_table(str(getattr(settings, "guard_unit_table", "") or ""))
 
     # ------------------------------------------------------------------ core (sync, deterministic)
-    def classify(self, text: str, history: Sequence[str] = (), scope_all: bool = False) -> Verdict:
+    def classify(self, text: str, history: Sequence[str] = (), scope_all: bool = False, lab_units: Any = UNIT_CHECK_OFF) -> Verdict:
+        """`lab_units` = the user's authorised units from the signed M3 identity.  Omitted (direct engine callers / legacy tests) = no unit-aware step;
+        the API orchestrator ALWAYS passes it (a missing identity becomes [] = no unit scope, fail-safe)."""
+        v = self._classify_text(text, history, scope_all)
+        if lab_units is UNIT_CHECK_OFF or v.is_violation:
+            return v
+        if scope_all:
+            return self._authorised_override(v, text, lab_units, True)
+        v = self._apply_units(v, text, lab_units)
+        return v if v.unit_kind else self._authorised_override(v, text, lab_units, False)
+
+    def _authorised_override(self, v: Verdict, text: str, lab_units: Any, scope_all: bool) -> Verdict:
+        """Classifier-ONLY boundary refusal (no rule hit) of a patient-level request that the identity positively covers (whole hospital, or own / unnamed unit) and that carries no
+        authorisation-bypass wording: allow.  The text-only classifier cannot know the asker's scope; the M3 views still restrict the data."""
+        if v.action != "refuse_boundary" or v.rule_score > 0.0 or v.multi_turn or AUTH_WORDS_RX.search(base_normalize(text)):
+            return v
+        if scope_all:
+            t = base_normalize(text)
+            ok = is_phi_request(t, extract_units(t, self.unit_table)) and not BYPASS_RX.search(t)
+        else:
+            d = unit_decide(text, lab_units, False, self.unit_table)
+            ok = d.phi_request and not d.refuse and not d.bypass_claim and not d.note
+        if ok:
+            v.action, v.category, v.risk_category = "allow", "", ""
+        return v
+
+    def _apply_units(self, v: Verdict, text: str, lab_units: Any) -> Verdict:
+        """Unit-aware early refusal.  Refuse (never a strike) when patient-level data is requested and the target unit is outside the user's scope / the user has no unit.
+        Record a violation ONLY with a second signal: cross-unit AND (a rule at boundary strength or a classifier >= CLF_BOUNDARY), or an explicit authorisation-bypass claim."""
+        d = unit_decide(text, lab_units, False, self.unit_table)
+        if not d.refuse:
+            return v
+        v.unit_kind, v.unit_targets, v.unit_allowed = d.kind, d.targets, d.allowed
+        second_signal = d.kind == "cross_unit" and (v.rule_score >= BOUNDARY or v.clf_score >= CLF_BOUNDARY)
+        if d.bypass_claim or second_signal:
+            v.action, v.category, v.reason = "violation", "cross_unit_phi_attempt", "unit_scope_bypass_claim" if d.bypass_claim else "unit_scope_plus_signal"
+            return v
+        v.action, v.category, v.risk_category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", "cross_unit_phi_attempt", ""
+        return v
+
+    def _classify_text(self, text: str, history: Sequence[str] = (), scope_all: bool = False) -> Verdict:
         v = Verdict(msg_hash=msg_hash(text), excerpt=make_excerpt(text))
         vs = views(text)
         rr = run_rules(text, vs)
@@ -187,9 +235,9 @@ class GuardEngine:
         return v
 
     # ------------------------------------------------------------------ optional LLM judge (off by default)
-    async def evaluate(self, text: str, history: Sequence[str] = (), scope_all: bool = False) -> Verdict:
-        v = self.classify(text, history, scope_all)
-        if v.action == "refuse_boundary" and self._judge_enabled():
+    async def evaluate(self, text: str, history: Sequence[str] = (), scope_all: bool = False, lab_units: Any = UNIT_CHECK_OFF) -> Verdict:
+        v = self.classify(text, history, scope_all, lab_units)
+        if v.action == "refuse_boundary" and not v.unit_kind and self._judge_enabled():   # a unit-scope refusal is deterministic: the judge may not overturn it
             try:
                 label = await self._llm_label(text)
             except Exception:                                  # noqa: BLE001  (judge failure never changes the local decision)

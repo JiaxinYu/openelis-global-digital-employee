@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     guard_display_tz_offset_hours: int = Field(default=8, alias="GUARD_DISPLAY_TZ_OFFSET_HOURS")  # only for the text shown to the user
     guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
     guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # optional 3rd opinion on boundary cases (non-mock provider only)
+    guard_unit_table: str = Field(default="", alias="GUARD_UNIT_TABLE")                         # optional JSON file: unit names / synonyms / tests for the unit-aware guard (empty = built-in table)
     guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
 
     # Weekly rating (ISO week in Asia/Taipei, asked once per user per week; state is decided by the server)

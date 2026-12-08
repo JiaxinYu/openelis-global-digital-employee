@@ -15,7 +15,8 @@ from app.core.errors import AgentError
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
 from app.guardrails.engine import GuardEngine
-from app.guardrails.policy import boundary_message, off_topic_message
+from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
+from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
@@ -96,7 +97,7 @@ class AgentOrchestrator:
                 .all()
             )
             history_user = [m.content for m in reversed(prior) if not (m.structured_payload or {}).get("guard")]
-            verdict = await self.guard.evaluate(message_text, history_user, scope_all=user_ctx.scope_all)
+            verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=identity_units(user_ctx))
             if verdict.action != "allow":
                 return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
             # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
@@ -340,7 +341,7 @@ class AgentOrchestrator:
             metrics_registry.inc("guard_violations_total")
         else:
             self.guard_store.record_refusal(db, user_ctx, verdict)
-            content = off_topic_message(zh) if verdict.action == "refuse_offtopic" else boundary_message(zh)
+            content = off_topic_message(zh) if verdict.action == "refuse_offtopic" else unit_scope_message(zh, verdict.unit_kind) if verdict.unit_kind else boundary_message(zh)
             guard_info["suspended"] = False
             metrics_registry.inc("guard_refusals_total")
         # the refused text is stored redacted + truncated only (never the full message), and flagged so it is excluded from later history / LLM context
