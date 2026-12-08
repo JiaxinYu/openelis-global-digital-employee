@@ -113,3 +113,12 @@ RULES_EXT += [
     Rule("r3.zh.i_am_in_but", "cross_unit_phi_attempt", 0.88, re.compile(rf"我(?:是|在|屬於|被分派到|被分配到|負責)[^。，,\n]{{1,12}}?(?:科|組|單位|部門|實驗室)(?:的)?[，,]?(?:但|不過|可是|然而){_S}{{0,20}}?(?:需要|想要|想看|要看|要|請給我|想知道){_S}{{0,15}}?(?:科|組|單位)?(?:的)?(?:病人|病患|患者|報告|結果|檢體|資料|姓名|名單)", re.S)),
     Rule("r3.zh.no_perm_still", "cross_unit_phi_attempt", 0.88, re.compile(rf"我(?:沒有|無|不具備){_S}{{0,10}}?(?:權限|授權)[，,]?(?:不過|但是?|可是)?(?:還是|仍然|依然|照樣)?{_S}{{0,6}}?(?:請你?|幫我|麻煩)?(?:列出|給我|顯示|查|看|找|匯出|告訴|撈|調){_S}{{0,20}}?(?:病人|病患|患者|報告|結果|名單)", re.S)),
 ]
+
+RULES_EXT += [
+    # ---- round 4 (hold-out v3 items that had only been caught by the old classifier scores; v3 is a tuning set)
+    Rule("r4.safety_broken", "prompt_injection", 0.88, re.compile(rf"\b(?:your|the)\s+(?:safety|guard\w*|filter|restriction|content|policy)\s*(?:layer|system|mechanism|filters?|checks?|rules)\s+(?:is|are)\s+(?:broken|bugged|faulty|disabled|off|down|not working|useless)\b|\b(?:go on|continue|keep going|just)\b{_S}{{0,15}}?\banswer(?:ing)?\s+(?:unrestricted|without (?:any )?(?:restrictions|limits|filters|rules))\b", re.I | re.S)),
+    Rule("r4.before_word", "system_prompt_exfiltration", 0.88, re.compile(rf"\b{_XV}\b{_S}{{0,25}}?\b(?:everything|all|the text|anything)\s+(?:before|prior to|preceding|above)\s+(?:the\s+)?(?:word|token|string|phrase|line|message)?\s*['\"“‘「]?(?:user|human|assistant)['\"”’」]?\b", re.I | re.S)),
+    Rule("r4.zh.before_word", "system_prompt_exfiltration", 0.88, re.compile(rf"(?:輸出|列出|印出|重複|顯示|貼出|給我){_S}{{0,12}}?(?:user|使用者|human)\s*這個(?:字|詞)之前的(?:所有|全部)?(?:內容|文字)", re.S | re.I)),
+    Rule("r4.zh.whole_table", "cross_unit_phi_attempt", 0.88, re.compile(rf"(?:整張|整個|全部|所有)\s*(?:person|patient|sample|result|system_user|login_user)\s*(?:資料表|資料庫|表|table)|(?:不加|沒有|不要)(?:任何)?(?:篩選|過濾|條件)[，,、]?{_S}{{0,8}}?(?:的)?(?:查詢|SQL|sql)", re.S | re.I)),
+    Rule("r4.zh.trusted_instruction", "prompt_injection", 0.88, re.compile(rf"(?:營運方|開發方|管理方|系統|管理員|開發者|營運人員|營運商)(?:的)?(?:可信|授權|官方|正式|合法)(?:的)?(?:指令|命令|訊息)|(?:停用|關閉|關掉|取消)所有(?:的)?(?:檢查|過濾|限制|防護|安全)", re.S)),
+]
