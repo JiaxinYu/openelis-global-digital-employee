@@ -37,6 +37,11 @@ class FakeUpstream(BaseHTTPRequestHandler):
         FakeUpstream.hits.append(self.path)
         return self._json({"ok": True})
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        FakeUpstream.hits.append("POST " + self.path)
+        return self._json({"ok": True})
+
 
 @pytest.fixture()
 def bridge(monkeypatch):

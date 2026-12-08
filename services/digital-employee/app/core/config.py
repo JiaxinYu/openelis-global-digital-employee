@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # optional 3rd opinion on boundary cases (non-mock provider only)
     guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
 
+    # Weekly rating (ISO week in Asia/Taipei, asked once per user per week; state is decided by the server)
+    rating_enabled: bool = Field(default=True, alias="RATING_ENABLED")
+    rating_tz: str = Field(default="Asia/Taipei", alias="RATING_TZ")
+    rating_comment_max: int = Field(default=500, alias="RATING_COMMENT_MAX")
+    rating_clock_ttl_seconds: int = Field(default=3600, alias="RATING_CLOCK_TTL_SECONDS")     # admin "assumed now" override for test accounts expires after this
+
     # Database URLs
     database_url: str = Field(
         default="sqlite:///./digital_employee_dev.db",
