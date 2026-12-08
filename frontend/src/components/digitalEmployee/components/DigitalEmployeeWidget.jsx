@@ -134,6 +134,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     retryConnection,
     messages,
     isSending,
+    guardLockedUntil,
     sendMessage,
     startNewChat,
     pageContext,
@@ -801,6 +802,17 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                 <div ref={messagesEndRef} />
               </div>
 
+              {guardLockedUntil && (
+                <div
+                  className="de-guard-lock"
+                  role="alert"
+                  data-testid="de-guard-lock"
+                >
+                  {t("digitalEmployee.guard.locked", {
+                    time: new Date(guardLockedUntil).toLocaleString(),
+                  })}
+                </div>
+              )}
               <form className="de-chat-composer" onSubmit={handleChatSubmit}>
                 <textarea
                   className="de-chat-input"
@@ -808,8 +820,12 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={handleChatKeyDown}
-                  placeholder={t("digitalEmployee.chat.placeholder")}
-                  disabled={isSending}
+                  placeholder={
+                    guardLockedUntil
+                      ? t("digitalEmployee.guard.lockedPlaceholder")
+                      : t("digitalEmployee.chat.placeholder")
+                  }
+                  disabled={isSending || Boolean(guardLockedUntil)}
                   data-testid="de-chat-input"
                 />
                 <Button
@@ -817,7 +833,9 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   size="md"
                   type="submit"
                   renderIcon={Send}
-                  disabled={isSending || !chatInput.trim()}
+                  disabled={
+                    isSending || Boolean(guardLockedUntil) || !chatInput.trim()
+                  }
                   className="de-chat-send-btn"
                   data-testid="de-chat-send"
                 >

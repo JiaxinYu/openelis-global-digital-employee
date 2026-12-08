@@ -32,6 +32,9 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chat.placeholder":
       "Ask for analytics, schedules, alerts, or form assistance...",
     "digitalEmployee.chat.send": "Send",
+    "digitalEmployee.guard.locked":
+      "Your account is suspended for prompt abuse. Input is locked until {time}.",
+    "digitalEmployee.guard.lockedPlaceholder": "Suspended - input locked",
     "digitalEmployee.chat.thinking": "Analyzing request...",
     "digitalEmployee.chat.welcomeTitle": "How can I assist your lab today?",
     "digitalEmployee.chat.welcomeSubtitle":
@@ -178,6 +181,9 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chat.placeholder":
       "輸入分析查詢、建立排程、異常巡檢或表單協助指令...",
     "digitalEmployee.chat.send": "傳送",
+    "digitalEmployee.guard.locked":
+      "您的帳號因濫用提示詞停權中，輸入已鎖定，預計 {time} 恢復。",
+    "digitalEmployee.guard.lockedPlaceholder": "停權中，無法輸入",
     "digitalEmployee.chat.thinking": "正在分析處理中...",
     "digitalEmployee.chat.welcomeTitle": "今天需要數位員工協助什麼？",
     "digitalEmployee.chat.welcomeSubtitle":

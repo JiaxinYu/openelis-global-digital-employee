@@ -51,6 +51,8 @@ export function DigitalEmployeeProvider({ children }) {
   const [activeTab, setActiveTab] = useState("chat");
 
   const [isOffline, setIsOffline] = useState(false);
+  // AI guardrails: ISO time until which this account is suspended for prompt abuse ("" = not locked)
+  const [guardLockedUntil, setGuardLockedUntil] = useState("");
   const [health, setHealth] = useState(null);
   const [agentContext, setAgentContext] = useState(null);
 
@@ -124,8 +126,26 @@ export function DigitalEmployeeProvider({ children }) {
     if (err && err.isOffline) {
       setIsOffline(true);
     }
+    if (err && err.code === "GUARD_SUSPENDED" && err.suspendedUntil) {
+      setGuardLockedUntil(err.suspendedUntil);
+    }
     return err;
   }, []);
+
+  // unlock automatically when the suspension time has passed (the server decides by time comparison; no polling needed)
+  useEffect(() => {
+    if (!guardLockedUntil) return undefined;
+    const ms = new Date(guardLockedUntil).getTime() - Date.now();
+    if (!(ms > 0)) {
+      setGuardLockedUntil("");
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setGuardLockedUntil(""),
+      Math.min(ms + 500, 2147483000),
+    );
+    return () => clearTimeout(timer);
+  }, [guardLockedUntil]);
 
   const refreshNotifications = useCallback(
     async ({ unreadOnly = false } = {}) => {
@@ -347,6 +367,9 @@ export function DigitalEmployeeProvider({ children }) {
           stream: false,
         });
         setIsOffline(false);
+        if (resp?.guard?.suspended && resp.guard.suspended_until) {
+          setGuardLockedUntil(resp.guard.suspended_until);
+        }
         if (resp?.conversation_id) {
           setConversationId(resp.conversation_id);
         }
@@ -599,6 +622,7 @@ export function DigitalEmployeeProvider({ children }) {
       activeTab,
       setActiveTab,
       isOffline,
+      guardLockedUntil,
       health,
       agentContext,
       retryConnection,
@@ -643,6 +667,7 @@ export function DigitalEmployeeProvider({ children }) {
       toggleWide,
       activeTab,
       isOffline,
+      guardLockedUntil,
       health,
       agentContext,
       retryConnection,

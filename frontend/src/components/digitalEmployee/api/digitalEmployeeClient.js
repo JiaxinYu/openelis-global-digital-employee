@@ -21,6 +21,7 @@ export class DigitalEmployeeApiError extends Error {
     localizedMessage = "",
     requestId = "",
     isOffline = false,
+    details = null,
   }) {
     super(message);
     this.name = "DigitalEmployeeApiError";
@@ -29,6 +30,9 @@ export class DigitalEmployeeApiError extends Error {
     this.localizedMessage = localizedMessage || message;
     this.requestId = requestId;
     this.isOffline = isOffline;
+    this.details = details;
+    // AI guardrails: account suspended for prompt abuse (DE api / bridge: error.details, access gateway: top-level suspended_until)
+    this.suspendedUntil = (details && details.suspended_until) || "";
   }
 }
 
@@ -105,6 +109,16 @@ async function requestJson(
   }
 
   if (!response.ok) {
+    // the access gateway answers a suspended account with {"error":"forbidden","reason":"guard_suspended","suspended_until":...,"detail":...}
+    if (parsed && parsed.reason === "guard_suspended") {
+      throw new DigitalEmployeeApiError({
+        status: response.status,
+        code: "GUARD_SUSPENDED",
+        message: parsed.detail || parsed.message || "Account suspended",
+        localizedMessage: "",
+        details: { suspended_until: parsed.suspended_until || "" },
+      });
+    }
     const errObj = parsed && parsed.error ? parsed.error : {};
     const code =
       errObj.code ||
@@ -128,6 +142,7 @@ async function requestJson(
       requestId:
         errObj.request_id || response.headers.get("X-Request-Id") || "",
       isOffline,
+      details: errObj.details || null,
     });
   }
 
