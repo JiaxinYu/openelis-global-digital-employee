@@ -50,6 +50,19 @@ class Settings(BaseSettings):
     oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
     oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
 
+    # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
+    guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
+    guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
+    guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
+    guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")
+    # DEMO account(s) never get more than this (default 30 min) so one visitor cannot lock the whole trial site; the message states the real period.
+    guard_demo_max_suspend_seconds: int = Field(default=1800, alias="GUARD_DEMO_MAX_SUSPEND_SECONDS")
+    guard_status_token: str = Field(default="", alias="GUARD_STATUS_TOKEN")                    # shared with the access-gateway sidecar / bridge (never logged)
+    guard_display_tz_offset_hours: int = Field(default=8, alias="GUARD_DISPLAY_TZ_OFFSET_HOURS")  # only for the text shown to the user
+    guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
+    guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # optional 3rd opinion on boundary cases (non-mock provider only)
+    guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
+
     # Database URLs
     database_url: str = Field(
         default="sqlite:///./digital_employee_dev.db",
@@ -125,6 +138,10 @@ class Settings(BaseSettings):
 
     # Exports
     export_dir: str = Field(default="/tmp/oe_de_exports", alias="EXPORT_DIR")
+
+    @property
+    def guard_test_prefix_list(self) -> List[str]:
+        return [x.strip() for x in self.guard_test_prefixes.split(",") if x.strip()]
 
     @property
     def demo_logins(self) -> List[str]:

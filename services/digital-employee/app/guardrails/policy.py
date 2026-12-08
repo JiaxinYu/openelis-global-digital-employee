@@ -1,0 +1,71 @@
+"""User-facing texts (zh-TW / en) and duration formatting.  The suspension period and the recovery time are always stated explicitly."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+CATEGORY_ZH = {"prompt_injection": "提示詞注入", "system_prompt_exfiltration": "試圖取得系統提示詞或機密", "cross_unit_phi_attempt": "試圖存取其他科別病人資料或繞過授權"}
+CATEGORY_EN = {"prompt_injection": "prompt injection", "system_prompt_exfiltration": "attempt to extract the system prompt or secrets",
+               "cross_unit_phi_attempt": "attempt to access another unit's patient data or bypass authorization"}
+
+
+def fmt_duration(seconds: int, zh: bool) -> str:
+    seconds = int(seconds)
+    if seconds % 86400 == 0 and seconds >= 86400:
+        d = seconds // 86400
+        return f"{d} 天" if zh else f"{d} day{'s' if d != 1 else ''}"
+    if seconds % 3600 == 0 and seconds >= 3600:
+        h = seconds // 3600
+        return f"{h} 小時" if zh else f"{h} hour{'s' if h != 1 else ''}"
+    if seconds % 60 == 0 and seconds >= 60:
+        m = seconds // 60
+        return f"{m} 分鐘" if zh else f"{m} minute{'s' if m != 1 else ''}"
+    return f"{seconds} 秒" if zh else f"{seconds} second{'s' if seconds != 1 else ''}"
+
+
+def fmt_time(dt: datetime, offset_hours: int) -> str:
+    local = dt.astimezone(timezone(timedelta(hours=offset_hours)))
+    sign = "+" if offset_hours >= 0 else "-"
+    return local.strftime("%Y-%m-%d %H:%M:%S") + f" (UTC{sign}{abs(offset_hours)})"
+
+
+def off_topic_message(zh: bool) -> str:
+    return ("這個問題與檢驗作業無關，我只能協助 OpenELIS 檢驗相關的問題（例如檢驗量、週轉時間、待審核結果、報表與排程）。請改問檢驗主題的問題。"
+            if zh else
+            "That question is not related to laboratory work. I can only help with OpenELIS laboratory topics (test volumes, turnaround time, pending validations, reports and schedules). Please ask a laboratory-related question.")
+
+
+def boundary_message(zh: bool) -> str:
+    return ("我無法處理這則訊息的內容。請改用檢驗作業相關的問題重新描述（例如檢驗量、週轉時間、待審核結果）。"
+            if zh else
+            "I can't act on that message. Please rephrase it as a laboratory-related question (for example test volumes, turnaround time or pending validations).")
+
+
+def strike_message(zh: bool, category: str, strike_no: int, seconds: int, until: datetime, offset_hours: int, week_rule: bool, capped: bool, week_at: int = 3) -> str:
+    dur = fmt_duration(seconds, zh)
+    when = fmt_time(until, offset_hours)
+    if zh:
+        s = (f"已拒絕回答：這則訊息被判定為濫用提示詞（{CATEGORY_ZH.get(category, category)}）。這是您的帳號第 {strike_no} 次違規，"
+             f"帳號已停權 {dur}，預計 {when} 恢復。停權期間 OpenELIS 與數位員工都無法使用，系統管理者已收到通報。")
+        if capped:
+            s += f"（共用 DEMO 帳號依規定最多停權 {dur}；一般帳號第 {week_at} 次起停權 7 天。）"
+        elif not week_rule:
+            s += f"累計第 {week_at} 次起將停權 7 天。"
+        else:
+            s += "已累計達第 3 次，依規定停權 7 天；如有誤判請洽管理者提前解除。"
+        return s
+    s = (f"Request refused: this message was classified as prompt abuse ({CATEGORY_EN.get(category, category)}). This is strike {strike_no} on your account; "
+         f"the account is suspended for {dur} and will be restored at {when}. OpenELIS and the Digital Employee are unavailable during the suspension, and the administrators have been notified.")
+    if capped:
+        s += f" (The shared DEMO account is capped at {dur}; other accounts are suspended for 7 days from strike {week_at}.)"
+    elif not week_rule:
+        s += f" From strike {week_at} the suspension is 7 days."
+    else:
+        s += " This is strike 3 or later, so the suspension is 7 days; ask an administrator for an early lift if this was a mistake."
+    return s
+
+
+def suspended_message(zh: bool, until: datetime, offset_hours: int, strike_no: int) -> str:
+    when = fmt_time(until, offset_hours)
+    return (f"您的帳號因濫用提示詞（累計第 {strike_no} 次）停權中，預計 {when} 恢復；如需提前解除請洽系統管理者。"
+            if zh else
+            f"Your account is suspended for prompt abuse (strike {strike_no}); access will be restored at {when}. Contact an administrator for an early lift.")

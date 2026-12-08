@@ -23,6 +23,7 @@ from app.core.auth import AgentUserContext, get_current_user, require_template_p
 from app.core.config import Settings, get_settings
 from app.core.errors import AgentError
 from app.db.models import PendingAction, Webhook
+from app.guardrails.deps import suspension_gate
 from app.db.session import get_db, get_db_manager
 from app.notifications.service import (
     list_notifications,
@@ -33,7 +34,7 @@ from app.scheduler.service import validate_cron_expression
 from app.webhook.dispatcher import send_test_webhook, serialize_webhook
 from app.webhook.ssrf import validate_webhook_url
 
-router = APIRouter(prefix="/internal/v1")
+router = APIRouter(prefix="/internal/v1", dependencies=[Depends(suspension_gate)])   # guardrails: suspended accounts get 403 GUARD_SUSPENDED
 
 
 def _services(request: Request):

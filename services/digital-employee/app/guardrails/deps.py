@@ -1,0 +1,32 @@
+"""FastAPI glue: suspension gate (all user endpoints) and admin check."""
+from __future__ import annotations
+
+from fastapi import Depends, Request
+from sqlalchemy.orm import Session
+
+from app.core.auth import AgentUserContext, get_current_user
+from app.core.config import Settings, get_settings
+from app.core.errors import AgentError
+from app.db.session import get_db
+
+from .store import GuardStore
+
+
+def get_store(settings: Settings = Depends(get_settings)) -> GuardStore:
+    return GuardStore(settings)
+
+
+async def suspension_gate(request: Request, user_ctx: AgentUserContext = Depends(get_current_user), db: Session = Depends(get_db),
+                          settings: Settings = Depends(get_settings)) -> None:
+    """Every Digital Employee endpoint refuses a suspended account (403 GUARD_SUSPENDED with the recovery time)."""
+    if not settings.guard_enabled:
+        return
+    GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))
+
+
+async def require_guard_admin(user_ctx: AgentUserContext = Depends(get_current_user)) -> AgentUserContext:
+    """OE administrator only (Global Administrator / admin role).  The shared DEMO account can never use these endpoints."""
+    if user_ctx.is_demo or not user_ctx.is_global_admin:
+        raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Only OpenELIS administrators may use the guard admin API.",
+                         localized_message="僅限 OpenELIS 管理員使用防護管理功能。")
+    return user_ctx

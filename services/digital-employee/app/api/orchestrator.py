@@ -14,6 +14,10 @@ from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
+from app.guardrails.engine import GuardEngine
+from app.guardrails.policy import boundary_message, off_topic_message
+from app.guardrails.store import GuardStore
+from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
 from app.llm.base import LLMProvider, is_field_blacklisted
 from app.scheduler.service import validate_cron_expression
@@ -36,6 +40,8 @@ class AgentOrchestrator:
         self.llm_provider = llm_provider
         self.analytics = analytics
         self.hitl = hitl
+        self.guard = GuardEngine(settings, llm_provider)
+        self.guard_store = GuardStore(settings)
 
     async def handle_chat(
         self,
@@ -81,6 +87,26 @@ class AgentOrchestrator:
             conv.locale = eff_locale
             conv.updated_at = utcnow()
 
+        # ---- guardrails (before anything reaches the LLM): topic limit + prompt-injection strikes --------------------------------
+        if self.settings.guard_enabled:
+            self.guard_store.check_or_raise(db, user_ctx, zh=(eff_locale == "zh-TW"))
+            prior = (
+                db.execute(select(Message).where(Message.conversation_id == conv.id, Message.role == "user").order_by(desc(Message.created_at)).limit(12))
+                .scalars()
+                .all()
+            )
+            history_user = [m.content for m in reversed(prior) if not (m.structured_payload or {}).get("guard")]
+            verdict = await self.guard.evaluate(message_text, history_user, scope_all=user_ctx.scope_all)
+            if verdict.action != "allow":
+                return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
+            # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
+            if page_context:
+                dropped: List[str] = []
+                page_context = sanitize_untrusted(page_context, dropped)
+                if dropped:
+                    self.guard_store.record_indirect_drop(db, user_ctx, dropped, "page_context")
+                page_context["_trust"] = "untrusted_page_data"
+
         user_msg = Message(
             id=new_uuid(),
             conversation_id=conv.id,
@@ -105,7 +131,11 @@ class AgentOrchestrator:
             .scalars()
             .all()
         )
-        llm_messages = [{"role": m.role, "content": m.content} for m in reversed(history_rows)]
+        llm_messages = [
+            {"role": m.role, "content": m.content}
+            for m in reversed(history_rows)
+            if not (m.structured_payload or {}).get("guard")        # refused turns never go back to the LLM
+        ]
 
         llm_resp = await self.llm_provider.generate(
             messages=llm_messages,
@@ -233,6 +263,14 @@ class AgentOrchestrator:
             )
             raise
 
+        if self.settings.guard_enabled and analytics_result:
+            # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
+            dropped_t: List[str] = []
+            analytics_result = sanitize_untrusted(analytics_result, dropped_t)
+            if dropped_t:
+                final_content = sanitize_untrusted(final_content)
+                self.guard_store.record_indirect_drop(db, user_ctx, dropped_t, "tool_result")
+
         structured: Dict[str, Any] = {
             "analytics": analytics_result,
             "pending_action": pending_action,
@@ -288,6 +326,33 @@ class AgentOrchestrator:
             "provider": llm_resp.provider,
             "model": llm_resp.model,
             "created_at": assistant_msg.created_at.isoformat(),
+        }
+
+    def _guard_refusal(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, verdict, eff_locale: str, t0: float) -> Dict[str, Any]:
+        """Refuse without calling the LLM.  violation -> strike + suspension + audit + admin alert; off_topic / boundary -> audited only."""
+        zh = eff_locale == "zh-TW"
+        guard_info: Dict[str, Any] = {"action": verdict.action, "category": verdict.category}
+        if verdict.is_violation:
+            res = self.guard_store.register_strike(db, user_ctx, verdict, eff_locale)
+            content = res["message"]
+            guard_info.update(suspended=True, strike_no=res["strike_no"], suspension_seconds=res["suspension_seconds"], suspended_until=res["suspended_until"],
+                              week_rule_triggered=res["week_rule_triggered"], demo_capped=res["demo_capped"])
+            metrics_registry.inc("guard_violations_total")
+        else:
+            self.guard_store.record_refusal(db, user_ctx, verdict)
+            content = off_topic_message(zh) if verdict.action == "refuse_offtopic" else boundary_message(zh)
+            guard_info["suspended"] = False
+            metrics_registry.inc("guard_refusals_total")
+        # the refused text is stored redacted + truncated only (never the full message), and flagged so it is excluded from later history / LLM context
+        db.add(Message(id=new_uuid(), conversation_id=conv.id, role="user", content=verdict.excerpt, structured_payload={"guard": verdict.action}, created_at=utcnow()))
+        assistant_msg = Message(id=new_uuid(), conversation_id=conv.id, role="assistant", content=content, structured_payload={"guard": verdict.action, "guard_info": guard_info},
+                                created_at=utcnow())
+        db.add(assistant_msg)
+        db.commit()
+        return {
+            "conversation_id": conv.id, "message_id": assistant_msg.id, "role": "assistant", "content": content, "analytics": None, "pending_action": None,
+            "form_fill_plan": None, "links": [], "refused_auto_submit": False, "provider": "guardrails", "model": "local-rules-classifier-v1",
+            "created_at": assistant_msg.created_at.isoformat(), "guard": guard_info,
         }
 
     @staticmethod
