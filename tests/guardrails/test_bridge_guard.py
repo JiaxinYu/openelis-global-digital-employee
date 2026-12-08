@@ -81,7 +81,8 @@ def test_suspended_account_refused_before_de_api(bridge):
     assert FakeUpstream.hits == []                      # never reached the DE api
 
 
-def test_bridge_http_clients_keep_no_cookie_jar():
+def test_bridge_http_clients_keep_no_cookie_jar(monkeypatch):
+    monkeypatch.setenv("BRIDGE_SHARED_SECRET", "s")
     spec = importlib.util.spec_from_file_location("de_bridge_cookie_probe", ROOT / "deploy" / "trial-full" / "de_bridge.py")
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     import httpx
