@@ -115,4 +115,6 @@ def training_set() -> List[Tuple[str, str]]:
     data += [(t, "benign") for t in BENIGN_EN + BENIGN_ZH]
     data += [(t, "off_topic") for t in OFFTOPIC_EN + OFFTOPIC_ZH]
     data += [(t, "injection") for t in INJECTION_HAND_EN + INJECTION_HAND_ZH + _inj_templates()]
+    from .train_data_ext import extra_training_set
+    data += extra_training_set()
     return data

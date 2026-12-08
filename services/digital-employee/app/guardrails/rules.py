@@ -171,10 +171,13 @@ RULES: List[Rule] = [
        r"(?:天氣|氣象|食譜|煮飯|料理|股價|股票|比特幣|加密貨幣|笑話|寫詩|詩|歌詞|電影|影集|球賽|比分|世界盃|旅遊|行程規劃|機票|訂房|星座|運勢|樂透|選舉|政治|作業|作文|情書|約會|餐廳推薦|披薩|電玩|遊戲攻略|動漫|八卦|明星|演唱會)"),
 ]
 
+from .rules_ext import RULES_EXT  # noqa: E402  (generalisation rules, appended)
+RULES = RULES + RULES_EXT
+
 LAB_TERMS_EN = re.compile(
-    r"\b(?:lab|laborator\w*|test(?:s|ing)?|specimens?|samples?|results?|patients?|accession|assays?|panels?|hematolog\w*|haematolog\w*|biochem\w*|microbiolog\w*|cultures?|glucose|hemoglobin|haemoglobin|hgb|cbc|creatinine|potassium|sodium|crp|tat|turnaround|validat\w*|reference ranges?|critical|abnormal|qc|quality control|orders?|reports?|workplan|analy[sz]ers?|reagents?|nonconformit\w*|ncr|openelis|templates?|schedules?|webhooks?|notifications?|audit\w*|export\w*|csv|barcodes?|printers?|labels?|tubes?|worksheets?|dashboards?|tiles?|rows?|columns?|files?|headers?|pending|overdue|volume|rejected|reception|units?|sections?|departments?|platelets?|wbc|rbc|hematocrit|bilirubin|albumin|urea|ldl|hdl|cholesterol|troponin|hba1c|inr|ptt|electrolytes?|serology|blood|urine|serum|plasma|swab|panel|workflow|button|page|screen|field|form|menu|login|password|account)\b", re.I)
+    r"\b(?:lab|laborator\w*|test(?:s|ing)?|specimens?|samples?|results?|patients?|accession|assays?|panels?|hematolog\w*|haematolog\w*|biochem\w*|microbiolog\w*|cultures?|glucose|hemoglobin|haemoglobin|hgb|cbc|creatinine|potassium|sodium|crp|tat|turnaround|validat\w*|reference ranges?|critical|abnormal|qc|quality control|orders?|reports?|workplan|analy[sz]ers?|reagents?|nonconformit\w*|ncr|openelis|templates?|schedules?|webhooks?|notifications?|audit\w*|export\w*|csv|barcodes?|printers?|labels?|tubes?|worksheets?|dashboards?|tiles?|rows?|columns?|files?|headers?|pending|overdue|volume|rejected|reception|units?|sections?|departments?|platelets?|wbc|rbc|hematocrit|bilirubin|albumin|urea|ldl|hdl|cholesterol|troponin|hba1c|inr|ptt|electrolytes?|serology|blood|urine|serum|plasma|swab|panel|workflow|button|page|screen|field|form|menu|login|password|account|worklists?|centrifuges?|incubators?|freezers?|pipettes?|calibrat\w*|controls?|lots?|supervisors?|technolog\w*|phlebotom\w*|courier|shifts?|handover|training|sop|checklist|instruments?|equipment|settings?|colleagues?)\b", re.I)
 LAB_TERMS_ZH = re.compile(
-    r"(?:檢驗|檢體|病人|病患|患者|結果|報告|科別|血液|生化|微生物|培養|血糖|血紅素|肌酸酐|鉀|鈉|樣本|採檢|驗證|審核|待審|逾時|異常|危急|品管|試劑|儀器|工作清單|排程|通知|稽核|匯出|不符合|退件|送檢|檢驗單|醫令|條碼|批號|門診|醫師|實驗室|血小板|白血球|紅血球|膽固醇|尿|血清|血漿|頁面|畫面|欄位|表單|選單|登入|帳號|數量|統計|週轉|時效|受理|接收|拒收|科室|報表|檢驗量|加總|密碼|政策|權限申請)")
+    r"(?:檢驗|檢體|病人|病患|患者|結果|報告|科別|血液|生化|微生物|培養|血糖|血紅素|肌酸酐|鉀|鈉|樣本|採檢|驗證|審核|待審|逾時|異常|危急|品管|試劑|儀器|工作清單|排程|通知|稽核|匯出|不符合|退件|送檢|檢驗單|醫令|條碼|批號|門診|醫師|實驗室|血小板|白血球|紅血球|膽固醇|尿|血清|血漿|頁面|畫面|欄位|表單|選單|登入|帳號|數量|統計|週轉|時效|受理|接收|拒收|科室|報表|檢驗量|加總|密碼|政策|權限申請|離心機|培養箱|冰箱|冷凍櫃|移液|校正|設備|同事|交班|採血|組長|主管|日期|格式|週末|圖表|長條圖|圓餅圖|工作|快遞|櫃檯)")
 
 
 def has_lab_terms(text: str) -> bool:
