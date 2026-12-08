@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll back the guardrails deployment to the state captured in the backup dir (installed by apply.sh).  bash 3.2 compatible.
 # usage: rollback-guardrails.sh [backup_dir]      (default: the newest ~/astai-trial/backups/guardrails-*)
-# Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (widget back to the previous build), removes the guardrails/rating overlay (DE api falls back to its image code).
+# Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (widget back to the previous build), removes the guardrails/rating overlay (DE api falls back to its image code), removes guard-admin.sh, and removes the test accounts acl_guard_t1/t2 (+ their credential lines) that this deployment created.
 # DB tables agent_meta.guard_* and agent_meta.weekly_rating* are additive and are kept (harmless when the code is rolled back; ratings are not lost); drop them by hand only if wanted.
 set -u
 PROFILE="${PROFILE:-@PROFILE@}"
@@ -24,7 +24,20 @@ say "restoring from $B"
 [ -f "$B/.env" ] && { cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; }
 [ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
 [ -f "$B/fe-index.html" ] && [ -d "$T/fe-dist" ] && cat "$B/fe-index.html" > "$T/fe-dist/index.html"    # widget: previous index.html (added hashed assets stay, unreferenced)
-rm -f "$T/compose.guardrails.yml"; rm -rf "$T/guardrails"
+rm -f "$T/compose.guardrails.yml" "$T/guard-admin.sh"; rm -rf "$T/guardrails"
+# test accounts acl_guard_t1/t2 created by THIS deployment (marker files in the backup dir) and the credential lines it appended.  ROLLBACK_GUARD_ACCOUNTS=all removes both accounts + lines regardless.
+CREDS="$T/secrets/acl_test_accounts.creds"; PSQLC="$DK exec -i oe-full-db.openelis.org-1 psql -X -q -t -A -v ON_ERROR_STOP=1 -U admin -d clinlims"
+MARK="$T/.guard_test_accounts"
+GA="$(sed -n 's/^acct://p' "$MARK" 2>/dev/null)"; GL="$(sed -n 's/^cred://p' "$MARK" 2>/dev/null)"
+[ "${ROLLBACK_GUARD_ACCOUNTS:-}" = all ] && { GA="acl_guard_t1 acl_guard_t2"; GL="acl_guard_t1 acl_guard_t2"; }
+for lg in $GA; do case "$lg" in acl_guard_t1|acl_guard_t2) ;; *) continue;; esac
+  if [ -f "$B/remove_account.sql.tpl" ]; then t="$(cat "$B/remove_account.sql.tpl")"; t="${t//@LOGIN@/$lg}"; printf '%s\n' "$t" | $PSQLC >/dev/null 2>&1 && say "test account $lg removed (or disabled if it has history)" || say "WARN could not remove test account $lg"; fi
+done
+[ -n "$GA" ] && [ ! -f "$B/remove_account.sql.tpl" ] && say "WARN no remove_account.sql.tpl in $B: test accounts kept"
+for lg in $GL; do case "$lg" in acl_guard_t1|acl_guard_t2) ;; *) continue;; esac
+  if [ -f "$CREDS" ]; then grep -v "^$lg=" "$CREDS" > "$CREDS.tmp$$"; cat "$CREDS.tmp$$" > "$CREDS"; rm -f "$CREDS.tmp$$"; chmod 600 "$CREDS"; say "credential line for $lg removed"; fi
+done
+[ -n "$GA$GL" ] && rm -f "$MARK"
 $DC build access-gateway >/dev/null 2>&1
 $DC up -d --force-recreate access-gateway digital-employee-api de-bridge >/dev/null 2>&1
 $DK exec oe-full-proxy-1 sh -c "envsubst '\$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && nginx -t && nginx -s reload" 2>&1 | tail -1
