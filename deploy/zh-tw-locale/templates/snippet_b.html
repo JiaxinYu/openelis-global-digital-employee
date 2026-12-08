@@ -1,0 +1,38 @@
+<!-- astai-zh-tw-b:begin -->
+<script id="astai-zh-tw-b-js">
+(function () {
+  try {
+    var ls = window.localStorage;
+    var orig = Storage.prototype.setItem;
+    function norm(c) {
+      if (!c || typeof c !== "string") return "";
+      var p = c.trim().replace(/_/g, "-").split("-");
+      var l = p[0].toLowerCase();
+      if (p.length < 2) return l;
+      return l + "-" + (p[1].length === 2 ? p[1].toUpperCase() : p[1].toLowerCase());
+    }
+    function deFor(code) { return /^zh/i.test(String(code || "")) ? "zh-TW" : "en"; }
+    // 先前由使用者選的語系（zh-TW / en / fr）還原；其他值（例如瀏覽器存的 zh-CN）維持前一段腳本設的 en
+    var prev = norm(window.__astaiPrevLocale);
+    if (prev === "zh-TW" || prev === "en" || prev === "fr") orig.call(ls, "locale", prev);
+    // 數位醫檢師 widget 的語系跟隨 OE 語系
+    var want = deFor(ls.getItem("locale"));
+    if (ls.getItem("de_locale") !== want) orig.call(ls, "de_locale", want);
+    var reloading = false;
+    Storage.prototype.setItem = function (k, v) {
+      var r = orig.apply(this, arguments);
+      try {
+        if (this === ls && k === "locale") {
+          var t = deFor(v);
+          if (this.getItem("de_locale") !== t) {
+            orig.call(this, "de_locale", t);
+            if (!reloading) { reloading = true; setTimeout(function () { location.reload(); }, 1200); }
+          }
+        }
+      } catch (e) {}
+      return r;
+    };
+  } catch (e) {}
+})();
+</script>
+<!-- astai-zh-tw-b:end -->

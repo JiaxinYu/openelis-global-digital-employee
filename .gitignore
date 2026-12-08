@@ -180,3 +180,4 @@ volume/nce-attachments/
 
 # Local installation credentials
 /secrets/
+deploy/zh-tw-locale/out/
