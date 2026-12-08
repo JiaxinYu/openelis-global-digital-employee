@@ -239,6 +239,37 @@ def normalize(p):
     return d
 
 
+class Headers(dict):
+    """Case-insensitive header map (RFC 9110 §5.1): keys are stored and looked up lower-cased.
+    The public URL path (Cloudflare -> Node front proxy / HTTP/2) delivers all names in lower case, so no lookup may depend on case."""
+    def __init__(self, items=()):
+        super().__init__()
+        self.update(items)
+
+    @staticmethod
+    def _k(k): return k.lower() if isinstance(k, str) else k
+    def __setitem__(self, k, v): super().__setitem__(self._k(k), v)
+    def __getitem__(self, k): return super().__getitem__(self._k(k))
+    def __delitem__(self, k): super().__delitem__(self._k(k))
+    def __contains__(self, k): return super().__contains__(self._k(k))
+    def get(self, k, default=None): return super().get(self._k(k), default)
+    def pop(self, k, *a): return super().pop(self._k(k), *a)
+    def setdefault(self, k, default=None): return super().setdefault(self._k(k), default)
+    def update(self, items=(), **kw):
+        for k, v in (items.items() if hasattr(items, "items") else items): self[k] = v
+        for k, v in kw.items(): self[k] = v
+    def copy(self): return Headers(self)
+
+
+def hdrs_from(msg):
+    """Build Headers from an email.message.Message / list of pairs; repeated Cookie fields are joined (HTTP/2 splits cookies)."""
+    h = Headers()
+    for k, v in msg.items():
+        if k.lower() == "cookie" and "cookie" in h: h["cookie"] = h["cookie"] + "; " + v
+        else: h[k] = v
+    return h
+
+
 def get_session(cookie):
     if not cookie:
         return None
@@ -276,6 +307,7 @@ def sid_of(cookie):
 
 
 def decide(method, raw_uri, headers, body=None):
+    if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     npath = normalize(path)
     if npath is None:
@@ -366,6 +398,7 @@ def mask(v):
 
 
 def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None):
+    if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
     qs = urllib.parse.parse_qs(query)
@@ -448,7 +481,7 @@ class H(BaseHTTPRequestHandler):
         auth_mode = self.path.startswith("/_acl/auth")
         raw_uri = self.headers.get("X-Original-URI") if auth_mode else self.path
         method = (self.headers.get("X-Original-Method") or method) if auth_mode else method
-        hdrs = {k: v for k, v in self.headers.items()}
+        hdrs = hdrs_from(self.headers)
         body_bytes, body_json = b"", None
         if not auth_mode:
             n = int(self.headers.get("Content-Length") or 0)
@@ -473,7 +506,7 @@ class H(BaseHTTPRequestHandler):
         return self._proxy(d, method, raw_uri, hdrs, body_bytes)
 
     def _proxy(self, d, method, uri, hdrs, body):
-        fwd = {k: v for k, v in hdrs.items() if k.lower() not in HOP and k.lower() != "accept-encoding"}
+        fwd = Headers((k, v) for k, v in hdrs.items() if k not in HOP and k != "accept-encoding")
         fwd["Accept-Encoding"] = "identity"
         try:
             r = oe.request(method, OE + uri, headers=fwd, content=body)

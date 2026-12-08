@@ -50,6 +50,39 @@ class T(unittest.TestCase):
         for p in ("/api/OpenELIS-Global/fhir/Patient", "/api/OpenELIS-Global/rest/fhir/Questionnaire/x", "/api/OpenELIS-Global/FHIR/Patient", "/api/OpenELIS-Global/fhirx"):
             d = app.decide("GET", p, {}); self.assertEqual((d.allow, d.reason), (False, "fhir_blocked"), p)
 
+    def test_headers_case_insensitive(self):
+        H = app.Headers({"Cookie": "a=1", "X-Forwarded-For": "1.2.3.4"})
+        self.assertEqual(H.get("cookie"), "a=1"); self.assertEqual(H["COOKIE"], "a=1"); self.assertIn("x-forwarded-for", H)
+        H.update({"Authorization": "x"}); self.assertEqual(H.pop("AUTHORIZATION"), "x"); self.assertNotIn("authorization", H)
+        self.assertEqual(sorted(H.keys()), ["cookie", "x-forwarded-for"]); self.assertEqual(H.copy().get("COOKIE"), "a=1")
+        import email.message
+        m = email.message.Message(); m["Cookie"] = "a=1"; m["cookie"] = "b=2"; m["X-Original-URI"] = "/x"
+        h = app.hdrs_from(m); self.assertEqual(h["Cookie"], "a=1; b=2"); self.assertEqual(h.get("x-original-uri"), "/x")
+
+    def test_decide_header_case_variants(self):
+        uri = "/api/OpenELIS-Global/rest/menu"
+        for name in ("Authorization", "authorization", "AUTHORIZATION", "aUtHoRiZaTiOn"):
+            d = app.decide("GET", uri, {name: "Basic eDp4"})
+            self.assertEqual((d.allow, d.status, d.reason), (False, 403, "http_basic_disabled"), name)
+        # cookie lookup is case-insensitive: the session lookup must receive the cookie whatever the header spelling
+        seen = []
+        orig = app.get_session
+        app.get_session = lambda c: (seen.append(c), None)[1]
+        try:
+            for name in ("Cookie", "cookie", "COOKIE"):
+                d = app.decide("GET", uri, {name: "JSESSIONID=abc"}); self.assertEqual(d.reason, "anonymous")
+        finally: app.get_session = orig
+        self.assertEqual(seen, ["JSESSIONID=abc"] * 3)
+
+    def test_audit_client_ip_header_case(self):
+        written = []; orig = audit.append
+        audit.append = lambda f, ev: written.append(ev)
+        try:
+            for name in ("X-Forwarded-For", "x-forwarded-for", "X-FORWARDED-FOR"):
+                app.audit_event(app.Decision(False, 403, "x"), "GET", "/api/OpenELIS-Global/rest/menu", {name: "203.0.113.5, 10.0.0.1", "x-real-ip": "10.0.0.2"}, "DENY", "x")
+        finally: audit.append = orig
+        self.assertEqual({e["client_ip"] for e in written}, {"203.0.113.5"}); self.assertEqual({e["peer_ip"] for e in written}, {"10.0.0.2"})
+
 
 if __name__ == "__main__":
     unittest.main()

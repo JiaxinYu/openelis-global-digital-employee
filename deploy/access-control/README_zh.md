@@ -73,3 +73,9 @@
 3. allowlist 以「第一段路徑」為粒度（由前端 877 個 `/rest/...` 字串＋18 頁 Playwright 基準歸納），EQA、微生物、QC、儲位、冷鏈、筆記本等 MVP 外模組對非 admin 一律 403；`/rest/fhir/Questionnaire`（筆記本問卷）因「任何 /fhir 路徑」規則同被封。OE 升級後須重審。
 4. 請求 body 的 ID 解析只涵蓋已確認的鍵名（accessionNumber／labNumber／analysisId／sampleId／patientId…）與端點（LogbookResults、AccessionValidation*、ResultValidation、results-entry、SampleEdit、GenericSampleOrder、sample-acceptance-checklist）；其餘寫入端點靠 allowlist＋角色，列為殘餘風險。
 5. 稽核 JSONL 是同機檔案（dir 0777 以便 sidecar uid 與主機腳本都能 append）；hash chain 只能「偵測」竄改，不能防止；每日應把鏈頭雜湊另存（M4）。
+
+## 8. 已修正漏洞：標頭名稱大小寫（公開網址路徑上 gateway 失效）
+
+- **現象**：sidecar 原本把 nginx 轉來的標頭存成保留原大小寫的 `dict`，再用 `headers.get("Cookie")`、`headers.get("Authorization")`、`headers.get("X-Forwarded-For")` 等區分大小寫的鍵查找。公開網址路徑為 Cloudflare → `front_proxy.mjs`（Node 會把所有標頭名稱轉小寫）→ nginx → sidecar，到 sidecar 時只剩 `cookie`、`authorization`，查不到 → 被當成「未登入」→ 放行。結果：公開網址上 Basic 認證未被擋（可讀 B 科資料）、登入 cookie 找不到所以科別限制與搜尋上限／稽核都沒生效。直連 18443 用 curl／requests（首字大寫）時看起來正常，所以先前驗收沒發現。HTTP/2 也一律小寫，並非只有 Node 才會發生。
+- **修正**：`sidecar/app.py` 新增 `Headers(dict)`（key 一律 `.lower()` 儲存與查找）與 `hdrs_from()`（由 `self.headers` 建立；重複的 `Cookie` 欄位以 `; ` 合併，因 HTTP/2 會拆 cookie）；`decide()`、`audit_event()` 入口一律轉成 `Headers`，所以不論呼叫端傳什麼都不分大小寫；轉送上游的 `fwd` 也是 `Headers`（小寫名稱對上游無影響）。回應標頭轉送（`_send`、`_proxy`）原本就以 `k.lower()` 比對，Set-Cookie 等多值標頭走 `multi_items()`，不受影響。nginx `*.inc` 只使用 `$http_*`／`$upstream_http_*` 變數（nginx 本身不分大小寫），無相依。`self.headers`（`email.message.Message`）本來就不分大小寫。
+- **測試**：`tests/test_unit.py`（`Headers`、`decide()` 在 `Authorization`／`authorization`／`AUTHORIZATION` 下結果一致、`cookie` 小寫可取得 session、`X-Forwarded-For` 小寫可得 `client_ip`）；`tests/run_acl_tests.py` T130–T136（全小寫標頭名稱的原始請求，直連 18443 與經 `front_proxy.mjs` 兩條路徑，涵蓋 Basic 拒絕、跨科 403、本科 200、Reception 上限 20＋稽核、匿名不變）。

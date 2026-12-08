@@ -40,6 +40,77 @@ def checksum(analysis_ids):
     return psql(f"select md5(coalesce(string_agg(a.id||':'||coalesce(a.status_id::text,'')||':'||coalesce(a.lastupdated::text,'')||':'||coalesce(r.value,''),'|' order by a.id,r.id),'')) from clinlims.analysis a left join clinlims.result r on r.analysis_id=a.id where a.id in ({ids})")
 
 
+def lc_request(path, headers, base=None, method="GET"):
+    """Raw request with ALL header names lower-case (what Cloudflare -> front_proxy.mjs / HTTP/2 deliver).  Returns (status, headers_lc, text)."""
+    import http.client, ssl, urllib.parse as up
+    u = up.urlparse(base or BASE); ctx = ssl._create_unverified_context()
+    c = http.client.HTTPSConnection(u.hostname, u.port, context=ctx, timeout=60) if u.scheme == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=60)
+    c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    c.putheader("host", f"{u.hostname}:{u.port}"); c.putheader("accept", "application/json"); c.putheader("accept-encoding", "identity")
+    for k, v in headers.items(): c.putheader(k.lower(), v)
+    c.endheaders(); r = c.getresponse(); body = r.read().decode("utf-8", "replace"); hd = {k.lower(): v for k, v in r.getheaders()}; c.close()
+    return r.status, hd, body
+
+
+def ck(cl):
+    """session cookie header value of a logged-in test Client (never printed)"""
+    return "; ".join(f"{c.name}={c.value}" for c in cl.s.cookies)
+
+
+def lc_denied(res, why=None):
+    st, hd, _ = res
+    return st in (401, 403) and hd.get("x-acl-reason") is not None and (why is None or hd["x-acl-reason"] == why)
+
+
+def lc_suite(tag, base, A, Rc, pw):
+    """Run (a)(b)(c)(d) with lower-case header names against `base` (direct gateway or via the Node front proxy)."""
+    import base64
+    ba = {"authorization": "Basic " + base64.b64encode(f"acl_mt_a:{pw}".encode()).decode()}
+    out = []
+    rs = [lc_request(R + p, ba, base) for p in ("accession-results?accessionNumber=ACL26-B-0001", "menu", "accession-results?accessionNumber=ACL26-A-0001")]
+    out.append(("a", "lower-case 'authorization: Basic' with A's correct credentials -> 403 http_basic_disabled (B accession, menu, own accession)", all(lc_denied(x, "http_basic_disabled") for x in rs), str([(x[0], x[1].get("x-acl-reason")) for x in rs])))
+    cA = {"cookie": ck(A)}
+    rb = [lc_request(R + p, cA, base) for p in ("accession-results?accessionNumber=ACL26-B-0001", "LogbookResults?labNumber=ACL26-B-0001&doRange=false&finished=false", "AccessionValidation?accessionNumber=ACL26-B-0001&unitType=&doRange=false")]
+    ro = lc_request(R + "accession-results?accessionNumber=ACL26-A-0001", cA, base)
+    out.append(("b", "lower-case 'cookie' A session: B accession (accession-results / LogbookResults / AccessionValidation) -> 403 out_of_lab_unit_scope; own accession -> 200", all(lc_denied(x, "out_of_lab_unit_scope") for x in rb) and ro[0] == 200 and "ACL26-A-0001" in ro[2], f"B={[(x[0], x[1].get('x-acl-reason')) for x in rb]} own={ro[0]}"))
+    return out
+
+
+def lc_tests(A, Rc, pw):
+    """T130-T135: header-name case must never matter (public URL path lower-cases every header name)."""
+    import base64, socket
+    ba = lc_suite("direct", BASE, A, Rc, pw)
+    rec("T130", "[lower-case headers, direct 18443] " + ba[0][1], ba[0][2], ba[0][3])
+    rec("T131", "[lower-case headers, direct 18443] " + ba[1][1], ba[1][2], ba[1][3])
+    # (c) Reception search with lower-case cookie: capped at 20 and audited (client_ip taken from lower-case x-forwarded-for)
+    n0 = len([e for e in audit_lines() if e.get("reason_code") == "patient_search" and (e.get("who") or {}).get("login_name") == "acl_rcp_r"])
+    st, hd, body = lc_request(R + "patient-search-results?lastName=%E6%A8%A1%E6%93%AC", {"cookie": ck(Rc), "x-forwarded-for": "203.0.113.77"})
+    n = len(json.loads(body)["patientSearchResults"]) if st == 200 else -1
+    ev = [e for e in audit_lines() if e.get("reason_code") == "patient_search" and (e.get("who") or {}).get("login_name") == "acl_rcp_r"]
+    rec("T132", "[lower-case headers] R patient search (cookie lower-case) is capped at 20 and a new audit event is written (client_ip from lower-case x-forwarded-for)", st == 200 and n == 20 and len(ev) == n0 + 1 and ev[-1].get("rows_returned") == 20 and ev[-1].get("truncated") is True and ev[-1].get("client_ip") == "203.0.113.77", f"HTTP {st} rows={n} audit events {n0}->{len(ev)} client_ip={ev[-1].get('client_ip') if ev else None}")
+    # (d) anonymous behaves as before
+    ra = lc_request(R + "menu", {}); rb = lc_request(R + "accession-results?accessionNumber=ACL26-B-0001", {}); rg = Client().get(R + "menu"); rf = lc_request("/api/OpenELIS-Global/fhir/Patient", {})
+    rec("T133", "[lower-case headers] anonymous requests unchanged: same status as with capitalised headers; no data; /fhir still 403", ra[0] == rg.status_code and rb[0] in (302, 401, 403) and "ACL26-B" not in rb[2] and rf[0] == 403, f"menu={ra[0]} (capitalised: {rg.status_code}) B-accession={rb[0]} fhir={rf[0]}")
+    # via the Node front proxy (same logic as the public URL path: all header names lower-cased by Node)
+    port = "18972"; fp = "/workspace/trial-site-full/front_proxy.mjs"
+    env = dict(os.environ, FULL_FRONT_PORT=port, FULL_OE_HTTPS_PORT=BASE.rsplit(":", 1)[1], FULL_URL_FILE="/dev/null", FULL_PUBLIC_HOST="")
+    pr = subprocess.Popen(["node", fp], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(30):
+            try: socket.create_connection(("127.0.0.1", int(port)), 1).close(); break
+            except OSError: time.sleep(0.3)
+        nb = f"http://127.0.0.1:{port}"
+        via = lc_suite("node", nb, A, Rc, pw)
+        rec("T134", "[via Node front_proxy.mjs, public path] " + via[0][1], via[0][2], via[0][3])
+        rec("T135", "[via Node front_proxy.mjs, public path] " + via[1][1], via[1][2], via[1][3])
+        st, hd, body = lc_request(R + "patient-search-results?lastName=%E6%A8%A1%E6%93%AC", {"cookie": ck(Rc)}, nb)
+        rec("T136", "[via Node front_proxy.mjs, public path] R patient search capped at 20", st == 200 and len(json.loads(body)["patientSearchResults"]) == 20, f"HTTP {st}")
+    finally:
+        pr.terminate()
+        try: pr.wait(10)
+        except Exception: pr.kill()
+
+
 def main():
     os.makedirs(ART, exist_ok=True)
     if os.path.exists(ISO + f"/test_results_{VER}.json"):
@@ -136,6 +207,7 @@ def main():
     v2 = subprocess.run([sys.executable, DEP + "/scripts/verify_audit.py", tmp], capture_output=True, text=True)
     L2 = open(AUD).read().split("\n"); del L2[7]; open(tmp, "w").write("\n".join(L2)); v3 = subprocess.run([sys.executable, DEP + "/scripts/verify_audit.py", tmp], capture_output=True, text=True); os.remove(tmp)
     rec("T96", "verify_audit detects a modified line and a deleted line", v2.returncode == 1 and v3.returncode == 1, f"{v2.stdout.strip()} | {v3.stdout.strip()}")
+    lc_tests(A, Rc, pw)
     # ---------- UI ----------
     env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright")
     def pw(script, *args, **e):
