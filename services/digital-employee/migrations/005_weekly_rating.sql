@@ -1,4 +1,4 @@
--- Weekly rating of the Digital Lab Technologist.  Idempotent, additive.  Same pattern as 004_guardrails.sql: tables in schema agent_meta of the DE database,
+-- Weekly rating of Digital MT.  Idempotent, additive.  Same pattern as 004_guardrails.sql: tables in schema agent_meta of the DE database,
 -- every state change is also written to the hash-chained agent_meta.guard_event (and mirrored to oe_audit when configured) - see app/rating/store.py.
 --   weekly_rating            one row per (user_id, week): stars 1-3, or skipped=true with stars NULL.  comment is stored ALREADY de-identified + truncated (<= 500).
 --   weekly_rating_activity   one row per (user_id, week) when the user opened the widget in that week; its distinct count is the response-rate denominator.

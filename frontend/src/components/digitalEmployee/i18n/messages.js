@@ -34,7 +34,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
       "Your account is suspended for prompt abuse. Input is locked until {time}.",
     "digitalEmployee.guard.lockedPlaceholder": "Suspended - input locked",
     "digitalEmployee.rating.question":
-      "How would you rate the Digital Lab Technologist's overall performance this week?",
+      "How would you rate Digital MT's overall performance this week?",
     "digitalEmployee.rating.starLabel": "{n} of 3 stars",
     "digitalEmployee.rating.commentLabel": "Optional comment",
     "digitalEmployee.rating.commentPlaceholder":

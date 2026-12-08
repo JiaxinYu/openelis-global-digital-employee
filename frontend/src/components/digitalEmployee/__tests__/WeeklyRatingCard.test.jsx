@@ -34,7 +34,7 @@ describe("WeeklyRatingCard", () => {
     );
     expect(
       en.getByText(
-        "How would you rate the Digital Lab Technologist's overall performance this week?",
+        "How would you rate Digital MT's overall performance this week?",
       ),
     ).toBeTruthy();
     expect(en.getByText("Submit")).toBeTruthy();

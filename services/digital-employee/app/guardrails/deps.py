@@ -18,7 +18,7 @@ def get_store(settings: Settings = Depends(get_settings)) -> GuardStore:
 
 async def suspension_gate(request: Request, user_ctx: AgentUserContext = Depends(get_current_user), db: Session = Depends(get_db),
                           settings: Settings = Depends(get_settings)) -> None:
-    """Every Digital Employee endpoint refuses a suspended account (403 GUARD_SUSPENDED with the recovery time)."""
+    """Every Digital MT endpoint refuses a suspended account (403 GUARD_SUSPENDED with the recovery time)."""
     if not settings.guard_enabled:
         return
     GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))

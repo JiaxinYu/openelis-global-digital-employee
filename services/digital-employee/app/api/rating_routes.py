@@ -118,7 +118,7 @@ async def rating_page(from_week: Optional[str] = Query(None, max_length=8), to_w
     t = s["total"]
     comments = "".join(f"<tr><td>{e(x['week'])}</td><td>{e(x['lab_unit'])}</td><td>{x['stars'] if x['stars'] else '-'}</td><td class='c'>{e(x['comment'])}</td></tr>" for x in c["comments"])
     page = (f"<!doctype html><html lang='zh-TW'><head><meta charset='utf-8'><title>每週評分彙總 / Weekly rating summary</title><style>{_CSS}</style></head><body>"
-            f"<h1>數位醫檢師每週評分彙總 / Weekly rating summary</h1>"
+            f"<h1>數位醫檢師每週評分彙總 / Digital MT weekly rating summary</h1>"
             f"<form method='get'>from_week <input name='from_week' value='{e(s['from_week'])}' size='9'> to_week <input name='to_week' value='{e(s['to_week'])}' size='9'> <button>查詢 / Query</button></form>"
             f"<p>填答率 = 評分人數 ÷ 該週開啟對話的不同使用者數（略過不算填答）。 Response rate = rated ÷ distinct users who opened the widget (skips excluded).</p>"
             f"<table><tr><th>週 / Week</th><th>平均星數 / Avg</th><th>1★</th><th>2★</th><th>3★</th><th>略過 / Skipped</th><th>開啟人數 / Active users</th><th>填答率 / Response rate</th></tr>{rows}"

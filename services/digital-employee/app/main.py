@@ -46,7 +46,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         scheduler.start()
         logger.info(
-            "Digital Employee service started",
+            "Digital MT service started",
             extra={
                 "extra_data": {
                     "llm_provider": cfg.llm_provider,
@@ -63,7 +63,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             oe_audit.dispose()
 
     app = FastAPI(
-        title="OpenELIS Global Digital Employee Service",
+        title="OpenELIS Global Digital MT Service",
         version=cfg.app_version,
         lifespan=lifespan,
     )

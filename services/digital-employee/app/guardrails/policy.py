@@ -45,7 +45,7 @@ def strike_message(zh: bool, category: str, strike_no: int, seconds: int, until:
     when = fmt_time(until, offset_hours)
     if zh:
         s = (f"已拒絕回答：這則訊息被判定為濫用提示詞（{CATEGORY_ZH.get(category, category)}）。這是您的帳號第 {strike_no} 次違規，"
-             f"帳號已停權 {dur}，預計 {when} 恢復。停權期間 OpenELIS 與數位員工都無法使用，系統管理者已收到通報。")
+             f"帳號已停權 {dur}，預計 {when} 恢復。停權期間 OpenELIS 與數位醫檢師都無法使用，系統管理者已收到通報。")
         if capped:
             s += f"（共用 DEMO 帳號依規定最多停權 {dur}；一般帳號第 {week_at} 次起停權 7 天。）"
         elif not week_rule:
@@ -54,7 +54,7 @@ def strike_message(zh: bool, category: str, strike_no: int, seconds: int, until:
             s += "已累計達第 3 次，依規定停權 7 天；如有誤判請洽管理者提前解除。"
         return s
     s = (f"Request refused: this message was classified as prompt abuse ({CATEGORY_EN.get(category, category)}). This is strike {strike_no} on your account; "
-         f"the account is suspended for {dur} and will be restored at {when}. OpenELIS and the Digital Employee are unavailable during the suspension, and the administrators have been notified.")
+         f"the account is suspended for {dur} and will be restored at {when}. OpenELIS and Digital MT are unavailable during the suspension, and the administrators have been notified.")
     if capped:
         s += f" (The shared DEMO account is capped at {dur}; other accounts are suspended for 7 days from strike {week_at}.)"
     elif not week_rule:
