@@ -2,10 +2,9 @@ export const DE_LOCALE_STORAGE_KEY = "de_locale";
 
 export const DIGITAL_EMPLOYEE_MESSAGES = {
   en: {
-    "digitalEmployee.title": "Digital Employee",
-    "digitalEmployee.launcher.ariaLabel": "Open Digital Employee Assistant",
-    "digitalEmployee.launcher.closeAriaLabel":
-      "Close Digital Employee Assistant",
+    "digitalEmployee.title": "Digital MT",
+    "digitalEmployee.launcher.ariaLabel": "Open Digital MT",
+    "digitalEmployee.launcher.closeAriaLabel": "Close Digital MT",
     "digitalEmployee.header.expandWide": "Expand wide view (760px)",
     "digitalEmployee.header.collapseNarrow": "Compact view (420px)",
     "digitalEmployee.header.close": "Close",
@@ -18,7 +17,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.status.offline": "Offline",
     "digitalEmployee.status.privacyLocal": "Local Only",
     "digitalEmployee.status.privacyHybrid": "Dev Hybrid (PHI Redacted)",
-    "digitalEmployee.offline.title": "Digital Employee service is offline",
+    "digitalEmployee.offline.title": "Digital MT service is offline",
     "digitalEmployee.offline.description":
       "OpenELIS core laboratory workflows remain 100% operational. Retry when the assistant service is available.",
     "digitalEmployee.offline.retry": "Retry Connection",
@@ -149,9 +148,9 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
       "Append-only immutable audit trail",
   },
   "zh-TW": {
-    "digitalEmployee.title": "數位員工",
-    "digitalEmployee.launcher.ariaLabel": "開啟數位員工助理",
-    "digitalEmployee.launcher.closeAriaLabel": "收合數位員工助理",
+    "digitalEmployee.title": "數位醫檢師",
+    "digitalEmployee.launcher.ariaLabel": "開啟數位醫檢師助理",
+    "digitalEmployee.launcher.closeAriaLabel": "收合數位醫檢師助理",
     "digitalEmployee.header.expandWide": "展開寬版檢視 (760px)",
     "digitalEmployee.header.collapseNarrow": "切換精簡檢視 (420px)",
     "digitalEmployee.header.close": "收合",
@@ -163,7 +162,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.status.offline": "服務離線",
     "digitalEmployee.status.privacyLocal": "純地端模式",
     "digitalEmployee.status.privacyHybrid": "混合模式（PHI 去識別化）",
-    "digitalEmployee.offline.title": "數位員工服務目前離線",
+    "digitalEmployee.offline.title": "數位醫檢師服務目前離線",
     "digitalEmployee.offline.description":
       "OpenELIS 主檢驗系統流程 100% 正常運作不受影響。請於服務恢復後點擊重試。",
     "digitalEmployee.offline.retry": "重新連線",
@@ -177,7 +176,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
       "輸入分析查詢、建立排程、異常巡檢或表單協助指令...",
     "digitalEmployee.chat.send": "傳送",
     "digitalEmployee.chat.thinking": "正在分析處理中...",
-    "digitalEmployee.chat.welcomeTitle": "今天需要數位員工協助什麼？",
+    "digitalEmployee.chat.welcomeTitle": "今天需要數位醫檢師協助什麼？",
     "digitalEmployee.chat.welcomeSubtitle":
       "支援唯讀資料分析、定期報表與異常巡檢排程，以及人工確認（HITL）表單預填（絕不自動送出）。",
     "digitalEmployee.chat.quickPromptsLabel": "快速指令",

@@ -1,0 +1,84 @@
+    <!-- astai-digital-mt-rename:begin (apply_digital_mt_rename.sh 注入；勿手改，rollback_digital_mt_rename.sh 會移除) -->
+    <script id="astai-digital-mt-rename-js">
+      /* 數位醫檢師改名（執行期）：不論載入哪一版 widget chunk，只在 widget 容器內把使用者看得到的舊名稱換成新名稱。
+         「數位員工」→「數位醫檢師」；"Digital Employee Assistant" / "Digital Employee" → "Digital MT"（Assistant 版一次吃掉，不會變成 "Digital MT Assistant"）。
+         範圍：.de-widget-root / [data-de-widget="true"]（以及 body 直屬、class 以 de- 開頭的 widget portal）內的文字節點與 aria-label / title / placeholder / alt。
+         不動：輸入框 / textarea 的 value 與 textarea 內文（只改 placeholder 屬性）、使用者自己送出的訊息泡泡（.de-msg--user）、script / style、widget 以外的所有頁面內容。 */
+      (function () {
+        var ROOT_SEL = '.de-widget-root, [data-de-widget="true"]';
+        var SKIP_TEXT_SEL = "script, style, textarea, .de-msg--user";   // 文字節點：不處理 textarea 預設內容、使用者訊息泡泡
+        var SKIP_ATTR_SEL = ".de-msg--user";                         // 屬性：輸入框的 placeholder 要改（value 是 property，本來就不碰）
+        var ATTRS = ["aria-label", "title", "placeholder", "alt"];
+        var ATTR_SEL = "[aria-label], [title], [placeholder], [alt]";
+        var RE_ZH = /數位員工/g;
+        var RE_EN = /\bDigital\s+Employee(?:\s+Assistant)?\b/g;
+        var attached = [];
+
+        function fix(s) {
+          if (s.indexOf("數位員工") < 0 && s.indexOf("Employee") < 0) return s;
+          return s.replace(RE_EN, "Digital MT").replace(RE_ZH, "數位醫檢師");
+        }
+        function skipped(el, sel) { return !!(el && el.closest && el.closest(sel)); }
+
+        function fixText(t) {
+          var v = t.nodeValue;
+          if (!v) return;
+          var nv = fix(v);
+          if (nv !== v && !skipped(t.parentNode, SKIP_TEXT_SEL)) t.nodeValue = nv;   // 內容改變才寫入 → 不會觸發無限 observer 迴圈
+        }
+        function fixAttrs(el) {
+          if (el.nodeType !== 1 || skipped(el, SKIP_ATTR_SEL)) return;
+          for (var i = 0; i < ATTRS.length; i++) {
+            var v = el.getAttribute(ATTRS[i]);
+            if (v) { var nv = fix(v); if (nv !== v) el.setAttribute(ATTRS[i], nv); }
+          }
+        }
+        function sweep(root) {
+          if (!root || root.nodeType !== 1) return;
+          fixAttrs(root);
+          var els = root.querySelectorAll ? root.querySelectorAll(ATTR_SEL) : [];
+          for (var i = 0; i < els.length; i++) fixAttrs(els[i]);
+          var w = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */, null), n;
+          while ((n = w.nextNode())) fixText(n);
+        }
+        function sweepAdded(n) {
+          if (n.nodeType === 3) fixText(n);
+          else if (n.nodeType === 1) sweep(n);
+        }
+
+        function attach(root) {
+          if (attached.indexOf(root) >= 0) return;
+          attached.push(root);
+          sweep(root);
+          new MutationObserver(function (ms) {
+            for (var i = 0; i < ms.length; i++) {
+              var m = ms[i];
+              if (m.type === "characterData") fixText(m.target);
+              else if (m.type === "attributes") fixAttrs(m.target);
+              else for (var j = 0; j < m.addedNodes.length; j++) sweepAdded(m.addedNodes[j]);
+            }
+          }).observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+        }
+        function isPortal(n) {   // body 直屬、class 以 de- 開頭的 widget portal
+          return n.parentNode === document.body && /(^|\s)de-/.test(n.getAttribute("class") || "");
+        }
+        function find(n) {
+          if (n.nodeType !== 1) return;
+          if (n.matches(ROOT_SEL) || isPortal(n)) attach(n);
+          else if (n.querySelector) { var a = n.querySelectorAll(ROOT_SEL); for (var i = 0; i < a.length; i++) attach(a[i]); }
+        }
+        function findAll() {
+          var a = document.querySelectorAll(ROOT_SEL), i;
+          for (i = 0; i < a.length; i++) attach(a[i]);
+          if (document.body) for (i = 0; i < document.body.children.length; i++) if (isPortal(document.body.children[i])) attach(document.body.children[i]);
+        }
+        // widget 容器出現（或被 React 重新建立）時掛上專屬 observer；其餘頁面變動只做 matches / querySelectorAll 檢查
+        new MutationObserver(function (ms) {
+          for (var i = 0; i < ms.length; i++) for (var j = 0; j < ms[i].addedNodes.length; j++) find(ms[i].addedNodes[j]);
+          attached = attached.filter(function (r) { return document.documentElement.contains(r); });
+        }).observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener("DOMContentLoaded", findAll);
+        findAll();
+      })();
+    </script>
+    <!-- astai-digital-mt-rename:end -->

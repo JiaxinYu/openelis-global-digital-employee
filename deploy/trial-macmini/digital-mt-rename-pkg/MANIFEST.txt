@@ -1,0 +1,10 @@
+astai-digital-mt-rename v1 — Mac mini 前端 delta 包（解壓後在該資料夾執行 ./apply_digital_mt_rename.sh）
+內容（SHA256 見 SHA256SUMS；SHA256SUMS 與本檔不列入）：
+  apply_digital_mt_rename.sh
+  common.sh
+  rollback_digital_mt_rename.sh
+  snippet.html
+套用目標：~/astai-trial/fe-dist/index.html（只在 </head> 前注入一段執行期改名 script，標記 astai-digital-mt-rename:begin/end；不改任何 hashed JS / assets；不重啟容器；只前端、不含 DE 後端或 bridge）
+效果：widget（.de-widget-root）內「數位員工」→「數位醫檢師」、"Digital Employee (Assistant)" → "Digital MT"（文字節點與 aria-label/title/placeholder/alt）；輸入框 value、使用者訊息泡泡、widget 外內容不動；不論載入哪一版 widget chunk 都有效
+備份：~/astai-trial/backups/index.html.digital-mt-rename.<時間戳>（只備份 index.html、不覆寫舊備份）；部署鎖：~/astai-trial/.deploy.lock（被占用每 15 秒重試、最多 10 分鐘）
+指令：DRY_RUN=1 ./apply_digital_mt_rename.sh | ./apply_digital_mt_rename.sh | ./rollback_digital_mt_rename.sh（只移除注入區塊，保留其他部署對 index.html 的改動；RESTORE_BACKUP=1 改為整份備份還原）

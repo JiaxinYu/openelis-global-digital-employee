@@ -73,7 +73,7 @@ class TestExtendedPublicApiAndLifecycle:
             headers=headers_zh,
         )
         assert r_zh_help.status_code == 200
-        assert "數位員工" in r_zh_help.json()["content"]
+        assert "數位醫檢師" in r_zh_help.json()["content"]
 
         # 3. GET /conversations (all + filtered by conversation_id)
         r_convs = await api_client.get("/internal/v1/conversations", headers=headers_en)

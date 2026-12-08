@@ -65,7 +65,7 @@ def render_pdf_bytes(
         topMargin=36,
         bottomMargin=36,
         title=title,
-        author=f"OpenELIS Digital Employee ({generated_by})",
+        author=f"OpenELIS Digital MT ({generated_by})",
     )
     styles = getSampleStyleSheet()
     story: List[Any] = []
@@ -74,7 +74,7 @@ def render_pdf_bytes(
         s = str(val if val is not None else "")
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    story.append(Paragraph(f"<b>OpenELIS Global Digital Employee Report</b>", styles["Title"]))
+    story.append(Paragraph(f"<b>OpenELIS Global Digital MT Report</b>", styles["Title"]))
     story.append(Paragraph(_safe_xml(title), styles["Heading2"]))
     story.append(Spacer(1, 8))
 

@@ -112,8 +112,8 @@ public class DigitalEmployeeBridgeController extends BaseRestController {
                     response,
                     HttpStatus.SERVICE_UNAVAILABLE.value(),
                     "AGENT_UNAVAILABLE",
-                    "Digital Employee service is disabled.",
-                    "數位員工服務目前未啟用。",
+                    "Digital MT service is disabled.",
+                    "數位醫檢師服務目前未啟用。",
                     requestId);
             return;
         }
@@ -124,8 +124,8 @@ public class DigitalEmployeeBridgeController extends BaseRestController {
                     response,
                     HttpStatus.UNAUTHORIZED.value(),
                     "UNAUTHORIZED",
-                    "Authentication is required to access Digital Employee endpoints.",
-                    "需要登入 OpenELIS 才能使用數位員工服務。",
+                    "Authentication is required to access Digital MT endpoints.",
+                    "需要登入 OpenELIS 才能使用數位醫檢師服務。",
                     requestId);
             return;
         }
@@ -249,8 +249,8 @@ public class DigitalEmployeeBridgeController extends BaseRestController {
                     response,
                     HttpStatus.SERVICE_UNAVAILABLE.value(),
                     "AGENT_UNAVAILABLE",
-                    "Digital Employee service request was interrupted.",
-                    "數位員工服務連線中斷，請稍後再試。",
+                    "Digital MT service request was interrupted.",
+                    "數位醫檢師服務連線中斷，請稍後再試。",
                     requestId);
         } catch (IOException e) {
             logger.warn("Digital Employee service unavailable at {}: {}", targetUri, e.getMessage());
@@ -258,8 +258,8 @@ public class DigitalEmployeeBridgeController extends BaseRestController {
                     response,
                     HttpStatus.SERVICE_UNAVAILABLE.value(),
                     "AGENT_UNAVAILABLE",
-                    "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
-                    "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。",
+                    "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                    "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。",
                     requestId);
         }
     }

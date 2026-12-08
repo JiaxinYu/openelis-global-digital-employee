@@ -76,8 +76,8 @@ async function requestJson(
     throw new DigitalEmployeeApiError({
       status: 0,
       code: "AGENT_UNAVAILABLE",
-      message: "Digital Employee service is currently unreachable.",
-      localizedMessage: "數位員工服務目前無法連線。",
+      message: "Digital MT service is currently unreachable.",
+      localizedMessage: "數位醫檢師服務目前無法連線。",
       isOffline: true,
     });
   }
