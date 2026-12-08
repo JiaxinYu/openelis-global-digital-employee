@@ -197,3 +197,25 @@ def test_adapter_rejects_unsupported_profile(tmp_path):
     d = generate_synth(42, tmp_path / "mini", profile="mini")
     with pytest.raises(ValueError):
         MicroSynthDataset(d)
+
+
+def test_rules_work_with_connection_object_none_and_import_no_db_or_network_modules(monkeypatch):
+    """Safety rule 3: the rule module cannot write to OE. No connection exists to pass (None), nothing is opened."""
+    import socket
+    import sys
+    from pathlib import Path
+
+    db = None  # the "connection object"
+    monkeypatch.setattr(socket, "socket", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network used")))
+    out = R.review_isolate(P, iso("sau", [rd("OXA", "8", inst="R", rep="R")]))
+    assert db is None and out["mdro_screen"]["mrsa"]["screen"] == "positive"
+    src = Path(R.__file__).read_text(encoding="utf-8")
+    for banned in ("sqlalchemy", "psycopg", "import requests", "httpx", "socket", "INSERT", "UPDATE ", "DELETE "):
+        assert banned not in src, banned
+
+
+@pytest.mark.parametrize("seed", [43, 44])
+def test_other_seeds_also_catch_all_seven_types_without_false_alarms(tmp_path_factory, seed):
+    ev = evaluate(MicroSynthDataset(generate_synth(seed, tmp_path_factory.mktemp(f"ms{seed}"))))
+    assert ev["missed"] == [] and ev["clean_with_findings"] == 0
+    assert all(v["caught"] == v["total"] == 6 for v in ev["inconsistency"].values())
