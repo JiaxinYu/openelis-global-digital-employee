@@ -24,9 +24,16 @@ async def suspension_gate(request: Request, user_ctx: AgentUserContext = Depends
     GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))
 
 
-async def require_guard_admin(user_ctx: AgentUserContext = Depends(get_current_user)) -> AgentUserContext:
-    """OE administrator only (Global Administrator / admin role).  The shared DEMO account can never use these endpoints."""
+async def require_guard_admin(user_ctx: AgentUserContext = Depends(get_current_user), db: Session = Depends(get_db),
+                              settings: Settings = Depends(get_settings)) -> AgentUserContext:
+    """OE administrator only (Global Administrator / admin role).  The shared DEMO account can never use these endpoints.
+
+    Administrators are NOT exempt from suspension: a SUSPENDED administrator is refused here as well (403 GUARD_SUSPENDED) - so nobody can lift their own
+    suspension - while every OTHER, non-suspended administrator may use the endpoints to lift / reset them.  If no administrator is left, the host CLI
+    (guard-admin.sh) is the emergency path."""
     if user_ctx.is_demo or not user_ctx.is_global_admin:
         raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Only OpenELIS administrators may use the guard admin API.",
                          localized_message="僅限 OpenELIS 管理員使用防護管理功能。")
+    if settings.guard_enabled:
+        GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))
     return user_ctx

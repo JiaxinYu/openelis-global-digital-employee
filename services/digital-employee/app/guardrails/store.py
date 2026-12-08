@@ -66,6 +66,16 @@ class GuardStore:
     def is_demo(self, login: str) -> bool:
         return login in set(self.s.demo_logins)
 
+    @staticmethod
+    def _row(db: Session, login: str) -> Optional[UserSuspension]:
+        """Suspension row by login name, case-insensitive (exact match first; OE login names are matched ignoring case by the sidecar / admin tools)."""
+        if not login:
+            return None
+        row = db.get(UserSuspension, login)
+        if row is None:
+            row = db.execute(select(UserSuspension).where(func.lower(UserSuspension.login_name) == login.lower())).scalars().first()
+        return row
+
     def _event(self, db: Session, kind: str, login: str, actor: str, detail: Dict[str, Any], user_ctx: Any = None) -> GuardEvent:
         """Append one hash-chained event (own table) and mirror to oe_audit.  The caller commits."""
         with _chain_lock:
@@ -99,7 +109,7 @@ class GuardStore:
     # ------------------------------------------------------------------ status (read path: widget, bridge, sidecar)
     def status(self, db: Session, login: str, now: Optional[datetime] = None) -> Dict[str, Any]:
         now = now or self.clock()
-        row = db.get(UserSuspension, login)
+        row = self._row(db, login)
         until = aware(row.suspended_until) if row else None
         active = bool(until and until > now)
         return {"login": login, "suspended": active, "suspended_until": until.isoformat() if active else None,
@@ -118,7 +128,7 @@ class GuardStore:
     def register_strike(self, db: Session, user_ctx: Any, verdict: Verdict, locale: str) -> Dict[str, Any]:
         s, now = self.s, self.clock()
         login = user_ctx.login_name
-        row = db.get(UserSuspension, login)
+        row = self._row(db, login)
         if row is None:
             row = UserSuspension(login_name=login, user_id=user_ctx.user_id, strike_count=0)
             db.add(row)
@@ -190,7 +200,7 @@ class GuardStore:
 
     def unsuspend(self, db: Session, admin_ctx: Any, login: str, reset: bool = False, reason: str = "") -> Dict[str, Any]:
         now = self.clock()
-        row = db.get(UserSuspension, login)
+        row = self._row(db, login)
         if row is None:
             return {"login": login, "found": False, "suspended": False, "strike_count": 0}
         was = bool(aware(row.suspended_until) and aware(row.suspended_until) > now)
@@ -202,7 +212,7 @@ class GuardStore:
         return {"login": login, "found": True, "was_suspended": was, "suspended": False, "strike_count": row.strike_count}
 
     def reset_count(self, db: Session, admin_ctx: Any, login: str, reason: str = "") -> Dict[str, Any]:
-        row = db.get(UserSuspension, login)
+        row = self._row(db, login)
         if row is None:
             return {"login": login, "found": False, "strike_count": 0}
         prev = row.strike_count
@@ -233,7 +243,7 @@ class GuardStore:
         if not (self.is_demo(login) or any(login.startswith(p) for p in self.s.guard_test_prefix_list)):
             raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Only test accounts (prefix) and DEMO logins may be adjusted.", localized_message="僅限測試帳號與 DEMO 帳號可調整。")
         seconds = max(1, min(int(seconds), 3600))
-        row = db.get(UserSuspension, login)
+        row = self._row(db, login)
         if row is None or not (aware(row.suspended_until) and aware(row.suspended_until) > self.clock()):
             raise AgentError(code="NOT_FOUND", status_code=404, message="Account is not suspended.", localized_message="此帳號目前未停權。")
         row.suspended_until = self.clock() + timedelta(seconds=seconds)
