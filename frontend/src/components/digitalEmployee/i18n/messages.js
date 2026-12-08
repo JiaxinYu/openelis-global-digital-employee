@@ -3,7 +3,6 @@ export const DE_LOCALE_STORAGE_KEY = "de_locale";
 export const DIGITAL_EMPLOYEE_MESSAGES = {
   en: {
     "digitalEmployee.title": "Digital Employee",
-    "digitalEmployee.subtitle": "OpenELIS Clinical Assistant",
     "digitalEmployee.launcher.ariaLabel": "Open Digital Employee Assistant",
     "digitalEmployee.launcher.closeAriaLabel":
       "Close Digital Employee Assistant",
@@ -151,7 +150,6 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
   },
   "zh-TW": {
     "digitalEmployee.title": "數位員工",
-    "digitalEmployee.subtitle": "OpenELIS 臨床檢驗助理",
     "digitalEmployee.launcher.ariaLabel": "開啟數位員工助理",
     "digitalEmployee.launcher.closeAriaLabel": "收合數位員工助理",
     "digitalEmployee.header.expandWide": "展開寬版檢視 (760px)",

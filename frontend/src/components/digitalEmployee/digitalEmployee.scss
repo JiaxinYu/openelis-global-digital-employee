@@ -142,8 +142,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 64px; /* 原 32px，放大為 2 倍 */
+  height: 64px;
   border-radius: 50%;
   background-color: #0043ce;
   color: #ffffff;
@@ -186,17 +186,12 @@
 }
 
 .de-header-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.de-header-subtitle {
-  font-size: 11px;
-  color: #e0e0e0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .de-status-dot {
@@ -1244,5 +1239,51 @@
   .cds--btn__icon,
   svg {
     fill: #161616;
+  }
+}
+
+/* ===== 行內通知橫幅：淺底一律配深色字（WCAG AA ≥ 4.5:1） =====
+ * OE 全域主題會把 Carbon InlineNotification 的標題／副標／關閉鈕設成白色，
+ * 在 lowContrast 的淺色底（success 淺綠、error 淺紅、warning 淺黃、info 淺藍）上看不清楚。
+ * 這裡在 Widget 範圍內一律改為 #161616（與 f803a57 一致）。 */
+.de-widget-root {
+  .cds--inline-notification {
+    color: #161616;
+
+    .cds--inline-notification__title,
+    .cds--inline-notification__subtitle,
+    .cds--inline-notification__text-wrapper,
+    .cds--inline-notification__action-button {
+      color: #161616;
+    }
+
+    .cds--inline-notification__close-button svg,
+    .cds--inline-notification__close-icon {
+      fill: #161616;
+    }
+
+    /* 圖示維持各 kind 的語意色，但要夠深（非文字，≥ 3:1） */
+    &.cds--inline-notification--success .cds--inline-notification__icon {
+      fill: #0e6027;
+    }
+    &.cds--inline-notification--error .cds--inline-notification__icon {
+      fill: #a2191f;
+    }
+    &.cds--inline-notification--warning .cds--inline-notification__icon {
+      fill: #161616;
+    }
+    &.cds--inline-notification--info .cds--inline-notification__icon {
+      fill: #0043ce;
+    }
+  }
+
+  /* 自訂橫幅：離線橫幅、舊版頁面提示、安全提醒、一次性密鑰框 */
+  .de-offline-banner,
+  .de-offline-text,
+  .de-offline-text strong,
+  .de-legacy-notice,
+  .de-safety-callout,
+  .de-secret-once-box {
+    color: #161616;
   }
 }
