@@ -1,11 +1,11 @@
-# AST.AI 試用站：台灣繁體中文（zh-TW）語系部署包 v1
+# AST.AI 試用站：台灣繁體中文（zh-TW）語系部署包 v2
 
 只有合成資料的公開試用站（https://trial.astai.me）。本包**不重 build 前端、不改任何既有 assets 檔案、不重啟任何容器**。
 
 ## 用法（Mac mini）
 
 ```bash
-cd ~ && tar xzf astai-zh-tw-locale-v1.tar.gz && cd zh-tw-locale-pkg
+cd ~ && tar xzf astai-zh-tw-locale-v2.tar.gz && cd zh-tw-locale-pkg
 DRY_RUN=1 /bin/bash ./apply_zh_tw.sh     # 先看計畫與掃描結果（不取鎖、不改任何東西；會用 psql 唯讀查 DB）
 /bin/bash ./apply_zh_tw.sh               # 套用
 /bin/bash ./rollback_zh_tw.sh            # 還原（冪等；只移除本包的東西）
