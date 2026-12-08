@@ -107,10 +107,21 @@ unset OE_ADMIN_PW
 ./branding/apply_branding.sh >/dev/null && log "branding AST.AI applied" || log "WARN: apply_branding.sh failed"
 ./locale_en.sh >/dev/null && log "OE default locale forced to English (index.html)" || log "WARN: locale_en.sh failed (fe-dist built?)"
 
+./de_runtime_config.sh >/dev/null && log "Digital Employee runtime config injected (SSE off on public URL)" || log "WARN: de_runtime_config.sh failed (fe-dist built?)"
+
 # 5) 數位員工、front proxy、公開通道
-compose up -d digital-employee-migrate digital-employee-api de-bridge >/dev/null 2>&1 && log "compose -p $COMPOSE_PROJECT up (digital employee: migrate/api/de-bridge)"
+# LLM key：LLM_API_KEY_SOURCE（預設 secrets/azure_openai_key，chmod 600）→ secrets/llm_api_key（0640、群組 999 = 容器內 oeagent 可讀）
+# 沒有 key 時放空檔（mock 不需要；compose 才不會把不存在的路徑掛成目錄）。不輸出 key。
+LLM_KEY_SRC="${LLM_API_KEY_SOURCE:-secrets/azure_openai_key}"
+if [ -s "$LLM_KEY_SRC" ]; then
+  install -m 640 "$LLM_KEY_SRC" secrets/llm_api_key && sudo -n chgrp 999 secrets/llm_api_key && log "LLM API key prepared for digital-employee-api (not printed)"
+else
+  [ -f secrets/llm_api_key ] || { : > secrets/llm_api_key; chmod 600 secrets/llm_api_key; }
+  if grep -q '^LLM_PROVIDER=azure_openai' .env 2>/dev/null; then log "WARN: LLM_PROVIDER=azure_openai but $LLM_KEY_SRC is missing/empty"; fi
+fi
+compose up -d digital-employee-migrate digital-employee-api de-bridge llm-egress >/dev/null 2>&1 && log "compose -p $COMPOSE_PROJECT up (digital employee: migrate/api/de-bridge/llm-egress)"
 if ! pgrep -f "node $TRIAL_DIR/front_proxy.mjs" >/dev/null; then
-  (cd "$TRIAL_DIR" && FULL_FRONT_PORT="$FRONT_PORT" FULL_OE_HTTPS_PORT="$OE_HTTPS_PORT" setsid nohup node "$TRIAL_DIR/front_proxy.mjs" > logs/front_proxy.log 2>&1 < /dev/null &)
+  (cd "$TRIAL_DIR" && FULL_FRONT_PORT="$FRONT_PORT" FULL_OE_HTTPS_PORT="$OE_HTTPS_PORT" FULL_FRONT_SSE="${FULL_FRONT_SSE:-off}" setsid nohup node "$TRIAL_DIR/front_proxy.mjs" > logs/front_proxy.log 2>&1 < /dev/null &)
   log "front_proxy.mjs started on 127.0.0.1:$FRONT_PORT"
 fi
 if ! pgrep -f "$TRIAL_DIR/run_tmole_full.sh" >/dev/null; then

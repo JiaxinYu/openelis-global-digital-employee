@@ -129,11 +129,40 @@ services:
       - BRIDGE_MAX_SKEW_SECONDS=30
       - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
       - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims
-      - LLM_PROVIDER=mock
-      - LLM_MODEL=mock-v1
       - DEFAULT_TIMEZONE=Asia/Taipei
+      # LLM：預設 mock；改接 Azure OpenAI 見 README「LLM：Azure OpenAI」與 .env.example（試用站只有合成資料，才允許送雲端）
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - LLM_MODEL=${LLM_MODEL:-mock-v1}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY_FILE=/run/secrets/llm_api_key           # key 以檔案掛入（start.sh 準備，gitignored），不放環境變數
+      - LLM_HTTPS_PROXY=${LLM_HTTPS_PROXY:-http://172.20.9.1:3128}   # llm-egress（容器本身沒有對外網路）
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-45}
+      - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-low}
+      - AZURE_OPENAI_AUTH_HEADER=${AZURE_OPENAI_AUTH_HEADER:-api-key}
+      - AZURE_OPENAI_API=${AZURE_OPENAI_API:-responses}
+      - DEPLOYMENT_PRIVACY_MODE=dev_hybrid                   # 雲端 LLM 前一律做 PHI 去識別（synthetic data only）
     volumes:
       - ../../services/digital-employee/app:/app/app:ro   # 直接用 repo 的數位員工程式碼（相對路徑；不讀 .env 的 WT）
+      - ./secrets/llm_api_key:/run/secrets/llm_api_key:ro
+
+  # 數位員工 → 雲端 LLM 的出站 proxy：容器沒有對外 DNS/路由，改由 host 網路的這個服務只放行白名單主機的 CONNECT :443
+  # （TLS 由 digital-employee-api 端對端驗證，本服務看不到內容）
+  llm-egress:
+    image: openelis-global-digital-employee-digital-employee-api:latest
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: [ "python", "-u", "/egress/llm_egress_proxy.py" ]
+    healthcheck:   # 映像預設的 healthcheck 是給 API 用的；這裡改檢查 proxy 埠
+      test: [ "CMD-SHELL", "python -c \"import os,socket; h,_,p=os.environ['EGRESS_LISTEN'].rpartition(':'); socket.create_connection((h,int(p)),3)\"" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      - EGRESS_LISTEN=${LLM_EGRESS_LISTEN:-172.20.9.1:3128}
+      - EGRESS_ALLOW_HOSTS=${LLM_EGRESS_ALLOW_HOSTS:-.services.ai.azure.com,.openai.azure.com}
+    volumes:
+      - ./llm_egress_proxy.py:/egress/llm_egress_proxy.py:ro
 
   de-bridge:
     image: openelis-global-digital-employee-digital-employee-api:latest
@@ -150,6 +179,9 @@ services:
       - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:?BRIDGE_SHARED_SECRET is required (see .env.example)}
       - OE_SESSION_URL=https://oe.openelis.org:8443/api/OpenELIS-Global/session
       - DE_API_URL=http://digital-employee-api:8000
+      - SSE_MAX_STREAMS=${SSE_MAX_STREAMS:-20}     # SSE 長連線上限（見 README「504 / 服務離線」）
+      - SSE_READ_TIMEOUT=${SSE_READ_TIMEOUT:-60}
+      - SSE_MAX_SECONDS=${SSE_MAX_SECONDS:-300}
     volumes:
       - ./de_bridge.py:/bridge/de_bridge.py:ro
 
