@@ -53,7 +53,7 @@ bash ~/astai-trial/rollback-m3m4.sh --restore-db   # 另外以部署前 pg_dump 
 - 保存期限：`audit.retention`（CHECK ≥ 6 年）；`audit_admin.sh retention` 預設 dry-run；清除後以 anchor 繼續可驗證。
 - 四種寫入來源：① gateway sidecar（DB 為主，JSONL 為本機備援；JSONL 只含假名化 hash）② DE（每次 template／tool 呼叫與其回傳的 patient_id、認證／重放／RBAC 拒絕）③ 報表（`/ReportPrint` 由 gateway 代理，事件 `REPORT_PRINT`）④ OE 頁面讀取（經 gateway 的病人／檢體端點，`PHI_READ`）。
   **無法做到的部分**：不經 gateway 直接連 clinlims 的 SQL 讀取無法由應用層稽核；替代方案＝限制 DB 直連帳號、開啟 PostgreSQL `log_connections`／`pgaudit`（未納入本包）。
-- 工具（`~/astai-trial/audit_admin.sh`）：`verify`（以 Python 獨立重算整條鏈，可偵測修改／刪除／重排／尾端截斷）、`export`（JSONL／CSV；`--from/--to/--login/--patient-id`）、`retention`、`backup`。
+- 工具（`~/astai-trial/acl/scripts/audit_admin.sh`）：`verify`（以 Python 獨立重算整條鏈，可偵測修改／刪除／重排／尾端截斷）、`export`（JSONL／CSV；`--from/--to/--login/--patient-id`）、`retention`、`backup`。
 - 既有 JSONL（`~/astai-trial/logs/acl/acl_audit_v1.jsonl`）會被匯入 DB（保留原 hash 於 `legacy_hash`，重複執行不會重複）；JSONL 鏈若被竄改則拒絕匯入。
 
 ## 五、驗證
