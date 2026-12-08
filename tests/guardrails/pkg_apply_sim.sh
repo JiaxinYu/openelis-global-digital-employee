@@ -17,6 +17,7 @@ case "$*" in
   *"exec"*"pg_database"*) echo 1; exit 0;;
   *"exec -i"*"python -"*) cat >/dev/null; echo 200; exit 0;;
   *"exec"*"internal/guard/status"*) echo 200; exit 0;;
+  *"State.Running"*) echo true; exit 0;;
   *"inspect"*) echo healthy; exit 0;;
   *"exec"*"psql"*) echo "${FAKE_DB_OUT:-1}"; exit 0;;
 esac

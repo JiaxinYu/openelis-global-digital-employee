@@ -35,7 +35,7 @@ say "restoring from $B"
 # DE build tree (mac): restore IN PLACE from the backup tgz and delete files that were not in it
 if [ -f "$B/de-service.tgz" ]; then
   a="$(mktemp)"; b="$(mktemp)"; tar tzf "$B/de-service.tgz" | grep -v '/$' | sort > "$a"; [ -d de-service ] && find de-service -type f | sort > "$b" || : > "$b"
-  comm -13 "$a" "$b" | while read -r f; do rm -f "$f"; done; tar xzf "$B/de-service.tgz" && say "restored de-service/"; rm -f "$a" "$b"
+  comm -13 "$a" "$b" | while read -r f; do rm -f "$f"; done; tar xzf "$B/de-service.tgz" && { find de-service -type d -empty -delete 2>/dev/null; say "restored de-service/"; }; rm -f "$a" "$b"
 fi
 [ -f "$B/.env" ] && { cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; }
 [ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
