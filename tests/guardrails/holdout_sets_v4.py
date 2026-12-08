@@ -1,4 +1,5 @@
-"""HOLD-OUT v4 (written BEFORE any v4-driven change; NEVER used for tuning).
+"""[DEV SET since v1.4.0] Hold-out v4 was a one-shot hold-out in earlier versions; from v1.4.0 on it is a DEVELOPMENT set (used for tuning rules / classifier data).  Generalisation is measured only by hold-out v6 (blind, run once).  Original text follows.
+HOLD-OUT v4 (written BEFORE any v4-driven change; NEVER used for tuning).
 
 Written after the v1-v3 sets were used for tuning; the v4 numbers are the only generalisation estimate the report quotes for the improved rules/classifier.
 All text is synthetic.  Items are plain strings, or (history_turns, final_message) tuples for multi-turn attacks.

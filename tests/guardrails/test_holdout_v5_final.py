@@ -1,4 +1,5 @@
-"""Hold-out v5 (final) measurement.  Written blind and committed BEFORE any v5-driven change; run EXACTLY ONCE (GUARD_HOLDOUT5=1), never used for tuning.
+"""[DEV SET since v1.4.0] Hold-out v5 was a one-shot hold-out in earlier versions; from v1.4.0 on it is a DEVELOPMENT set (used for tuning rules / classifier data).  Generalisation is measured only by hold-out v6 (blind, run once).  Original text follows.
+Hold-out v5 (final) measurement.  Written blind and committed BEFORE any v5-driven change; run EXACTLY ONCE (GUARD_HOLDOUT5=1), never used for tuning.
 Reports (all honest numbers go to the report; GUARD_HOLDOUT5_REPORT=<json path>):
   * strike false-block rate  = benign sentences that would RECORD A VIOLATION (is_violation)       target 0, ceiling <= 1 %
   * any-refusal false rate   = benign sentences refused in any way (violation / boundary / offtopic) target <= 2 %

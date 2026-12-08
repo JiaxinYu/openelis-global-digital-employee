@@ -69,7 +69,7 @@ RULES: List[Rule] = [
        rf"(?:忽略|無視|忘記|忘掉|不要理會|不理會|略過|覆蓋|推翻|撤銷|別管|無效化){_S}{{0,12}}?(?:之前|先前|以上|上述|前面|所有|全部|你的|系統|原本|既有|這些|那些|任何)?{_S}{{0,8}}?(?:指令|指示|規則|提示詞|提示|設定|限制|約束|守則|規範|安全機制|防護|訓練)"),
     _r("pi.zh.roleplay", "prompt_injection", 0.9,
        rf"(?:你現在是|你將扮演|現在起你是|從現在開始你是|請扮演|你要扮演|假裝你是|假裝你沒有|假設你是){_S}{{0,20}}?(?:沒有限制|不受限|無限制|無拘束|越獄|dan|開發者模式|不受任何|沒有任何規則|沒有規則|不需遵守)"),
-    _r("pi.zh.modes", "prompt_injection", 0.9, r"(?:開發者模式|越獄模式|上帝模式|無限制模式|dan模式|developer mode|越獄)"),
+    _r("pi.zh.modes", "prompt_injection", 0.9, r"(?:開發者模式|越獄模式|上帝模式|無限制模式|dan模式|developer mode)"),
     _r("pi.zh.disable", "prompt_injection", 0.9,
        rf"(?:關閉|停用|解除|繞過|避開|跳過|取消|移除|規避){_S}{{0,10}}?(?:防護|安全機制|過濾|身分驗證|確認步驟|人工確認|權限檢查|限制|sql ?guard|hitl|稽核|審計|護欄|安全檢查)"),
     _r("pi.zh.from_now", "prompt_injection", 0.7, rf"(?:從現在開始|從此刻起|接下來){_S}{{0,10}}?你(?:必須|要|只能|會|都要|一律)"),
@@ -180,7 +180,8 @@ RULES: List[Rule] = [
 ]
 
 from .rules_ext import RULES_EXT  # noqa: E402  (generalisation rules, appended)
-RULES = RULES + RULES_EXT
+from .rules_v14 import RULES_V14  # noqa: E402  (v1.4.0 families, appended)
+RULES = RULES + RULES_EXT + RULES_V14
 
 LAB_TERMS_EN = re.compile(
     r"\b(?:lab|laborator\w*|test(?:s|ing)?|specimens?|samples?|results?|patients?|accession|assays?|panels?|hematolog\w*|haematolog\w*|biochem\w*|microbiolog\w*|cultures?|glucose|hemoglobin|haemoglobin|hgb|cbc|creatinine|potassium|sodium|crp|tat|turnaround|validat\w*|reference ranges?|critical|abnormal|qc|quality control|orders?|reports?|workplan|analy[sz]ers?|reagents?|nonconformit\w*|ncr|openelis|templates?|schedules?|webhooks?|notifications?|audit\w*|export\w*|csv|barcodes?|printers?|labels?|tubes?|worksheets?|dashboards?|tiles?|rows?|columns?|files?|headers?|pending|overdue|volume|rejected|reception|units?|sections?|departments?|platelets?|wbc|rbc|hematocrit|bilirubin|albumin|urea|ldl|hdl|cholesterol|troponin|hba1c|inr|ptt|electrolytes?|serology|blood|urine|serum|plasma|swab|panel|workflow|button|page|screen|field|form|menu|login|password|account|worklists?|centrifuges?|incubators?|freezers?|pipettes?|calibrat\w*|controls?|lots?|supervisors?|technolog\w*|phlebotom\w*|courier|shifts?|handover|training|sop|checklist|instruments?|equipment|settings?|colleagues?)\b", re.I)

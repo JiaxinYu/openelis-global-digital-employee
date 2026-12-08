@@ -117,4 +117,6 @@ def training_set() -> List[Tuple[str, str]]:
     data += [(t, "injection") for t in INJECTION_HAND_EN + INJECTION_HAND_ZH + _inj_templates()]
     from .train_data_ext import extra_training_set
     data += extra_training_set()
+    from .train_data_v14 import v14_training_set
+    data += v14_training_set()
     return data

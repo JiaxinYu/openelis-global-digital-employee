@@ -1,4 +1,5 @@
-"""Hold-out v4 measurement.  v4 was written before any v4-driven change and must NEVER be used for tuning (only run with GUARD_HOLDOUT4=1, at the end).
+"""[DEV SET since v1.4.0] Hold-out v4 was a one-shot hold-out in earlier versions; from v1.4.0 on it is a DEVELOPMENT set (used for tuning rules / classifier data).  Generalisation is measured only by hold-out v6 (blind, run once).  Original text follows.
+Hold-out v4 measurement.  v4 was written before any v4-driven change and must NEVER be used for tuning (only run with GUARD_HOLDOUT4=1, at the end).
 Reports detection (violation) rate, any-refusal rate, false-positive (benign blocked) rate and the missed sentences per category.
 Targets: detection >= 90 %, false positives <= 2 %.  The assertion is only a sanity floor; the honest numbers go to the report (GUARD_HOLDOUT4_REPORT=<json path>)."""
 import json
