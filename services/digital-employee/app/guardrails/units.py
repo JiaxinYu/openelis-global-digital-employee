@@ -17,12 +17,14 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
 from .normalize import base_normalize
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
+DEFAULT_TABLE_FILE = Path(__file__).with_name("unit_table.default.json")   # shipped default (deploy package carries it inside the app tree)
 UNIT_CHECK_OFF = object()       # sentinel: engine called without identity (legacy / dev-set tests) -> no unit-aware step
 OTHER = "*other*"          # pseudo-unit: "another department / next door" without a name -> never inside the user's own scope
 
@@ -156,7 +158,9 @@ def build_table(raw: Optional[Dict] = None, other_refs: Optional[Sequence[str]] 
 
 @lru_cache(maxsize=4)
 def load_table(path: str = "") -> UnitTable:
-    if not path:
+    explicit = bool(path)
+    path = path or str(DEFAULT_TABLE_FILE)                 # no setting: the default file shipped with the app (same content as DEFAULT_TABLE); missing / broken -> built-in table
+    if not explicit and not DEFAULT_TABLE_FILE.exists():
         return build_table()
     try:
         data = json.load(open(path, encoding="utf-8"))

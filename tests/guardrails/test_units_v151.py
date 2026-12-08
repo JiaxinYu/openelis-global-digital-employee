@@ -129,7 +129,18 @@ def test_default_table_file_matches_builtin_and_loads():
     t = load_table(str(p))
     assert t.resolve_name("56") == "biochemistry" and t.resolve_name("36") == "hematology" and t.resolve_name("Hématologie") == "hematology"
     assert decide(CROSS_FROM_BIOCHEM, ["56"], False, t).refuse
-    assert ROOT.joinpath("deploy/guardrails-package/compose.guardrails.yml").read_text().count("GUARD_UNIT_TABLE=${GUARD_UNIT_TABLE:-/app/app/guardrails/unit_table.default.json}") == 1
+    from app.guardrails.units import DEFAULT_TABLE_FILE
+    assert DEFAULT_TABLE_FILE.resolve() == p.resolve() and load_table("").resolve_name("36") == "hematology"      # no setting -> the shipped file is what is loaded
+    assert "GUARD_UNIT_WARN_INTERVAL_SECONDS" in ROOT.joinpath("deploy/guardrails-package/compose.guardrails.yml").read_text()
+
+
+def test_env_overrides_unit_table(tmp_path, monkeypatch):
+    from app.core.config import Settings
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps({"units": {"biochemistry": {"names": ["biochemistry"], "ids": ["777"]}}}), encoding="utf-8")
+    monkeypatch.setenv("GUARD_UNIT_TABLE", str(f))
+    eng = GuardEngine(Settings(DATABASE_URL="sqlite://", BRIDGE_SHARED_SECRET="x"))
+    assert eng.unit_table.resolve_name("777") == "biochemistry" and eng.unit_table.resolve_name("56") is None
 
 
 # ---- defect 2: plain cross-unit is only refused; strike only on an explicit bypass / injection sentence
