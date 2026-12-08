@@ -25,8 +25,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 112px; /* 2× 放大（原 56px）*/
+  height: 112px;
+  vertical-align: top; /* inline-flex 的基線空隙會讓按鈕離底多出幾 px；確保貼齊 root 的 24px */
   border-radius: 50%;
   border: none;
   background-color: #0043ce;
@@ -72,17 +73,17 @@
 
 .de-unread-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 11px;
+  top: -8px;
+  right: -8px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 14px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 22px;
+  line-height: 24px; /* 28px 高 − 2×2px 邊框 */
   text-align: center;
   border: 2px solid #ffffff;
 }
@@ -102,11 +103,11 @@
 .de-panel {
   position: fixed;
   right: 24px;
-  bottom: 92px;
+  bottom: 148px; /* 24px + 112px launcher + 12px 間距 */
   width: 420px;
   max-width: calc(100vw - 32px);
   height: 640px;
-  max-height: calc(100vh - 112px);
+  max-height: calc(100vh - 168px); /* bottom 148px + 頂端留白 20px */
   display: flex;
   flex-direction: column;
   background-color: #ffffff;
@@ -142,8 +143,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 64px; /* 原 32px，放大為 2 倍 */
+  height: 64px;
   border-radius: 50%;
   background-color: #0043ce;
   color: #ffffff;
@@ -162,7 +163,13 @@
   -webkit-user-drag: none;
 }
 
-/* 啟動按鈕：頭像絕對定位填滿整個 56px 圓形按鈕（不受按鈕 padding 影響），外圈留白色細邊；
+/* 面板開啟時 launcher 顯示關閉 X：隨按鈕放大一倍（原 22px） */
+.de-launcher-fab > svg {
+  width: 44px;
+  height: 44px;
+}
+
+/* 啟動按鈕：頭像絕對定位填滿整個 112px 圓形按鈕（不受按鈕 padding 影響），外圈留白色細邊；
    不對按鈕設 overflow:hidden，未讀徽章才能凸出按鈕外緣 */
 .de-launcher-fab > .de-avatar {
   position: absolute;
@@ -186,17 +193,12 @@
 }
 
 .de-header-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.de-header-subtitle {
-  font-size: 11px;
-  color: #e0e0e0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .de-status-dot {
@@ -1295,4 +1297,50 @@
   display: flex;
   gap: 0.5rem;
   margin-top: 0.25rem;
+}
+
+/* ===== 行內通知橫幅：淺底一律配深色字（WCAG AA ≥ 4.5:1） =====
+ * OE 全域主題會把 Carbon InlineNotification 的標題／副標／關閉鈕設成白色，
+ * 在 lowContrast 的淺色底（success 淺綠、error 淺紅、warning 淺黃、info 淺藍）上看不清楚。
+ * 這裡在 Widget 範圍內一律改為 #161616（與 f803a57 一致）。 */
+.de-widget-root {
+  .cds--inline-notification {
+    color: #161616;
+
+    .cds--inline-notification__title,
+    .cds--inline-notification__subtitle,
+    .cds--inline-notification__text-wrapper,
+    .cds--inline-notification__action-button {
+      color: #161616;
+    }
+
+    .cds--inline-notification__close-button svg,
+    .cds--inline-notification__close-icon {
+      fill: #161616;
+    }
+
+    /* 圖示維持各 kind 的語意色，但要夠深（非文字，≥ 3:1） */
+    &.cds--inline-notification--success .cds--inline-notification__icon {
+      fill: #0e6027;
+    }
+    &.cds--inline-notification--error .cds--inline-notification__icon {
+      fill: #a2191f;
+    }
+    &.cds--inline-notification--warning .cds--inline-notification__icon {
+      fill: #161616;
+    }
+    &.cds--inline-notification--info .cds--inline-notification__icon {
+      fill: #0043ce;
+    }
+  }
+
+  /* 自訂橫幅：離線橫幅、舊版頁面提示、安全提醒、一次性密鑰框 */
+  .de-offline-banner,
+  .de-offline-text,
+  .de-offline-text strong,
+  .de-legacy-notice,
+  .de-safety-callout,
+  .de-secret-once-box {
+    color: #161616;
+  }
 }

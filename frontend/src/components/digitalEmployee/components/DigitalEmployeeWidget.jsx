@@ -527,9 +527,6 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                     }
                   />
                 </div>
-                <span className="de-header-subtitle">
-                  {t("digitalEmployee.subtitle")} · {privacyLabel}
-                </span>
               </div>
             </div>
 

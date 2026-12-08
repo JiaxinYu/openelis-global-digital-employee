@@ -1,0 +1,16 @@
+astai-branding-cleanup v2 — Mac mini delta 包（解壓後在該資料夾執行 ./apply_branding_cleanup.sh）
+內容（SHA256 見 SHA256SUMS）：
+  apply_branding_cleanup.sh
+  common.sh
+  files/images/astai-apple-touch-blank-v1.png
+  files/images/astai-favicon-blank-v1.png
+  files/images/astai-header-logo-v1.png
+  files/images/astai-login-logo-v1.png
+  files/manifest-astai-v1.json
+  replace/images/favicon-16x16.png
+  replace/images/openelis_logo.png
+  replace/images/openelis_logo_full.png
+  rollback_branding_cleanup.sh
+  snippet.html
+套用目標：~/astai-trial/fe-dist（只改 index.html 局部 + 新增檔案 + 同名保底覆寫（replace/，目標存在才覆寫、原檔備份可 rollback）；不重啟容器；備份於 ~/astai-trial/backups/）
+指令：DRY_RUN=1 ./apply_branding_cleanup.sh | ./apply_branding_cleanup.sh | ./rollback_branding_cleanup.sh

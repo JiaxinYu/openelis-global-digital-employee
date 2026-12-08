@@ -1,0 +1,20 @@
+{
+  "short_name": "OpenELIS",
+  "name": "OpenELIS Global",
+  "icons": [
+    {
+      "src": "images/astai-favicon-blank-v1.png",
+      "sizes": "32x32",
+      "type": "image/png"
+    },
+    {
+      "src": "images/astai-apple-touch-blank-v1.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ],
+  "start_url": ".",
+  "display": "standalone",
+  "theme_color": "#000000",
+  "background_color": "#ffffff"
+}
