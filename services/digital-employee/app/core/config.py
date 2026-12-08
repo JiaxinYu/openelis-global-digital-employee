@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # Exports
     export_dir: str = Field(default="/tmp/oe_de_exports", alias="EXPORT_DIR")
 
+    # Clinical rule check (Phase 0): directory of a micro-synth *small* dataset (SYNTHETIC data only).
+    cdss_fixture_dir: str = Field(default="", alias="CDSS_FIXTURE_DIR")
+
     @property
     def webhook_http_allowlist(self) -> List[str]:
         return [

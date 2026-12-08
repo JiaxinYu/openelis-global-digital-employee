@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
+from app.clinical.rule_check_tool import TOOL_NAME as CLINICAL_RULE_CHECK_TOOL
+from app.clinical.rule_check_tool import run_clinical_rule_check
 from app.core.auth import AgentUserContext, require_template_permission
 from app.core.config import Settings
 from app.core.errors import AgentError
@@ -116,6 +118,7 @@ class AgentOrchestrator:
         analytics_result: Optional[Dict[str, Any]] = None
         pending_action: Optional[Dict[str, Any]] = None
         form_fill_plan: Optional[Dict[str, Any]] = None
+        clinical_rule_check: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
 
         try:
@@ -140,6 +143,13 @@ class AgentOrchestrator:
                         chart_type=str(args.get("chart_type") or "bar"),
                     )
                     final_content = analytics_result["summary_text"]
+
+                elif tc.name == CLINICAL_RULE_CHECK_TOOL:
+                    # Read-only synthetic-fixture rule check; own permission constant, no write-back to OE.
+                    clinical_rule_check = run_clinical_rule_check(
+                        db, self.settings, user_ctx, dict(args), locale=eff_locale
+                    )
+                    final_content = clinical_rule_check["summary_text"]
 
                 elif tc.name == "propose_schedule":
                     template_code = str(args.get("template_code", ""))
@@ -240,6 +250,8 @@ class AgentOrchestrator:
             "provider": llm_resp.provider,
             "model": llm_resp.model,
         }
+        if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
+            structured["clinical_rule_check"] = clinical_rule_check
 
         assistant_msg = Message(
             id=new_uuid(),
@@ -273,7 +285,7 @@ class AgentOrchestrator:
         )
         db.commit()
 
-        return {
+        response: Dict[str, Any] = {
             "conversation_id": conv.id,
             "message_id": assistant_msg.id,
             "role": "assistant",
@@ -287,6 +299,9 @@ class AgentOrchestrator:
             "model": llm_resp.model,
             "created_at": assistant_msg.created_at.isoformat(),
         }
+        if clinical_rule_check is not None:
+            response["clinical_rule_check"] = clinical_rule_check
+        return response
 
     @staticmethod
     def _sanitize_form_fill_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
