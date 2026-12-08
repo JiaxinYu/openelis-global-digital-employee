@@ -6,6 +6,8 @@ services:
       - GUARD_ENABLED=true
       - GUARD_STATUS_TOKEN=${GUARD_STATUS_TOKEN}
       - GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}
+      - RATING_ENABLED=${RATING_ENABLED:-true}
+      - RATING_TZ=Asia/Taipei
     volumes:
       - ./guardrails/de-app:/app/app:ro
       - ./guardrails/de-migrations:/app/migrations:ro

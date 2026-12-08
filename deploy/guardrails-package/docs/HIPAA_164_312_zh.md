@@ -11,4 +11,9 @@
 | (d) 人員／實體驗證 | OE 登入 + session；Basic 認證封鎖 |
 | (e) 傳輸安全 | HTTPS（公開網址）、內部網路隔離 |
 
+### 每週評分（v1.1.0）的個資處理
+- 意見文字在**儲存前**去識別化（既有 `PHIRedactor`＋評分專用規則：姓名、病歷號、National ID、SIM 編號、電話、email、各種日期格式、≥6 位數字串）並截斷至 500 字；測試 `tests/guardrails/test_rating.py::test_phi_patterns_never_stored` 逐表（評分、開啟紀錄、guard_event、audit_logs）證明樣式不落地。限制：未標示的自由姓名無法用樣式辨識，表單已提示勿輸入病人資料；彙總只顯示統計與已去識別化意見。
+- 意見經 guardrails 注入偵測：偵測到只拒存（400），不計違規、不停權；事件只存雜湊與類別，不存文字。
+- 評分／略過／管理員重設／時間覆寫皆寫入 guard_event 雜湊鏈（並鏡射 oe_audit）；管理 API 僅限 OE 管理員，DEMO 不可用。
+
 註：本表為工程對照，非法遵認證。
