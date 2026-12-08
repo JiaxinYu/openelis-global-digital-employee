@@ -4,7 +4,7 @@ Asks the Digital Employee api (GET <GUARD_STATUS_URL>?login=..., header X-Guard-
 GUARD_CACHE_SECONDS (<= 10 s, so an admin's early lift or a new suspension takes effect within 10 s).  Expiry is a pure time comparison done by the DE api.
 Failure mode (GUARD_FAIL_MODE): "open" (default: DE down must not take OpenELIS down; the failure is logged) or "closed" (503 for everybody).
 """
-import json, os, sys, threading, time
+import http.cookiejar, json, os, sys, threading, time
 
 import httpx
 
@@ -14,7 +14,18 @@ TOKEN = E("GUARD_STATUS_TOKEN", "") or (open(E("GUARD_STATUS_TOKEN_FILE")).read(
 TTL = max(0, min(10, int(E("GUARD_CACHE_SECONDS", "5"))))
 FAIL_MODE = E("GUARD_FAIL_MODE", "open")
 KILL_SESSION = E("GUARD_KILL_SESSION", "true").lower() == "true"
+
+
+class _NoCookies(http.cookiejar.CookiePolicy):      # defensive: a shared client must never carry cookies between callers (see app.NoCookies)
+    netscape, rfc2965, hide_cookie2 = True, False, False
+    def set_ok(self, cookie, request): return False
+    def return_ok(self, cookie, request): return False
+    def domain_return_ok(self, domain, request): return False
+    def path_return_ok(self, path, request): return False
+
+
 _http = httpx.Client(timeout=httpx.Timeout(2.0, connect=1.0))
+_http.cookies.jar.set_policy(_NoCookies())
 _cache, _lock = {}, threading.Lock()
 _last_err = [0.0]
 

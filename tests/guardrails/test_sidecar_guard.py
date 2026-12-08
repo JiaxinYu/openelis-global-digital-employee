@@ -200,3 +200,138 @@ def test_login_endpoint_passes_other_users_and_other_paths(gw_login):
     # empty / malformed body -> not blocked here (OE rejects it itself)
     assert app.decide_login("POST", "/api/OpenELIS-Global/ValidateLogin", "") is None
     assert app.login_name_from_body("application/x-www-form-urlencoded", b"\xff\xfe") == ""
+
+
+# ───────────── v1.6.1: the shared OE client must not keep a cookie jar (multi-user login isolation) ─────────────
+class FixationOE(BaseHTTPRequestHandler):
+    """Fake OE with session-fixation protection: a login that CARRIES an existing JSESSIONID invalidates that session (what the real OE did to the previous user)."""
+    sessions = {}       # jsessionid -> login
+    seen_cookie = []    # Cookie header of each ValidateLogin request
+    n = [0]
+
+    def log_message(self, *a):
+        pass
+
+    def _cookie(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "JSESSIONID":
+                return v
+        return ""
+
+    def _out(self, code, body=b"{}", extra=()):
+        self.send_response(code)
+        for k, v in extra:
+            self.send_header(k, v)
+        self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        form = dict(p.split("=", 1) for p in self.rfile.read(n).decode().split("&") if "=" in p)
+        FixationOE.seen_cookie.append(self.headers.get("Cookie") or "")
+        old = self._cookie()
+        if old in FixationOE.sessions:
+            del FixationOE.sessions[old]                        # session fixation protection: the carried session is invalidated
+        FixationOE.n[0] += 1
+        sid = f"SID{FixationOE.n[0]}"
+        FixationOE.sessions[sid] = form.get("loginName", "")
+        self._out(200, b"{}", [("Set-Cookie", f"JSESSIONID={sid}; Path=/; HttpOnly")])
+
+    def do_GET(self):
+        s = FixationOE.sessions.get(self._cookie())
+        if s is None:
+            return self._out(302, b"", [("Location", "/login")])
+        self._out(200, json.dumps({"loginName": s}).encode())
+
+
+def test_oe_client_has_no_cookie_jar_policy(gw):
+    app, gc, killed = gw
+    import httpx
+    for client in (app.oe, gc._http):
+        assert list(client.cookies.jar) == []
+        t = httpx.MockTransport(lambda req: httpx.Response(200, headers={"Set-Cookie": "JSESSIONID=zzz; Path=/"}))
+        c2 = type(client)(transport=t)
+        c2.cookies.jar.set_policy(client.cookies.jar._policy)
+        c2.get("http://x.invalid/a"); assert list(c2.cookies.jar) == []
+    assert len(list(app.oe.cookies.jar)) == 0
+
+
+def test_forward_never_replays_previous_users_cookie_and_set_cookie_passes_through(gw):
+    app, gc, killed = gw
+    import httpx
+    seen = []
+
+    def handler(req):
+        seen.append(req.headers.get("cookie"))
+        return httpx.Response(200, content=b"{}", headers={"Set-Cookie": "JSESSIONID=NEW%d; Path=/; HttpOnly" % len(seen)})
+    app.oe = app.no_cookie_client(transport=httpx.MockTransport(handler), follow_redirects=False)
+    d = app.Decision(True, 200, "ok", ident=None, roles=set(), ctx={})
+    out = []
+    app.H._send = lambda self, code, content, rh=(): out.append((code, list(rh)))
+    class P(app.H):                                    # minimal handler object (no socket)
+        def __init__(self): pass
+    p = P()
+    for _ in range(3):
+        p._proxy(d, "POST", "/api/OpenELIS-Global/ValidateLogin?apiCall=true", app.Headers(), b"loginName=a")
+    assert seen == [None, None, None]                  # no cookie from an earlier login was added to later forwards
+    assert all(any(k.lower() == "set-cookie" and v.startswith("JSESSIONID=NEW") for k, v in rh) for _, rh in out)    # Set-Cookie goes back to the browser untouched
+    seen.clear()
+    p._proxy(d, "GET", "/api/OpenELIS-Global/session", app.Headers([("Cookie", "JSESSIONID=MINE")]), b"")
+    assert seen == ["JSESSIONID=MINE"]                 # an explicit Cookie header is still forwarded unchanged
+
+
+def test_get_session_and_logout_still_use_explicit_cookie(gw):
+    app, gc, killed = gw
+    import httpx
+    seen = []
+
+    def handler(req):
+        seen.append((req.method, req.url.path, req.headers.get("cookie")))
+        return httpx.Response(200, json={"authenticated": True, "loginName": "u", "userId": "1", "roles": []}, headers={"Set-Cookie": "JSESSIONID=LEAK; Path=/"})
+    app.oe = app.no_cookie_client(transport=httpx.MockTransport(handler))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sidecar_app_real", SIDECAR / "app.py")    # real get_session/kill_session (the fixture monkeypatched the module copy)
+    real = importlib.util.module_from_spec(spec); sys.modules["sidecar_app_real"] = real; spec.loader.exec_module(real)
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p) != str(SIDECAR)]
+    real.oe = real.no_cookie_client(transport=httpx.MockTransport(handler))
+    assert real.get_session("JSESSIONID=ABC")["loginName"] == "u"
+    real.kill_session("JSESSIONID=ABC", {"csrf": "t"})
+    real.get_session("JSESSIONID=DEF")
+    assert [c for _, _, c in seen] == ["JSESSIONID=ABC", "JSESSIONID=ABC", "JSESSIONID=DEF"]      # never LEAK
+    sys.modules.pop("sidecar_app_real", None)
+
+
+@pytest.fixture()
+def gw_fixation(gw):
+    app, gc, killed = gw
+    oe_srv = ThreadingHTTPServer(("127.0.0.1", 0), FixationOE)
+    threading.Thread(target=oe_srv.serve_forever, daemon=True).start()
+    FixationOE.sessions, FixationOE.seen_cookie, FixationOE.n = {}, [], [0]
+    app.OE = f"http://127.0.0.1:{oe_srv.server_port}"
+    gw_srv = app.Quiet(("127.0.0.1", 0), app.H)
+    threading.Thread(target=gw_srv.serve_forever, daemon=True).start()
+    yield app, gw_srv.server_port, oe_srv.server_port
+    gw_srv.shutdown(); oe_srv.shutdown()
+
+
+def _get(port, path, cookie):
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", path, headers={"Cookie": cookie}); r = c.getresponse(); r.read(); return r.status
+
+
+def test_many_users_log_in_through_the_guard_proxy_without_logging_each_other_out(gw_fixation):
+    app, gw_port, oe_port = gw_fixation
+    cookies = {}
+    for who in ("user_a", "user_b", "user_c", "user_d"):
+        status, hdrs, _ = _login(gw_port, who)
+        assert status == 200
+        cookies[who] = {k.lower(): v for k, v in hdrs.items()}["set-cookie"].split(";")[0]
+    assert all(c == "" for c in FixationOE.seen_cookie)                              # OE never received a JSESSIONID on any login forward
+    for who, ck in cookies.items():
+        assert _get(oe_port, "/api/OpenELIS-Global/session", ck) == 200, who          # every earlier user's session is still valid
+    # negative control: a browser that really carries user_a's session into a login (re-login) DOES invalidate it (the fake OE models fixation protection)
+    c = http.client.HTTPConnection("127.0.0.1", gw_port)
+    c.request("POST", "/api/OpenELIS-Global/ValidateLogin?apiCall=true", body=b"loginName=user_a&password=x", headers={"Content-Type": "application/x-www-form-urlencoded", "Cookie": cookies["user_a"]})
+    c.getresponse().read()
+    assert _get(oe_port, "/api/OpenELIS-Global/session", cookies["user_a"]) == 302
+    assert _get(oe_port, "/api/OpenELIS-Global/session", cookies["user_b"]) == 200

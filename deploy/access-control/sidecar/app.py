@@ -8,7 +8,7 @@
 Identity: the browser's session cookie is exchanged for the user via OE's own /session (cached <=10 s); account state and lab-unit
 assignments come from a read-only DB role (oe_acl_ro).  Everything fails closed (DB/OE error -> 503, not allow).
 """
-import fnmatch, hashlib, hmac, json, os, re, sys, threading, time, urllib.parse, uuid
+import fnmatch, hashlib, http.cookiejar, hmac, json, os, re, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -38,7 +38,29 @@ BACKGROUND = ["/rest/notifications", "/rest/digital-employee/notifications", "/r
 ADMIN_ROLE = "Global Administrator"
 GW_KEY = (E("ACL_GATEWAY_HMAC_KEY", "") or (open(E("ACL_GATEWAY_HMAC_KEY_FILE")).read().strip() if E("ACL_GATEWAY_HMAC_KEY_FILE") and os.path.exists(E("ACL_GATEWAY_HMAC_KEY_FILE")) else "")).encode()
 
-oe = httpx.Client(verify=False, timeout=20.0, follow_redirects=False)
+
+
+class NoCookies(http.cookiejar.CookiePolicy):
+    """Cookie policy that never stores and never returns a cookie.  The `oe` client is SHARED by every user: with a cookie jar, the JSESSIONID that OE returns for
+    one user's /ValidateLogin was replayed on the next user's login forward, and OE's session-fixation protection then invalidated the first user's session
+    (everybody already logged in was logged out whenever someone else logged in).  Cookies are only ever sent explicitly (Cookie header of the original request)."""
+    netscape = True
+    rfc2965 = False
+    hide_cookie2 = False
+
+    def set_ok(self, cookie, request): return False
+    def return_ok(self, cookie, request): return False
+    def domain_return_ok(self, domain, request): return False
+    def path_return_ok(self, path, request): return False
+
+
+def no_cookie_client(**kw):
+    c = httpx.Client(**kw)
+    c.cookies.jar.set_policy(NoCookies())
+    return c
+
+
+oe = no_cookie_client(verify=False, timeout=20.0, follow_redirects=False)
 _lock = threading.Lock()
 _sess_cache, _last_active = {}, {}
 _hmac_key = None

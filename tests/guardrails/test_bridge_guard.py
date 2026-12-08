@@ -79,3 +79,14 @@ def test_suspended_account_refused_before_de_api(bridge):
     st, body = get(bridge, "acl_bad")
     assert st == 403 and body["error"]["code"] == "GUARD_SUSPENDED" and body["error"]["details"]["suspended_until"]
     assert FakeUpstream.hits == []                      # never reached the DE api
+
+
+def test_bridge_http_clients_keep_no_cookie_jar():
+    spec = importlib.util.spec_from_file_location("de_bridge_cookie_probe", ROOT / "deploy" / "trial-full" / "de_bridge.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    import httpx
+    for client in (mod.oe, mod.api):
+        c2 = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, headers={"Set-Cookie": "JSESSIONID=x; Path=/"})))
+        c2.cookies.jar.set_policy(client.cookies.jar._policy)
+        c2.get("http://x.invalid/")
+        assert list(c2.cookies.jar) == []

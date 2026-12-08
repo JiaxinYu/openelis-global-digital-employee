@@ -11,7 +11,7 @@
     bridge → DE api 仍以 BRIDGE_SHARED_SECRET HMAC 簽章（含每請求 nonce，DE 端去重）。
 bridge secret 只從環境變數讀，不輸出。
 """
-import base64, hashlib, hmac, json, os, threading, time, uuid
+import base64, hashlib, hmac, http.cookiejar, json, os, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 
@@ -23,10 +23,23 @@ _gw_seen, _gw_lock = {}, threading.Lock()
 SESSION_URL = os.environ.get("OE_SESSION_URL", "https://oe.openelis.org:8443/api/OpenELIS-Global/session")
 API = os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/")
 PREFIXES = ("/api/OpenELIS-Global/rest/digital-employee", "/rest/digital-employee")
+
+
+class NoCookies(http.cookiejar.CookiePolicy):
+    """Defensive: the shared `oe` client must never keep a cookie jar (cookies are sent explicitly per request; a jar would leak one user's JSESSIONID into another user's call)."""
+    netscape, rfc2965, hide_cookie2 = True, False, False
+    def set_ok(self, cookie, request): return False
+    def return_ok(self, cookie, request): return False
+    def domain_return_ok(self, domain, request): return False
+    def path_return_ok(self, path, request): return False
+
+
 oe = httpx.Client(verify=False, timeout=15.0)
+oe.cookies.jar.set_policy(NoCookies())
 # 一般請求共用連線池；pool timeout 要短：池子滿了就快速回 503，不要讓 chat 卡到 tunnel 先回 504。
 api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0, pool=5.0),
                    limits=httpx.Limits(max_connections=200, max_keepalive_connections=20))
+api.cookies.jar.set_policy(NoCookies())
 # SSE（/notifications/stream）不走共用池：每條串流自己開 client，並有三道上限，避免長連線耗盡連線池
 # （2026-12-08 事故：經 tunnelmole 的 SSE 永遠不會被關閉，累積 100 條把 httpx 預設池占滿 → 所有請求 503/504、Widget 顯示離線）
 #  - SSE_MAX_STREAMS：同時最多幾條串流，超過直接 503（前端會改用 30 秒輪詢）
