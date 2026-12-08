@@ -121,3 +121,8 @@ def test_output_only_categories_and_counts():
     r = scan("MRN: 123456 and MRN: 654321 call 0912-345-678")
     assert set(r) == {"hits", "blocked"} and all(isinstance(v, int) for v in r["hits"].values())
     assert r["hits"]["H"] == 2
+
+
+def test_version_strings_are_not_email():
+    assert "F" not in scan("ast-rules@0.1.0 prompt@3 SYNTH-CLSI-like-2026")["hits"]
+    assert scan("a.b@lab.example.org")["hits"].get("F") == 1

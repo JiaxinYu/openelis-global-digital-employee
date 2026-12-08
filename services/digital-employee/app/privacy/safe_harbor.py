@@ -75,7 +75,7 @@ def _age_over_89(m: "re.Match[str]") -> bool:
 
 
 # F e-mail, N URL, then labelled / synthetic identifiers (so their digits are not re-read as dates/phones)
-_add("F", r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+")
+_add("F", r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")  # TLD must be alphabetic: "rules@0.1.0" is a version
 _add("N", r"\b(?:https?|ftp)://[^\s\"'<>]+|\bwww\.[^\s\"'<>]+|\b[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.(?:com|org|net|edu|gov|io|info|tw)\b(?:/[^\s\"'<>]*)?", _I)
 _add("E", r"(?:\bfax\b|傳真)[^\d+(\n]{0,12}[+(]?\d[\d \-().]{6,}\d", _I)
 _add("H", r"\bSYN-M\d{4,}\b")
