@@ -1,0 +1,40 @@
+# 已知限制（不是偵測器放寬）：這些字串「確實是英文」，但來源不在 zh_TW.json，無法由語系檔修正。
+# 命中者仍會寫進報告（category=known_limitation，附理由），但不計為 FAIL。格式：文字 | 理由
+# 每條放寬都必須有理由；新增前請先確認真的不在 en.json／zh_TW.json 裡。
+Side navigation | 上游硬編碼 aria-label（frontend/src/components/common/GlobalSideBar.jsx:19、layout/Header.jsx:510），僅螢幕閱讀器可見，非 message id
+Breadcrumb | Carbon Breadcrumb 預設 aria-label（上游未傳 i18n），僅螢幕閱讀器可見
+Open | Carbon ComboBox/Dropdown 預設 iconDescription，僅 tooltip／螢幕閱讀器
+Decrement number | Carbon NumberInput 預設 aria-label
+Increment number | Carbon NumberInput 預設 aria-label
+yyyy | Carbon DatePicker 日期格式 placeholder（格式記號，非語句）
+Enter accession number | 上游硬編碼 placeholder（frontend/src/components/genericSample/GenericSampleOrderEdit.jsx:410），產品碼缺 i18n；建議另開 issue 改用 intl.formatMessage
+English | 數位醫檢師 widget 的語言切換鈕 aria-label（語言自稱，widget 自有碼，非 OE messages）
+sidenav.label.environmental.compliance | 英文版同樣外露（線上站實測：en 下 #menu_environmental_compliance 也顯示此 key；zh_TW.json 與 en.json 皆已有此 key）→ 與語系無關的線上站既有問題，原因未確認
+Items per page | Carbon Pagination 預設文字，上游多處未傳 itemsPerPageText 等 i18n 屬性（產品碼，待另開 issue）
+Page of | Carbon Pagination 預設（pageRangeText／pagesRangeText），同上
+page | 同上（Carbon Pagination「Page of N page(s)」）
+pages | 同上
+items | Carbon Pagination itemRangeText 預設，同上
+Previous page | Carbon Pagination backwardText 預設，同上
+Next page | Carbon Pagination forwardText 預設，同上
+Open menu | Carbon OverflowMenu 預設 iconDescription
+data table toolbar | Carbon TableToolbar 預設 aria-label
+Filter table | Carbon TableToolbarSearch 預設 label
+Structured list section | Carbon StructuredList 預設 aria-label
+Current | Carbon ProgressIndicator 螢幕閱讀器輔助文字
+Complete | 同上（ProgressIndicator assistive text）
+Incomplete | 同上（ProgressIndicator assistive text）
+Character limit | Carbon TextArea 計數器輔助文字
+Focus sentinel | Carbon Modal 焦點哨兵（螢幕閱讀器專用）
+danger | Carbon InlineNotification kind 輔助文字
+Close | Carbon Modal 關閉鈕預設 aria-label
+Remove  tab | Carbon Tabs 預設 title
+Press delete to remove  tab | Carbon Tabs 預設 aria-label
+xlsx | 檔案副檔名記號
+Routine | 後端 DB 的優先順序顯示名稱（資料字串；非管理員／gateway 下不隨語系）
+In Progress | 後端狀態顯示名稱（資料字串）
+Sample | 後端資料標籤（資料字串）
+Enter Lab No | 上游硬編碼 placeholder（舊版頁面元件），產品碼缺 i18n
+Type search here... | 上游硬編碼 placeholder，產品碼缺 i18n
+Patient code | 上游硬編碼 placeholder，產品碼缺 i18n
+All Statuses | 後端選項字串（資料字串）

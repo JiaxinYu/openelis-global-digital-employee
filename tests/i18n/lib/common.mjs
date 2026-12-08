@@ -145,6 +145,7 @@ export function findUntranslated(text, extraAllow = new Set()) {
   const t = text.replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+/g, " ").replace(/\{[^}]*\}/g, " ");
   const runs = t.match(/(?:[A-Za-z][A-Za-z'’.-]*[ ]+)*[A-Za-z][A-Za-z'’.-]*/g) || [];
   for (const run of runs) {
+    if (extraAllow.has(run.trim().toLowerCase())) continue;   // 整句允許（如測試帳號顯示名 Admin M）
     const words = run.split(/\s+/).filter((w) => !isAllowedWord(w) && !extraAllow.has(w.toLowerCase()));
     if (words.length >= 2 || (words.length === 1 && /^[A-Za-z][a-z]{3,}$/.test(words[0]))) out.push(run.trim());
   }
@@ -157,6 +158,7 @@ export function findKeyLeaks(text) {
     const s = m[0];
     if (/\.(com|org|net|me|io|html?|js|json|csv|pdf|png|jpg|txt|xml|gov|edu)\b/i.test(s)) continue;
     if (/^\d/.test(s)) continue;
+    if (/^v\d+(\.\d+)+$/.test(s)) continue;   // 放寬（誤報）：版本號 v2.1.0 不是 message id（key 一定含字母段，不會全數字）
     out.push(s);
   }
   return out;
@@ -171,6 +173,6 @@ export function findMojibake(text) {
 export function findSimplified(text) {
   const out = new Set();
   for (const ch of text) if (SIMP.has(ch)) out.add(ch);
-  const terms = FORBIDDEN_TERMS.filter((t) => text.includes(t));
+  const terms = FORBIDDEN_TERMS.filter((t) => text.replaceAll("登錄號", "").includes(t));   // 放寬：「登錄號」是 accession 的台灣標準譯名
   return { chars: [...out], terms };
 }

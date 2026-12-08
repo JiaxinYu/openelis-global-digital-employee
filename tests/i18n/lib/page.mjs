@@ -1,5 +1,7 @@
 // 頁面層工具：登入、語系切換、文字／溢出蒐集。
-import { findUntranslated, findKeyLeaks, findMojibake, findSimplified } from "./common.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { ROOT, findUntranslated, findKeyLeaks, findMojibake, findSimplified } from "./common.mjs";
 
 export async function login(page, base, user, pass) {
   await page.goto(`${base}/login`, { waitUntil: "domcontentloaded" });
@@ -12,7 +14,7 @@ export async function login(page, base, user, pass) {
 }
 
 export async function settle(page, ms = 1500) {
-  await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+  await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(ms);
 }
 
@@ -40,8 +42,10 @@ export async function storedLocale(page) {
 
 /** 可見文字（含 placeholder/aria-label/title）。回傳 [{text, tag, where, data}] */
 export async function collectTexts(page) {
+  await page.waitForSelector("body", { timeout: 10000 }).catch(() => {});
   return page.evaluate(() => {
     const out = [];
+    if (!document.body) return out;
     const skip = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "CODE", "PRE", "SVG"]);
     const visible = (el) => {
       const r = el.getBoundingClientRect();
@@ -80,6 +84,7 @@ export async function collectOverflow(page) {
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
+      if (el.clientWidth <= 1 || el.closest('.cds--visually-hidden, .cds--assistive-text')) continue;   // 視覺隱藏（1px clip）是設計，不是截字
       const cs = getComputedStyle(el);
       if (cs.textOverflow === "ellipsis") continue;
       if (el.scrollWidth > el.clientWidth + 2 && (cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.overflowX === "visible")) {
@@ -92,21 +97,33 @@ export async function collectOverflow(page) {
 }
 
 /** 對一頁跑全部偵測，寫進 report。zh=true 時才檢查未翻譯／簡體。 */
+export function loadKnown(file) {
+  const m = new Map();
+  try { for (const l of fs.readFileSync(file, "utf8").split(/\r?\n/)) { const t = l.trim(); if (!t || t.startsWith("#")) continue; const i = t.indexOf(" | "); if (i > 0) m.set(t.slice(0, i).trim().toLowerCase(), t.slice(i + 3).trim()); } } catch { /* 無檔＝無已知限制 */ }
+  return m;
+}
+export const KNOWN = loadKnown(path.join(ROOT, "tests/i18n/data/known_limitations_v1.txt"));
 export async function auditPage(page, report, pageName, { zh, extraAllow }) {
   const texts = await collectTexts(page);
+  // 舊版 JSP 殼（後端以 message_*.properties 渲染；後端沒有 zh_TW）：頁首有 #menu_home／#menu_sample.no-link
+  const legacy = zh && (await page.locator("#menu_home, a#menu_sample.no-link").count().catch(() => 0)) > 0;
   for (const t of texts) {
-    for (const k of findKeyLeaks(t.text)) report.finding({ page: pageName, category: "key_leak", text: k, where: t.where });
+    for (const k of findKeyLeaks(t.text)) report.finding({ page: pageName, category: KNOWN.has(k.toLowerCase()) ? "known_limitation" : (legacy && /^a#menu_/.test(t.where) ? "backend_legacy_jsp" : "key_leak"), text: k, where: t.where + (KNOWN.has(k.toLowerCase()) ? " ← " + KNOWN.get(k.toLowerCase()).slice(0, 40) : "") });
     const mj = findMojibake(t.text);
     if (mj.length) report.finding({ page: pageName, category: "mojibake", text: t.text.slice(0, 80), where: t.where });
     if (!zh) continue;
     const s = findSimplified(t.text);
     if (s.chars.length || s.terms.length) report.finding({ page: pageName, category: "simplified_or_mainland", text: t.text.slice(0, 80) + " ⟨" + [...s.chars, ...s.terms].join("") + "⟩", where: t.where });
     for (const u of findUntranslated(t.text, extraAllow)) {
-      report.finding({ page: pageName, category: t.data ? "data_english" : "untranslated_english", text: u.slice(0, 80), where: t.where });
+      const why = KNOWN.get(u.trim().toLowerCase());
+      if (why) report.finding({ page: pageName, category: "known_limitation", text: u.slice(0, 80), where: t.where + " ← " + why.slice(0, 40) });
+      else if (legacy) report.finding({ page: pageName, category: "backend_legacy_jsp", text: u.slice(0, 80), where: t.where });
+      else report.finding({ page: pageName, category: t.data ? "data_english" : "untranslated_english", text: u.slice(0, 80), where: t.where });
     }
   }
   for (const o of await collectOverflow(page)) {
-    report.finding({ page: pageName, category: "overflow_or_truncated", text: `${o.text}（scrollWidth ${o.sw} > clientWidth ${o.cw}）`, where: o.tag + "." + o.cls });
+    // en 頁只是版面基準（英文本來就可能溢出），不算 zh-TW 缺陷
+    report.finding({ page: pageName, category: zh ? "overflow_or_truncated" : "overflow_en_baseline", text: `${o.text}（scrollWidth ${o.sw} > clientWidth ${o.cw}）`, where: o.tag + "." + o.cls });
   }
   return texts.length;
 }

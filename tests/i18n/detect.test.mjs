@@ -15,4 +15,8 @@ t("亂碼 Ã©", findMojibake("cafÃ©").length === 1);
 t("簡體字", findSimplified("检测结果").chars.length > 0);
 t("台灣用語無誤報", findSimplified("檢驗結果、病人、檢體編號、臨床").chars.length === 0 && findSimplified("檢驗結果").terms.length === 0);
 t("大陸用語", findSimplified("請登錄用戶").terms.length === 2);
+t("版本號 v2.1.0 不是 key（誤報修正）", findKeyLeaks("v2.1.0").length === 0);
+t("反向：真 key 仍抓得到", findKeyLeaks("sidenav.label.order.enter").length === 1 && findKeyLeaks("v2.label.x").length === 1);
+t("整句允許（Admin M）", findUntranslated("Admin M", new Set(["admin m"])).length === 0 && findUntranslated("Admin M").length === 1);
+t("登錄號不報大陸用語，登錄仍報", findSimplified("GenBank 登錄號").terms.length === 0 && findSimplified("請登錄").terms.length === 1);
 process.exit(bad ? 1 : 0);
