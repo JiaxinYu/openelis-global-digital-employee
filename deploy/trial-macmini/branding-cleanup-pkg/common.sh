@@ -17,10 +17,10 @@ acquire_lock() {
   mkdir -p "$(dirname "$LOCK_DIR")"
   while ! mkdir "$LOCK_DIR" 2>/dev/null; do
     if [ "$waited" -ge "$LOCK_MAX_WAIT_SEC" ]; then
-      echo "取不到部署鎖 $LOCK_DIR（已等 ${waited} 秒；另一個部署可能仍在進行）。未做任何變更。" >&2
+      echo "取不到部署鎖 ${LOCK_DIR}（已等 ${waited} 秒；另一個部署可能仍在進行）。未做任何變更。" >&2
       return 1
     fi
-    echo "部署鎖被占用（$LOCK_DIR），${LOCK_RETRY_SEC} 秒後重試（已等 ${waited}/${LOCK_MAX_WAIT_SEC} 秒）…"
+    echo "部署鎖被占用（${LOCK_DIR}），${LOCK_RETRY_SEC} 秒後重試（已等 ${waited}/${LOCK_MAX_WAIT_SEC} 秒）…"
     sleep "$LOCK_RETRY_SEC"
     waited=$((waited + LOCK_RETRY_SEC))
   done

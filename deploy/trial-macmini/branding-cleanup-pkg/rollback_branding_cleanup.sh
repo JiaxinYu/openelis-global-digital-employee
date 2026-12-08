@@ -26,4 +26,4 @@ find "$BK" -type f ! -name .added_by_branding_cleanup ! -name index.html | while
   cmp -s "$f" "$TARGET/$rel" 2>/dev/null || cp -p "$f" "$TARGET/$rel"
 done
 cat "$BK/index.html" > "$TARGET/index.html"
-echo "已從 $BK 還原 $TARGET（不重啟容器；請強制重新整理瀏覽器）"
+echo "已從 $BK 還原 ${TARGET}（不重啟容器；請強制重新整理瀏覽器）"

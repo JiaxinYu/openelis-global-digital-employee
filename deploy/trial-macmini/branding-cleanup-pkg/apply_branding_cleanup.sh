@@ -26,7 +26,7 @@ cleanup() {
   rc=$?
   [ -n "$TMP" ] && rm -f "$TMP" "$TMP.n"
   if [ "$rc" != 0 ] && [ "$STARTED" = 1 ]; then
-    echo "套用過程失敗（exit $rc）。請執行 ./rollback_branding_cleanup.sh 還原（備份：$BK）" >&2
+    echo "套用過程失敗（exit ${rc}）。請執行 ./rollback_branding_cleanup.sh 還原（備份：${BK}）" >&2
   fi
   release_lock
 }
@@ -78,7 +78,7 @@ need_href=0
 if grep -F 'rel="icon"' "$INDEX" | grep -qF "href=\"$OLD_ICON_HREF\""; then need_href=1; fi
 if grep -F 'rel="apple-touch-icon"' "$INDEX" | grep -qF "href=\"$OLD_ICON_HREF\""; then need_href=1; fi
 if grep -F 'rel="manifest"' "$INDEX" | grep -qF 'href="/manifest.json"'; then need_href=1; fi
-echo "== 待複製 $need_copy 個檔案；待同名覆寫 $need_replace 個（目標不存在而略過 $skip_replace 個）；index.html：待改連結=$need_href、待注入=$need_inject"
+echo "== 待複製 $need_copy 個檔案；待同名覆寫 $need_replace 個（目標不存在而略過 $skip_replace 個）；index.html：待改連結=${need_href}、待注入=$need_inject"
 if [ "$need_copy" = 0 ] && [ "$need_replace" = 0 ] && [ "$need_inject" = 0 ] && [ "$need_href" = 0 ]; then
   echo "already applied（無需變更，未備份）"; exit 0
 fi
@@ -144,7 +144,7 @@ if [ "$need_inject" != 0 ]; then
   mv "$TMP.n" "$TMP"
 fi
 cat "$TMP" > "$INDEX"   # 保留 index.html 的 inode / 權限（bind mount 友善）
-echo "== index.html 已局部修改（icon / apple-touch / manifest 連結、注入 $MARK）"
+echo "== index.html 已局部修改（icon / apple-touch / manifest 連結、注入 ${MARK}）"
 
 # ---- 檢查 ----
 echo "== 檢查"
@@ -174,7 +174,7 @@ grep -q 'id="astai-branding-cleanup-js"' "$INDEX" || { echo "   缺注入 script
 grep -q "href=\"$NEW_MANIFEST_HREF\"" "$INDEX" || { echo "   manifest 連結未改" >&2; fail=1; }
 if grep -F 'rel="icon"' "$INDEX" | grep -qF "$OLD_ICON_HREF"; then echo "   icon 仍指向舊 favicon" >&2; fail=1; fi
 if [ "$fail" != 0 ]; then
-  echo "檢查失敗；請執行 ./rollback_branding_cleanup.sh 還原（備份：$BK）" >&2; exit 4
+  echo "檢查失敗；請執行 ./rollback_branding_cleanup.sh 還原（備份：${BK}）" >&2; exit 4
 fi
 STARTED=0
 echo "完成。請強制重新整理瀏覽器（Cmd+Shift+R）。新圖片與 manifest 皆為新檔名，不受 Cloudflare 舊快取影響；index.html 為 no-cache。"
