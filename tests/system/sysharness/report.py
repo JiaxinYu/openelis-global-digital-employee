@@ -16,13 +16,13 @@ def _cell(s, n=160):
     return mask(str(s), n).replace("|", "\\|").replace("\n", " ")
 
 
-def write_reports(results, out_dir, round_no, meta, cleanup_rows):
+def write_reports(results, out_dir, round_no, meta, cleanup_rows, rating_cleanup=None):
     os.makedirs(out_dir, exist_ok=True)
     jp, mp = os.path.join(out_dir, f"report_round{round_no}.json"), os.path.join(out_dir, f"report_round{round_no}.md")
     for p in (jp, mp):
         if os.path.exists(p):
             raise FileExistsError(f"{p} exists; use a new --round number (reports are never overwritten)")
-    doc = {"meta": meta, "summary": Counter(r.status for r in results), "results": [asdict(r) for r in results], "cleanup": cleanup_rows}
+    doc = {"meta": meta, "summary": Counter(r.status for r in results), "results": [asdict(r) for r in results], "cleanup": cleanup_rows, "cleanup_rating": rating_cleanup or []}
     with open(jp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1, default=dict)
     L = [f"# 系統測試報告 第 {round_no} 輪", "", f"- 目標：{meta['base_url']}", f"- 時間：{meta['started']}（耗時 {meta['seconds']} 秒）", f"- 套件版本：{meta['version']}",
@@ -46,6 +46,13 @@ def write_reports(results, out_dir, round_no, meta, cleanup_rows):
     for row in cleanup_rows:
         L.append(f"| {row['login']} | {row['state']} | {row['count']} | {row['action']} |")
     L.append("")
+    if rating_cleanup is not None:
+        L += ["### 評分狀態清理（G8）", "", "| 帳號 | 時間覆寫 | 清除筆數 | 第二次重設殘留 | 動作 |", "|---|---|---|---|---|"]
+        for row in rating_cleanup:
+            L.append(f"| {row['login']} | {row['clock']} | {row['removed']} | {row['residual']} | {row['action']} |")
+        if not rating_cleanup:
+            L.append("| （本輪未使用評分測試帳號） | - | - | - | - |")
+        L.append("")
     with open(mp, "w", encoding="utf-8") as f:
         f.write("\n".join(L))
     return jp, mp

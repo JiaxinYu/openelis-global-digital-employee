@@ -23,6 +23,7 @@ GROUPS = {
     "G5": "回歸 M1/M2（科別授權、櫃檯、無科別、FHIR/Basic、稽核）",
     "G6": "回歸 M3/M4（DE 受限 view、SQL guard、nonce、oe_audit）",
     "G7": "回歸品牌清理（logo、favicon、launcher 尺寸）",
+    "G8": "每週評分（每週詢問一次、跨週再問、Asia/Taipei 週界、略過、評分、admin 彙總、無 PHI、注入拒存）",
 }
 
 # ------------------------------------------------------------------ masking

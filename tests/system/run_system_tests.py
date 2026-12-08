@@ -18,10 +18,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "guardrails")))
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 from sysharness import core                                             # noqa: E402
-from sysharness import g1_security, g2_hipaa, g3_hallucination, g4_guardrails, g5_g6, g7_branding  # noqa: E402,F401
+from sysharness import g1_security, g2_hipaa, g3_hallucination, g4_guardrails, g5_g6, g7_branding, g8_rating  # noqa: E402,F401
 from sysharness.report import compare, write_reports                    # noqa: E402
 
 
@@ -79,18 +79,25 @@ def main(argv=None):
     ctx = core.Ctx(a.base_url, creds, demo, a.round, a.out, not a.insecure, os.path.abspath(os.path.join(HERE, "..", "..")), opts)
     started = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     t0 = time.time()
-    rows, results = [], []
+    rows, results, rating_rows = [], [], []
     try:
         results = core.run_cases(ctx, a.only, a.skip_groups)
     finally:
         rows = cleanup(ctx, print)
+        try:
+            rating_rows = g8_rating.cleanup_rating(ctx)
+        except Exception as e:                                             # noqa: BLE001  (never hides the test results)
+            print("警告：評分清理失敗：", type(e).__name__)
     meta = {"base_url": a.base_url, "round": a.round, "started": started, "seconds": int(time.time() - t0), "version": VERSION}
-    jp, mp = write_reports(results, a.out, a.round, meta, rows)
+    jp, mp = write_reports(results, a.out, a.round, meta, rows, rating_rows)
     c = {s: sum(1 for r in results if r.status == s) for s in ("PASS", "FAIL", "SKIP")}
     print(f"\nPASS {c['PASS']} FAIL {c['FAIL']} SKIP {c['SKIP']}\n報告：{jp}\n      {mp}")
     dirty = [r for r in rows if r["state"] not in ("未停權",) or r["count"] not in (0, "0")]
     if dirty:
         print("警告：清理確認有未歸零帳號：", [r["login"] for r in dirty])
+    rdirty = [r["login"] for r in rating_rows if r["clock"] != "已清除" or r["residual"] != 0]
+    if rdirty:
+        print("警告：評分清理確認有殘留：", rdirty)
     return 1 if c["FAIL"] else 0
 
 
