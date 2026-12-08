@@ -1,0 +1,99 @@
+    <!-- astai-branding-cleanup:begin (apply_branding_cleanup.sh 注入；勿手改，rollback 會還原) -->
+    <style id="astai-branding-cleanup-css">
+      /* 數位醫檢師 launcher 放大一倍（56→112）；選擇器只作用在 widget 內 */
+      .de-widget-root .de-launcher-fab { width: 112px; height: 112px; vertical-align: top; }
+      .de-widget-root .de-launcher-fab > svg { width: 44px; height: 44px; }
+      .de-widget-root .de-launcher-fab .de-unread-badge { top: -8px; right: -8px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 14px; font-size: 13px; line-height: 24px; }
+      /* 面板底端 = 24 + 112 + 12 = 148px，避免被放大後的 launcher 蓋住 */
+      .de-widget-root .de-panel { bottom: 148px; max-height: calc(100vh - 168px); }
+    </style>
+    <script id="astai-branding-cleanup-js">
+      (function () {
+        var BLANK = "/images/astai-favicon-blank-v1.png";
+        var TOUCH = "/images/astai-apple-touch-blank-v1.png";
+        var HDR = "/images/astai-header-logo-v1.png";
+        var LOGIN = "/images/astai-login-logo-v1.png";
+        var OE_ICON = /(^|\/)(favicon-16x16\.png|favicon\.ico)$/i;
+        var OE_LOGO = /(^|\/)openelis_logo[^\/]*\.png$/i;
+        var HDR_SEL = "#header-logo img, img.logo";
+        var LOGIN_SEL = 'img[alt="fullsize logo"]';
+        function path(u) { return String(u || "").split("#")[0].split("?")[0]; }
+
+        // 0) 最早一層：在 prototype 攔截 <img> 的 src 寫入（img.src = … 與 setAttribute("src", …)），值指到 openelis_logo*.png 就直接
+        //    換成 astai 新檔名 → 瀏覽器根本不會對 openelis_logo 發請求，也不會閃現。_full 版 → 登入頁 logo；其餘 → header logo。
+        //    （SPA 內沒有其他元件使用這兩個檔；後端 jsp 頁面不經過這份 index.html。）
+        function mapSrc(v) {
+          if (typeof v !== "string" || !OE_LOGO.test(path(v))) return v;
+          return /openelis_logo_full/i.test(path(v)) ? LOGIN : HDR;
+        }
+        try {
+          var d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+          if (d && d.set) Object.defineProperty(HTMLImageElement.prototype, "src", { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { d.set.call(this, mapSrc(v)); } });
+          var origSet = Element.prototype.setAttribute;
+          Element.prototype.setAttribute = function (n, v) {
+            if (this.nodeName === "IMG" && typeof n === "string" && n.toLowerCase() === "src") v = mapSrc(v);
+            return origSet.call(this, n, v);
+          };
+        } catch (e) { /* 攔截失敗時仍有下面的 MutationObserver / error 保險 */ }
+
+        // 1) favicon：只換 OpenELIS 的 favicon（apple-touch-icon 的 rel 也含 icon）；其他自訂 favicon 不動
+        function fixLink(l) {
+          var rel = (l.getAttribute("rel") || "").toLowerCase();
+          if (rel.indexOf("icon") < 0) return;
+          if (!OE_ICON.test(path(l.getAttribute("href")))) return;
+          var t = rel.indexOf("apple-touch-icon") >= 0 ? TOUCH : BLANK;
+          if (l.getAttribute("href") !== t) l.setAttribute("href", t);
+        }
+        function sweepIcons(root) {
+          var ls = (root || document).querySelectorAll('link[rel*="icon"]');
+          for (var i = 0; i < ls.length; i++) fixLink(ls[i]);
+        }
+        sweepIcons(document);
+        new MutationObserver(function (ms) {
+          for (var i = 0; i < ms.length; i++) {
+            var m = ms[i];
+            if (m.type === "attributes" && m.target.nodeName === "LINK") fixLink(m.target);
+            for (var j = 0; j < m.addedNodes.length; j++) {
+              var n = m.addedNodes[j];
+              if (n.nodeName === "LINK") fixLink(n);
+            }
+          }
+        }).observe(document.head || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "rel"] });
+
+        // 2) header / 登入頁 logo：src 指到 OpenELIS 圖時換成靜態 astai 圖（branding API 成功載入的圖不動）
+        function fixImg(img, target) {
+          var s = img.getAttribute("src");
+          if (s && OE_LOGO.test(path(s)) && s !== target) img.setAttribute("src", target);
+        }
+        function sweepImgs(root) {
+          var i, a;
+          a = root.querySelectorAll(HDR_SEL); for (i = 0; i < a.length; i++) fixImg(a[i], HDR);
+          a = root.querySelectorAll(LOGIN_SEL); for (i = 0; i < a.length; i++) fixImg(a[i], LOGIN);
+        }
+        function checkNode(n) {
+          if (n.nodeType !== 1) return;
+          if (n.nodeName === "IMG") {
+            if (n.matches(HDR_SEL)) fixImg(n, HDR);
+            if (n.matches(LOGIN_SEL)) fixImg(n, LOGIN);
+          } else if (n.querySelectorAll) sweepImgs(n);
+        }
+        new MutationObserver(function (ms) {
+          for (var i = 0; i < ms.length; i++) {
+            var m = ms[i];
+            if (m.type === "attributes") checkNode(m.target);
+            for (var j = 0; j < m.addedNodes.length; j++) checkNode(m.addedNodes[j]);
+          }
+        }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+        document.addEventListener("DOMContentLoaded", function () { sweepImgs(document); });
+        // 保險：header logo 的 branding 請求被擋（403）時，在 React 的 onError 之前先換成 astai 圖
+        document.addEventListener("error", function (e) {
+          var t = e.target;
+          if (!t || t.nodeName !== "IMG") return;
+          var s = t.getAttribute("src") || "";
+          if (s === HDR || s === LOGIN) return;
+          if (t.matches(HDR_SEL) && (OE_LOGO.test(path(s)) || s.indexOf("site-branding/logo/header") >= 0)) t.setAttribute("src", HDR);
+          else if (t.matches(LOGIN_SEL) && (OE_LOGO.test(path(s)) || s.indexOf("site-branding/logo/login") >= 0)) t.setAttribute("src", LOGIN);
+        }, true);
+      })();
+    </script>
+    <!-- astai-branding-cleanup:end -->
