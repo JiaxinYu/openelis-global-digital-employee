@@ -92,6 +92,19 @@ _CRIT_VALUES = ", ".join(
 )
 
 
+# User-visible text when a free-form query is refused.  Deliberately free of internal mechanism (no "SQL", no table names); error code and HTTP status are unchanged.
+FREE_QUERY_UNAVAILABLE_EN = (
+    "This kind of lookup is not available: the assistant has no built-in query method for it. It will not guess or make up any values. "
+    "Please give a specimen/accession number, patient ID or test name so a built-in query can be used. "
+    "If you are sure the data exists but it cannot be found, please contact your administrator."
+)
+FREE_QUERY_UNAVAILABLE_ZH = (
+    "目前沒有提供這項查詢所需的查詢方式，因此助理不會推測或編造任何數值。"
+    "請提供檢體編號、病人編號或檢驗項目，改用內建查詢；"
+    "若確定資料存在卻查不到，請聯絡管理員。"
+)
+
+
 class AnalyticsEngine:
     """Two-layer clinical analytics engine: Semantic Templates + AST-Guarded Read-Only SQL."""
 
@@ -122,8 +135,8 @@ class AnalyticsEngine:
             raise AgentError(
                 code="FREE_SQL_DISABLED",
                 status_code=403,
-                message="Free-form SQL is disabled on this deployment (DE_ALLOW_FREE_SQL=false). Use the built-in analytics templates.",
-                localized_message="此環境已停用自由 SQL 查詢，請改用內建分析模板。",
+                message=FREE_QUERY_UNAVAILABLE_EN,
+                localized_message=FREE_QUERY_UNAVAILABLE_ZH,
             )
         if not user_ctx.can_run_analytics():
             raise AgentError(
