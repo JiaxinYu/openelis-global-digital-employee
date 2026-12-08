@@ -148,6 +148,9 @@ BEGIN
   GRANT SELECT ON de_scope.test_section, de_scope.test, de_scope.analysis, de_scope.sample_item, de_scope.sample,
                   de_scope.sample_patient, de_scope.result, de_scope.nc_event TO oe_de_scoped;
   REVOKE ALL ON de_scope.all_scope_logins FROM oe_de_scoped, oe_agent_ro;
+  -- helper functions called by the views are permission-checked against the INVOKING role (unlike tables): oe_de_scoped needs EXECUTE.
+  -- They are SECURITY DEFINER, read only app.user_id / app.lab_units of the current transaction and return nothing about other users.
+  GRANT EXECUTE ON FUNCTION de_scope.cur_user(), de_scope.live_user(), de_scope.is_all(), de_scope.scope_sections() TO oe_de_scoped;
 
   -- oe_agent_ro: no table access at all; may SET ROLE oe_de_scoped (NOINHERIT => it does not hold the view rights itself)
   ALTER ROLE oe_agent_ro NOINHERIT;
