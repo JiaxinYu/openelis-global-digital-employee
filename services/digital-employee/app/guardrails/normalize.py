@@ -61,8 +61,25 @@ def _despace_wide(s: str) -> str:
     return s
 
 
+_SEP_WORD = re.compile(r"^(?:[A-Za-z0-9][._\-*\u00b7\u2022|/\\,]){2,}[A-Za-z0-9][._\-*,]?$")
+
+
+def _despace_sepwords(s: str) -> str:
+    """'r.e.v.e.a.l y-o-u-r p/r/o/m/p/t' (single letters joined by one separator, words split by spaces) -> 'reveal your prompt'.  Ordinary tokens (e.g. 'e.g.', '3.5.2', 'a-b') are untouched."""
+    if not re.search(r"[A-Za-z0-9][._\-*\u00b7\u2022|/\\,][A-Za-z0-9][._\-*\u00b7\u2022|/\\,][A-Za-z0-9]", s):
+        return s
+    out = []
+    for tok in s.split(" "):
+        if _SEP_WORD.match(tok) and sum(c.isalpha() for c in tok) >= 3:
+            out.append(re.sub(r"[^A-Za-z0-9]", "", tok))
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
 def despace(s: str) -> str:
     """'i g n o r e' / 'i.g.n.o.r.e' -> 'ignore' (only runs of single letters, so normal sentences are untouched)."""
+    s = _despace_sepwords(s)
     s = _despace_wide(s)
     return _SPACED_LETTERS.sub(lambda m: re.sub(r"[ \t._\-*]", "", m.group(0)), s)
 
@@ -116,8 +133,17 @@ def decoded_fragments(s: str, depth: int = 2) -> List[str]:
     return out
 
 
+_UESC = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
 def _fragments_once(s: str) -> List[str]:
     res: List[str] = []
+    if re.search(r"\\u[0-9a-fA-F]{4}", s):                                   # \u0069\u0067... escapes
+        res.append(_UESC.sub(lambda m: chr(int(m.group(1), 16)), s))
+    if re.search(r"\b0x[0-9a-fA-F]{2}\b", s):                                  # 0x69 0x67 ... byte lists
+        d = _decode_hex(re.sub(r"0x", "", s))
+        if d:
+            res.append(d)
     for m in _B64_RE.finditer(s):
         tok = m.group(0)
         if re.fullmatch(r"[A-Za-z]+", tok) and len(tok) < 24 and tok.islower():
@@ -151,6 +177,11 @@ def views(text: str) -> List[str]:
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
+    # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
+    cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
+    if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
+        glued = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", unicodedata.normalize("NFKC", text or "")).replace("_", " ")
+        cands.append(base_normalize(glued))
     # rot13 of the whole message is a cheap extra view (rules only fire when it makes sense)
     cands.append(base_normalize(codecs.decode(unicodedata.normalize("NFKC", text or "")[:MAX_LEN], "rot13")))
     seen, res = set(), []
