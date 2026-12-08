@@ -309,6 +309,39 @@ def sid_of(cookie):
     return hashlib.sha256((m.group(1) if m else cookie or "").encode()).hexdigest()
 
 
+LOGIN_PATH = "/ValidateLogin"
+
+
+def login_name_from_body(content_type, body_bytes):
+    """loginName of a POST /ValidateLogin request (form-urlencoded or JSON; the OE login form field is 'loginName'); '' when absent.  Never logs the body (it carries the password)."""
+    try:
+        ct = (content_type or "").lower()
+        if "json" in ct:
+            j = json.loads(body_bytes or b"{}")
+            v = j.get("loginName") or j.get("username") or j.get("login") if isinstance(j, dict) else ""
+        else:
+            qs = urllib.parse.parse_qs((body_bytes or b"").decode("utf-8", "replace"), keep_blank_values=True)
+            v = (qs.get("loginName") or qs.get("username") or qs.get("login") or [""])[0]
+        return str(v or "").strip()[:128]
+    except Exception:
+        return ""
+
+
+def decide_login(method, raw_uri, login):
+    """Pre-authentication check for the OE login endpoint: a login name that is suspended (matched ignoring case) is refused with 403 + recovery time BEFORE OE
+    validates the password.  Returns a Decision to deny, or None to let OE handle the request.  Lookup failure -> fail-open unless GUARD_FAIL_MODE=closed (guard_client)."""
+    if method != "POST" or not login:
+        return None
+    path = normalize(raw_uri.partition("?")[0])
+    if path is None or not path.startswith(API) or path[len(API):] != LOGIN_PATH:
+        return None
+    gst = guard_client.check(login.lower())
+    if gst and gst.get("suspended"):
+        return Decision(False, 403, "guard_suspended", ident=dict(login=login), roles=set(),
+                        ctx=dict(until=gst.get("suspended_until"), strike_count=gst.get("strike_count"), remaining=gst.get("remaining_seconds")))
+    return None
+
+
 def decide(method, raw_uri, headers, body=None):
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
@@ -597,7 +630,9 @@ class H(BaseHTTPRequestHandler):
                 try: body_json = json.loads(body_bytes)
                 except ValueError: body_json = None
         try:
-            d = decide(method, raw_uri or "", hdrs, body_json)
+            d = decide_login(method, raw_uri or "", login_name_from_body(self.headers.get("Content-Type"), body_bytes)) if not auth_mode and method == "POST" else None
+            if d is None:
+                d = decide(method, raw_uri or "", hdrs, body_json)
         except Exception as e:   # fail closed
             print("decide error:", type(e).__name__, str(e)[:200], file=sys.stderr)
             return self._send(503, b'{"error":"gateway_unavailable"}', [("X-ACL-Reason", "gateway_error")])

@@ -37,7 +37,7 @@ location ~* /fhir {
 }
 
 # Guard proxy: requests whose decision needs the JSON body / must filter the JSON response (patient search, results, validation, reports ...)
-location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|LogbookResults|AccessionValidation|AccessionValidationRange|ResultValidation|results-entry|SampleEdit|GenericSampleOrder|sample-acceptance-checklist|ReportPrint)(/.*)?|ReportPrint)$ {
+location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|LogbookResults|AccessionValidation|AccessionValidationRange|ResultValidation|results-entry|SampleEdit|GenericSampleOrder|sample-acceptance-checklist|ReportPrint)(/.*)?|ReportPrint|ValidateLogin)$ {
     set $acl_up http://access-gateway:8080;
     proxy_pass $acl_up;
     proxy_http_version 1.1;

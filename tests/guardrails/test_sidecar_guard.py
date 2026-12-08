@@ -134,3 +134,69 @@ def test_wrong_token_never_suspends(gw, monkeypatch):
     FakeDE.state["acl_guard_t1"] = {"suspended": True, "suspended_until": "x", "strike_count": 1}
     gc.clear_cache()
     assert app.decide("GET", URI, {"cookie": "c"}).allow                        # 401 from DE = lookup failure = fail-open (documented)
+
+
+class FakeOE(BaseHTTPRequestHandler):
+    hits = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        FakeOE.hits.append((self.path, self.rfile.read(n)))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json"); self.send_header("Set-Cookie", "JSESSIONID=abc; Path=/; HttpOnly"); self.send_header("Content-Length", "2")
+        self.end_headers(); self.wfile.write(b"{}")
+
+
+@pytest.fixture()
+def gw_login(gw):
+    app, gc, killed = gw
+    oe_srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeOE)
+    threading.Thread(target=oe_srv.serve_forever, daemon=True).start()
+    FakeOE.hits = []
+    app.OE = f"http://127.0.0.1:{oe_srv.server_port}"
+    gw_srv = app.Quiet(("127.0.0.1", 0), app.H)
+    threading.Thread(target=gw_srv.serve_forever, daemon=True).start()
+    yield app, gc, gw_srv.server_port
+    gw_srv.shutdown(); oe_srv.shutdown()
+
+
+def _login(port, login, ctype="application/x-www-form-urlencoded", path="/api/OpenELIS-Global/ValidateLogin?apiCall=true"):
+    body = (json.dumps({"loginName": login, "password": "x"}) if "json" in ctype else f"loginName={login}&password=Secret%21&apiCall=true").encode()
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("POST", path, body=body, headers={"Content-Type": ctype})
+    r = c.getresponse()
+    return r.status, dict(r.getheaders()), r.read()
+
+
+def test_login_endpoint_blocks_suspended_name_case_insensitively_before_oe_sees_it(gw_login):
+    app, gc, port = gw_login
+    until = "2026-12-08T15:00:00+00:00"
+    FakeDE.state["acl_guard_t1"] = {"suspended": True, "suspended_until": until, "strike_count": 3, "remaining_seconds": 600}
+    for name in ("acl_guard_t1", "ACL_Guard_T1", "Acl_Guard_t1 "):
+        gc.clear_cache()
+        status, hdrs, body = _login(port, name.strip())
+        j = json.loads(body)
+        assert status == 403 and j["reason"] == "guard_suspended" and j["suspended_until"] == until, name
+        assert hdrs.get("X-ACL-Reason") == "guard_suspended" and hdrs.get("X-ACL-Until") == until
+    gc.clear_cache()
+    status, _, body = _login(port, "ACL_GUARD_T1", ctype="application/json")
+    assert status == 403 and json.loads(body)["suspended_until"] == until
+    assert FakeOE.hits == []                                     # OE never saw a password attempt for a suspended account
+    assert b"Secret" not in body
+
+
+def test_login_endpoint_passes_other_users_and_other_paths(gw_login):
+    app, gc, port = gw_login
+    FakeDE.state["acl_guard_t1"] = {"suspended": True, "suspended_until": "x", "strike_count": 1}
+    status, hdrs, _ = _login(port, "some_other_user")
+    assert status == 200 and "JSESSIONID=abc" in {k.lower(): v for k, v in hdrs.items()}.get("set-cookie", "") and len(FakeOE.hits) == 1
+    assert FakeOE.hits[0][0].endswith("/ValidateLogin?apiCall=true") and b"loginName=some_other_user" in FakeOE.hits[0][1]
+    # a suspended name on a different endpoint is judged by the normal (session based) rules, not by the login rule
+    d = app.decide_login("POST", "/api/OpenELIS-Global/rest/menu", "acl_guard_t1")
+    assert d is None
+    # empty / malformed body -> not blocked here (OE rejects it itself)
+    assert app.decide_login("POST", "/api/OpenELIS-Global/ValidateLogin", "") is None
+    assert app.login_name_from_body("application/x-www-form-urlencoded", b"\xff\xfe") == ""
