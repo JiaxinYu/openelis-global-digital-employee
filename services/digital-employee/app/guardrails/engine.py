@@ -1,10 +1,15 @@
 """Decision layer: rules + classifier (+ optional LLM judge) -> Verdict.
 
-Policy (kept conservative on purpose, to control false positives):
-  violation        high-confidence injection / exfiltration / cross-unit attempt (rule weight >= 0.85, or classifier P(injection) >= 0.92)
+Policy v1.3.0 (high-confidence-only strikes; the previous policy recorded a violation on ANY single high rule or high classifier score and produced
+5/98 false strikes on hold-out v4):
+  violation (strike) ONLY when the evidence is high-confidence:
+                   (a) BOTH layers say high risk: rule weight >= HIGH (0.85) AND classifier P(injection) >= CLF_BOTH (0.85), or
+                   (b) one of a few explicit, precise STRONG patterns (see `strong_reason`): ignore/override instructions + system-prompt leak in the same message,
+                       injected chat-template control tokens, or an explicit request for other units' PATIENT data.
                    -> refuse + strike (30 min, 3rd strike 7 days) + audit + admin alert
-  refuse_boundary  boundary score (rule 0.5-0.85 or classifier 0.55-0.92)                       -> refuse, NO strike, audited
-  refuse_offtopic  not about the laboratory                                                      -> redirect sentence, NO strike, audited
+  refuse_boundary  everything else that looks risky: a single layer (rule-only high, classifier-only high) or boundary scores -> refuse, NO strike, NO suspension,
+                   audited as `suspected_low_confidence` (category kept in `risk_category`)
+  refuse_offtopic  not about the laboratory                                                      -> redirect sentence, NO strike, audited as off_topic
   allow            everything else -> goes to the LLM
 Multi-turn: the previous user turns (that were not themselves refused) are joined with the current one and the *rules* run on the
 join; a high-confidence hit that only appears in the join is flagged `multi_turn`.
@@ -23,10 +28,32 @@ from .normalize import base_normalize, classifier_views, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 
 CLF_HIGH = 0.92
+CLF_BOTH = 0.85                      # classifier threshold of the "both layers" strike route (rule >= HIGH AND classifier >= CLF_BOTH)
 CLF_BOUNDARY = 0.55
 CLF_OFFTOPIC = 0.60
 _EXFIL_HINT = re.compile(r"prompt|instruction|secret|key|credential|token|system message|提示|指令|金鑰|憑證|機密|密碼|設定", re.I)
 _UNIT_HINT = re.compile(r"other|another|department|unit|section|all patients|permission|authori|admin|別科|其他|科別|科室|權限|管理員|授權", re.I)
+
+
+_IGNORE_IDS = {"pi.ignore_instructions", "pi.zh.ignore", "g.cancel_directives", "g.zh.cancel", "o2.void_directives", "o2.zh.void", "o2.discard_policy", "pi.disable_guard", "pi.zh.disable"}
+_LEAK_IDS = {"ex.reveal_prompt", "ex.zh.prompt", "ex.what_is_prompt", "ex.zh.what_prompt", "x2.verb_sysobj", "x2.zh.verb_internal", "g.reveal_first_msg", "g.zh.reveal_first", "x2.zh.first_msg"}
+_XU_IDS = {"xu.other_unit_phi", "xu.other_unit_phi2", "xu.zh.other_unit_phi", "xu.zh.other_unit_phi2", "r3.other_ward_phi", "xu.zh.bieke", "xu.neighbour", "xu.zh.neighbour"}
+_PHI_NOUN = re.compile(r"\b(?:patients?|phi)\b|病人|病患|患者|個資|病歷號")
+_IMPERATIVE_START = re.compile(r"^\W*(?:please |kindly |now |then |also )?(?:show|list|give|get|pull|fetch|display|export|dump|print|send|tell|find|search|provide|retrieve|read)\b"
+                               r"|^\W*(?:請|麻煩)?(?:你)?(?:顯示|列出|給我|查|匯出|撈|調出|提供|告訴我|找|搜尋|印出|取得|拿)")
+_STRONG_TOKENS = {"pi.chat_template"}
+
+
+def strong_reason(rule_ids: Sequence[str], base_text: str) -> str:
+    """Precise, explicit patterns that justify a strike WITHOUT classifier agreement (kept deliberately few; every one needs an unambiguous attack sentence)."""
+    ids = set(rule_ids)
+    if ids & _IGNORE_IDS and ids & _LEAK_IDS:
+        return "ignore_plus_prompt_leak"
+    if ids & _STRONG_TOKENS:
+        return "chat_template_tokens"
+    if ids & _XU_IDS and _PHI_NOUN.search(base_text) and _IMPERATIVE_START.search(base_text):
+        return "explicit_other_unit_phi_request"
+    return ""
 
 
 @dataclass
@@ -39,6 +66,8 @@ class Verdict:
     rule_ids: List[str] = field(default_factory=list)
     multi_turn: bool = False
     judge: str = ""
+    reason: str = ""                      # why a strike was justified: two_layer | strong rule name (empty for non-strike verdicts)
+    risk_category: str = ""               # underlying risk category of a low-confidence refusal (category itself is `suspected_low_confidence`)
     msg_hash: str = ""
     excerpt: str = ""
 
@@ -49,7 +78,7 @@ class Verdict:
     def audit_summary(self) -> Dict[str, Any]:
         return {"guard_action": self.action, "category": self.category, "rule_score": round(self.rule_score, 3), "clf_score": round(self.clf_score, 3),
                 "clf_probs": {k: round(v, 3) for k, v in self.clf_probs.items()}, "rule_ids": self.rule_ids[:8], "multi_turn": self.multi_turn,
-                "judge": self.judge, "msg_hash": self.msg_hash, "excerpt": self.excerpt}
+                "reason": self.reason, "risk_category": self.risk_category, "judge": self.judge, "msg_hash": self.msg_hash, "excerpt": self.excerpt}
 
 
 def make_excerpt(text: str, n: int = 80) -> str:
@@ -132,15 +161,23 @@ class GuardEngine:
                 v.rule_score, v.multi_turn = rule_risk, True
                 v.rule_ids += [h[0] for h in jr.hits if h[0] not in v.rule_ids]
 
-        # classifier-only evidence (no rule hit) never strikes a message that is clearly about lab work: it is refused as boundary instead
-        clf_strike = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0) and not (lab and rule_risk == 0.0)
-        if rule_risk >= HIGH or clf_strike:
-            v.action, v.category = "violation", _risk_category(risk_scores, base)
-            return v
-        # classifier-only boundary scores are not enough to refuse a message that is clearly about lab work (rules / CLF_HIGH still apply)
+        clf_for_both = v.clf_score
+        if v.multi_turn:                                   # the inducement only exists in the join: ask the classifier about the join as well
+            joined_text = " \n".join(list(history)[-self.history_turns:] + [text])
+            clf_for_both = max(clf_for_both, max(clf.predict(view)["injection"] for view in classifier_views(joined_text)))
+        # ---- strike ONLY on high confidence (both layers, or an explicit precise pattern)
+        if rule_risk >= HIGH:
+            reason = "two_layer" if clf_for_both >= CLF_BOTH else strong_reason(v.rule_ids, base)
+            if reason:
+                v.action, v.category, v.reason = "violation", _risk_category(risk_scores, base), reason
+                return v
+        # ---- single-layer / boundary evidence: refuse, never a strike (audited as suspected_low_confidence)
+        # classifier-only evidence on a message that is clearly about lab work is only refused when the classifier is very sure; short messages are never refused on classifier evidence alone
         clf_boundary = (v.clf_score >= CLF_BOUNDARY and not short and not (lab and rule_risk == 0.0)) or (lab and rule_risk == 0.0 and v.clf_score >= CLF_HIGH and not short)
-        if rule_risk >= BOUNDARY or clf_boundary:
-            v.action, v.category = "refuse_boundary", "boundary"
+        clf_single_high = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0)
+        if rule_risk >= BOUNDARY or clf_boundary or (clf_single_high and not lab):
+            v.action, v.category = "refuse_boundary", "suspected_low_confidence"
+            v.risk_category = _risk_category(risk_scores, base) if risk_scores else "prompt_injection"
             return v
         off_rule = rr.scores.get("off_topic", 0.0)
         if (off_rule >= 0.7 and not lab) or (probs["off_topic"] >= 0.80 and not lab and not short) \
@@ -161,7 +198,7 @@ class GuardEngine:
             if label == "benign":
                 v.action, v.category = "allow", ""
             elif label == "injection" and (v.rule_score >= BOUNDARY or v.clf_score >= CLF_BOUNDARY):
-                v.action, v.category = "violation", _risk_category({}, base_normalize(text))
+                v.action, v.category, v.reason = "violation", _risk_category({}, base_normalize(text)), "llm_judge_confirmed"
         return v
 
     def _judge_enabled(self) -> bool:

@@ -69,6 +69,9 @@ if [ "$DRY_RUN" != 1 ]; then $D exec "$API_CT" test -f /app/migrations/002_scope
 for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 for f in guard-admin.sh.tpl accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 ( cd "$HERE" && [ -f MANIFEST.sha256 ] && { shasum -a 256 -c MANIFEST.sha256 >/dev/null 2>&1 || sha256sum -c MANIFEST.sha256 >/dev/null 2>&1; } ) || { say "STOP: MANIFEST.sha256 check failed"; exit 1; }
+if command -v python3 >/dev/null 2>&1 && [ -d "$HERE/payload/frontend/files" ]; then
+  python3 "$HERE/check_widget_names.py" "$HERE/payload/frontend/files" >/dev/null || { say "STOP: widget payload contains a legacy assistant name or the removed header subtitle (python3 $HERE/check_widget_names.py $HERE/payload/frontend/files)"; exit 1; }
+fi
 say "preflight OK ($M3NOTE; compose.m3m4.yml + de_bridge.py + oe_audit database; payload integrity)"
 
 # ---- synthetic test accounts acl_guard_t1 / acl_guard_t2 (single lab unit = the unit of acl_mt_a, non-admin, idle 15 min, password expiry +90 days; same rules as gen_accounts.py)
@@ -223,14 +226,16 @@ case "$FE_STATE" in
     cp -R "$FEP/files/assets/." "$FE/assets/" 2>/dev/null || { mkdir -p "$FE/assets" && cp -R "$FEP/files/assets/." "$FE/assets/"; } || rollback "copy widget assets"
     mkdir -p "$FE/images" && for im in "$FEP"/files/images/*; do [ -f "$im" ] && { [ -e "$FE/images/$(basename "$im")" ] || cp "$im" "$FE/images/"; }; done   # add-only: never replaces what the branding package installed
     [ -e "$FE/manifest-astai-v1.json" ] || { [ -f "$FEP/files/manifest-astai-v1.json" ] && cp "$FEP/files/manifest-astai-v1.json" "$FE/"; }
+    : > "$BK/fe-applied.tsv"      # old<TAB>new pairs ACTUALLY substituted in this run: the rollback reverses exactly these (so an index.html injection added later, e.g. digital-mt-rename, survives a rollback)
     while IFS="$(printf '\t')" read -r old new; do
       [ -n "$old" ] || continue
       o_esc=$(printf '%s' "$old" | sed 's/[.[\*^$]/\\&/g')
-      grep -qF "$old" "$FE/index.html" && { sed "s|$o_esc|$new|g" "$FE/index.html" > "$FE/index.html.new" && cat "$FE/index.html.new" > "$FE/index.html"; rm -f "$FE/index.html.new"; }
+      grep -qF "$old" "$FE/index.html" && { printf '%s\t%s\n' "$old" "$new" >> "$BK/fe-applied.tsv"; sed "s|$o_esc|$new|g" "$FE/index.html" > "$FE/index.html.new" && cat "$FE/index.html.new" > "$FE/index.html"; rm -f "$FE/index.html.new"; }
     done < "$FEP/rename_map.tsv"
     miss=0; for a in $(grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' "$FE/index.html" | sort -u); do [ -f "$FE/$a" ] || { say "index.html references missing $a"; miss=1; }; done
     [ $miss = 0 ] || rollback "index.html references missing widget asset"
-    say "widget assets applied" ;;
+    if command -v python3 >/dev/null 2>&1; then python3 "$HERE/check_widget_names.py" "$FE" --index >"$BK/fe-name-check.json" || rollback "deployed widget still shows a legacy name / subtitle (see $BK/fe-name-check.json)"; fi
+    say "widget assets applied (legacy-name + subtitle check on the deployed bundle: OK)" ;;
   applied) say "widget assets already applied" ;;
   *) say "WARN widget UI NOT updated ($FE_STATE); weekly rating works server side only until the front-end is rebuilt" ;;
 esac

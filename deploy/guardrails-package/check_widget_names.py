@@ -17,7 +17,7 @@ LEGACY = ["Digital Employee", "數位員工", "Digital Lab Technologist", "OpenE
 LEGACY_RE = re.compile("|".join(re.escape(x) for x in LEGACY), re.I)
 REQUIRED = ["數位醫檢師", "Digital MT"]
 EXT = (".js", ".css", ".html", ".json")
-REF = re.compile(r"[A-Za-z0-9_.\-]+\.(?:js|css)")
+REF = re.compile(r"(?<![A-Za-z0-9_.\-])[A-Za-z0-9_.\-]{3,160}\.(?:js|css)\b")
 
 
 def read(p):
@@ -25,6 +25,14 @@ def read(p):
         return open(p, encoding="utf-8", errors="replace").read()
     except OSError:
         return ""
+
+
+# The digital-mt-rename package injects a runtime script into index.html that NAMES the old strings in order to replace them (regexes / comments).  That block is
+# data for the replacer, not something a user sees, so it is excluded from the scan (and listed in the result).
+INJECT = re.compile(r"<!--\s*astai-digital-mt-rename:begin.*?astai-digital-mt-rename:end\s*-->", re.S)
+
+
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
 def closure(root):
@@ -55,15 +63,19 @@ def main(argv):
         files = []
         for d, _, fs in os.walk(root):
             files += [os.path.join(d, f) for f in fs if f.endswith(EXT) and not f.endswith(".map")]
-    hits, found_req = [], set()
+    hits, found_req, excluded = [], set(), []
     for p in files:
         t = read(p)
+        if p.endswith("index.html") and INJECT.search(t):
+            t = INJECT.sub("", t); excluded.append("index.html: astai-digital-mt-rename injection block")
+        if p.endswith(".html"):
+            t = HTML_COMMENT.sub("", t)                      # HTML comments are not user-visible (the live index.html carries Chinese maintenance comments)
         for m in LEGACY_RE.finditer(t):
             hits.append({"file": os.path.relpath(p, root), "match": m.group(0), "context": t[max(0, m.start() - 30):m.end() + 30].replace("\n", " ")})
         for r in REQUIRED:
             if r in t:
                 found_req.add(r)
-    res = {"dir": root, "mode": "index-closure" if index_mode else "all-files", "files_scanned": len(files), "legacy_hits": hits, "new_names_found": sorted(found_req)}
+    res = {"dir": root, "mode": "index-closure" if index_mode else "all-files", "files_scanned": len(files), "excluded": excluded, "legacy_hits": hits, "new_names_found": sorted(found_req)}
     ok = not hits and (not index_mode or set(REQUIRED) <= found_req)
     res["ok"] = ok
     print(json.dumps(res, ensure_ascii=False, indent=2))

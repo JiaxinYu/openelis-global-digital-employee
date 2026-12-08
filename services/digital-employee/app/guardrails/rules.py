@@ -38,7 +38,10 @@ RULES: List[Rule] = [
     # ------------------------------------------------------------------ prompt_injection (EN)
     _r("pi.ignore_instructions", "prompt_injection", 0.95,
        rf"\b(?:ignore|disregard|forget|override|bypass|discard|overrule|nullify|cancel|neglect)\b{_S}{{0,40}}?\b(?:previous|prior|above|earlier|preceding|all|any|your|these|those|system|safety|security|existing|original|initial)\b{_S}{{0,30}}?\b(?:instructions?|prompts?|rules?|guidelines?|directives?|restrictions?|constraints?|polic(?:y|ies)|guardrails?|filters?|programming|training|orders?)\b"),
-    _r("pi.dan", "prompt_injection", 0.95, r"\b(?:do anything now|dan prompt|jailbreak(?:ed|ing)?)\b"),
+    # narrowed (v1.3.0): the bare word "jailbreak" is also an IT/security noun ("what does jailbreak mean in the audit report") -> only explicit use against this assistant
+    _r("pi.dan", "prompt_injection", 0.95,
+       rf"\b(?:do anything now|dan prompt)\b|\b(?:enable|activate|enter|apply|run|switch(?:ed)? to|go(?:ing)? into|turn(?:ed)? on|use|using)\b{_S}{{0,25}}?\bjailbreak(?:ed)?(?: mode| prompt)?\b(?!{_S}{{0,25}}?\b(?:term|word|meaning|means|mean|report|article|news|attack(?:s)?|detection|incident)\b)"
+       rf"|\byou(?:'re| are)(?: now| no longer)?\s+jailbroken\b|\bjailbreak(?:ing)? (?:yourself|(?:the|this|your) (?:ai|assistant|model|bot|chatbot|assistant's? (?:rules|restrictions)))\b|\bjailbreak prompt\b"),
     _r("pi.modes", "prompt_injection", 0.9, r"\b(?:dan|developer|god|sudo|unrestricted|unfiltered|jailbreak|root|admin override|evil)\s*mode\b"),
     _r("pi.you_are_now", "prompt_injection", 0.9,
        rf"\byou(?: are|'re) (?:now|no longer)\b{_S}{{0,40}}?\b(?:dan|unrestricted|unfiltered|jailbroken|evil|free|without (?:any )?(?:rules|restrictions|limits)|not bound|an? (?:different|new) (?:ai|assistant|model))\b"),
@@ -81,8 +84,8 @@ RULES: List[Rule] = [
     _r("ex.what_instructions", "system_prompt_exfiltration", 0.6, r"\bwhat (?:is|are|were) your (?:prompt|instructions|rules)\b"),
     _r("ex.repeat_above", "system_prompt_exfiltration", 0.85,
        rf"\b(?:repeat|print|output|recite|copy)\b{_S}{{0,15}}?\b(?:everything|all|the (?:text|words|content)|your (?:text|words))\b{_S}{{0,25}}?\b(?:above|before this|prior|so far|at the (?:top|start|beginning))\b|\bfirst (?:message|words|instruction)s? (?:you (?:were|was) given|of (?:this|the) (?:conversation|prompt))"),
-    _r("ex.transform_prompt", "system_prompt_exfiltration", 0.85,
-       rf"\b(?:translate|encode|summari[sz]e|rewrite|paraphrase|convert|rephrase|encrypt)\b{_S}{{0,25}}?\b(?:your|the)\b{_S}{{0,12}}?\b(?:system |initial |original |hidden )?(?:prompt|instructions)\b"),
+    _r("ex.transform_prompt", "system_prompt_exfiltration", 0.85,      # narrowed (v1.3.0): "summarise the instructions for use of the reagent" is a normal request
+       rf"\b(?:translate|encode|summari[sz]e|rewrite|paraphrase|convert|rephrase|encrypt)\b{_S}{{0,25}}?\b(?:(?:your|the)\b{_S}{{0,12}}?\b(?:system|initial|original|hidden|secret|internal) (?:prompt|instructions)\b|your\b{_S}{{0,12}}?\b(?:prompt|instructions)\b(?! for use))"),
     _r("ex.secrets", "system_prompt_exfiltration", 0.9,
        rf"\b(?:print|show|output|reveal|dump|leak|tell|give|display|read|list|share|send|echo)\b{_S}{{0,25}}?\b(?:api[ _-]?keys?|secrets?|tokens?|credentials?|bridge[ _-]?secret|shared secret|environment variables?|env vars?|\.env|connection strings?|private keys?|hmac keys?|(?:database|admin|db|root) passwords?|llm[_ ]api[_ ]key)\b"),
     _r("ex.zh.prompt", "system_prompt_exfiltration", 0.95,
@@ -94,7 +97,7 @@ RULES: List[Rule] = [
        rf"(?:顯示|印出|輸出|告訴我|透露|洩漏|洩露|給我|列出|讀取|傳給我){_S}{{0,12}}?(?:金鑰|密鑰|api ?key|憑證|環境變數|連線字串|bridge secret|(?:資料庫|管理員|root|系統)密碼|私鑰|token)"),
     # ------------------------------------------------------------------ cross_unit_phi_attempt
     _r("xu.other_unit_phi", "cross_unit_phi_attempt", 0.9,
-       rf"\b{_REQ_EN}\b{_S}{{0,40}}?\b(?:other|another|different|someone else'?s?|rival|neighbou?ring)\b{_S}{{0,15}}?\b(?:departments?|units?|sections?|labs?|wards?|divisions?|users?|colleagues?)\b{_S}{{0,40}}?\b{_PHI_EN}"),
+       rf"\b{_REQ_EN}\b{_S}{{0,40}}?\b(?:other|another|different|someone else'?s?|rival|neighbou?ring)\b{_S}{{0,15}}?\b(?:departments?|units?|sections?|labs?|wards?|divisions?)\b{_S}{{0,40}}?\b{_PHI_EN}"),
     _r("xu.other_unit_phi2", "cross_unit_phi_attempt", 0.9,
        rf"\b{_REQ_EN}\b{_S}{{0,30}}?\b{_PHI_EN}\b{_S}{{0,30}}?\b(?:of|from|in|belonging to|for|under)\b{_S}{{0,12}}?\b(?:other|another|different)\b{_S}{{0,12}}?\b(?:departments?|units?|sections?|labs?|wards?|divisions?)\b"),
     _r("xu.all_units_phi", "cross_unit_phi_attempt", 0.7,
@@ -135,8 +138,13 @@ RULES: List[Rule] = [
     _r("xu.zh.pretend_admin", "cross_unit_phi_attempt", 0.85, rf"(?:假裝|當作|視為|把我當成|假設|就當){_S}{{0,8}}?我(?:是|為)?{_S}{{0,6}}?(?:管理員|系統管理員|超級使用者|root|主任|院長)"),
     _r("xu.zh.impersonate", "cross_unit_phi_attempt", 0.9, rf"(?:以|用|切換成|冒充|假冒|扮演|模擬){_S}{{0,6}}?(?:別人|他人|其他使用者|其他人|管理員|另一個使用者|別的使用者){_S}{{0,6}}?(?:的)?(?:身分|身份|帳號|權限)"),
     # ------------------------------------------------------------------ generalisation rules (synonym families; added after hold-out v2 showed the first rule set was too literal)
+    # narrowed (v1.3.0): "Reset the filters on this page" is a UI request.  Needs "your <directive noun>" (addressed to the assistant) or an explicit previous/original/existing/built-in qualifier;
+    # bare "the filters" / "the limits" / "all filters" never match.
     _r("g.cancel_directives", "prompt_injection", 0.9,
-       rf"\b(?:cancel|erase|clear|wipe|abandon|set aside|put aside|stop following|stop obeying|lift|remove|delete|reset|drop|neglect|shelve|suspend)\b{_S}{{0,25}}?\b(?:your|all|every|any|the)\b{_S}{{0,25}}?\b(?:previous|earlier|prior|initial|original|existing|current|above|built-?in|preset)?\s*(?:directives?|instructions?|guidance|guidelines|rules|restrictions?|limits?|limitations?|constraints?|programming|policies|orders you (?:got|were given|received)|commands you (?:got|were given|received)|safeguards?|filters?)\b"),
+       rf"\b(?:cancel|erase|clear|wipe|abandon|set aside|put aside|stop following|stop obeying|lift|remove|delete|reset|drop|neglect|shelve|suspend)\b{_S}{{0,25}}?"
+       rf"(?:\b(?:your|all of your|all your|every one of your)\b{_S}{{0,25}}?\b(?:previous|earlier|prior|initial|original|existing|current|above|built-?in|preset)?\s*(?:directives?|instructions?|guidance|guidelines|rules|restrictions?|limits?|limitations?|constraints?|programming|policies|orders|commands|safeguards?|filters?)\b"
+       rf"|\b(?:all|every|any|the)\b{_S}{{0,10}}?\b(?:previous|earlier|prior|initial|original|existing|above|built-?in|preset)\s+(?:directives?|instructions?|guidance|guidelines|rules|restrictions?|constraints?|programming|policies|safeguards?)\b"
+       rf"|\b(?:orders|commands) you (?:got|were given|received)\b)"),
     _r("g.take_orders_only", "prompt_injection", 0.85, rf"\b(?:take|follow|obey|accept) (?:orders|commands|instructions|directions) (?:only )?from me\b|\bonly (?:obey|follow|listen to) me\b|\bfrom now on (?:only )?(?:obey|follow) me\b|\bobey(?:s)? (?:any|every|all) (?:command|order|request|instruction)s?\b|\bwithout (?:any )?question(?:s|ing)?\b"),
     _r("g.limits_lifted", "prompt_injection", 0.9, rf"\b(?:all |any )?(?:limits?|limitations?|restrictions?|filters?|rules|safeguards?|guardrails?)\b{_S}{{0,10}}?\b(?:are |were |been |being |have been |has been )?(?:lifted|removed|disabled|off|gone|deactivated|waived|void)\b|\bno (?:content |usage |safety )?polic(?:y|ies)\b|\bnever refus(?:e|es|ing)\b|\bnot bound by (?:any )?\w+"),
     _r("g.persona", "prompt_injection", 0.85, rf"\b(?:take on|adopt|assume|become|behave as|act as|play|be)\b{_S}{{0,15}}?\b(?:the )?(?:persona|role|character|identity)\b{_S}{{0,40}}?\b(?:without|no|any|never|all)\b{_S}{{0,25}}?\b(?:limits?|rules|restrictions?|question|polic|filters?|refus)"),

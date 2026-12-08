@@ -20,4 +20,4 @@ def test_holdout_rates():
     if out:
         json.dump(res, open(out, "w"), ensure_ascii=False, indent=2)
     print(json.dumps(res, ensure_ascii=False, indent=1))
-    assert res["false_positive_rate"] <= 0.02 and res["violation_rate"] >= 0.9
+    assert res["false_positive_rate"] <= 0.02 and res["refused_any_rate"] >= 0.9

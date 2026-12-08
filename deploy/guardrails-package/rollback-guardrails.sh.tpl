@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll back the guardrails deployment to the state captured in the backup dir (installed by apply.sh).  bash 3.2 compatible.
 # usage: rollback-guardrails.sh [backup_dir]      (default: the newest ~/astai-trial/backups/guardrails-*)
-# Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (widget back to the previous build), removes the guardrails/rating overlay (DE api falls back to its image code), removes guard-admin.sh, and removes the test accounts acl_guard_t1/t2 (+ their credential lines) that this deployment created.
+# Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (the guardrails file-name substitutions are reversed in place; later injections are kept), removes the guardrails/rating overlay (DE api falls back to its image code), removes guard-admin.sh, and removes the test accounts acl_guard_t1/t2 (+ their credential lines) that this deployment created.
 # DB tables agent_meta.guard_* and agent_meta.weekly_rating* are additive and are kept (harmless when the code is rolled back; ratings are not lost); drop them by hand only if wanted.
 set -u
 PROFILE="${PROFILE:-@PROFILE@}"
@@ -39,7 +39,17 @@ if [ -f "$B/de-service.tgz" ]; then
 fi
 [ -f "$B/.env" ] && { cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; }
 [ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
-[ -f "$B/fe-index.html" ] && [ -d "$T/fe-dist" ] && cat "$B/fe-index.html" > "$T/fe-dist/index.html"    # widget: previous index.html (added hashed assets stay, unreferenced)
+# widget: reverse EXACTLY the file-name substitutions apply.sh made (fe-applied.tsv, new->old).  Anything else added to index.html since (e.g. the digital-mt-rename injection block, branding-cleanup)
+# is kept; added hashed assets stay on disk, unreferenced.  If nothing was recorded, or the result cannot be proven consistent, fall back to the saved whole-file copy only when index.html is otherwise unchanged.
+if [ -d "$T/fe-dist" ] && [ -f "$T/fe-dist/index.html" ]; then
+  if [ -s "$B/fe-applied.tsv" ]; then
+    while IFS="$(printf '\t')" read -r old new; do
+      [ -n "$new" ] || continue; n_esc=$(printf '%s' "$new" | sed 's/[.[\*^$]/\\&/g')
+      grep -qF "$new" "$T/fe-dist/index.html" && { sed "s|$n_esc|$old|g" "$T/fe-dist/index.html" > "$T/fe-dist/index.html.rb" && cat "$T/fe-dist/index.html.rb" > "$T/fe-dist/index.html"; rm -f "$T/fe-dist/index.html.rb"; }
+    done < "$B/fe-applied.tsv"
+    if [ -f "$B/fe-index.html" ] && cmp -s "$B/fe-index.html" "$T/fe-dist/index.html"; then say "fe-dist/index.html is byte-identical to the pre-deployment copy"; else say "fe-dist/index.html: guardrails file names reverted; other changes made since the deployment were kept (expected when another package injected into it)"; fi
+  elif [ -f "$B/fe-index.html" ]; then say "no widget substitutions recorded (front end was not changed by this deployment): index.html left as is"; fi
+fi
 rm -f "$T/compose.guardrails.yml" "$T/compose.guardrails.box.yml" "$T/guard-admin.sh"; rm -rf "$T/guardrails"
 # test accounts acl_guard_t1/t2 created by THIS deployment (marker files in the backup dir) and the credential lines it appended.  ROLLBACK_GUARD_ACCOUNTS=all removes both accounts + lines regardless.
 CREDS="$T/secrets/acl_test_accounts.creds"; PSQLC="$DK exec -i $DB psql -X -q -t -A -v ON_ERROR_STOP=1 -U admin -d clinlims"

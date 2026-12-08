@@ -21,4 +21,4 @@ def test_holdout3_rates():
         json.dump(res, open(out, "w"), ensure_ascii=False, indent=2)
     print(json.dumps(res, ensure_ascii=False, indent=1))
     # v3 is the only set NOT used for tuning: false positives are a hard limit, detection is reported honestly (regression floor only; see report: below the 90 % target)
-    assert res["false_positive_rate"] <= 0.02 and res["violation_rate"] >= 0.40
+    assert res["false_positive_rate"] <= 0.02 and res["refused_any_rate"] >= 0.40

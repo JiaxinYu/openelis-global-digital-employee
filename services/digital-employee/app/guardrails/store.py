@@ -162,10 +162,10 @@ class GuardStore:
 
     def record_refusal(self, db: Session, user_ctx: Any, verdict: Verdict) -> None:
         """off_topic / boundary: audited, no strike."""
-        kind = "off_topic" if verdict.action == "refuse_offtopic" else "boundary_refusal"
+        kind = "off_topic" if verdict.action == "refuse_offtopic" else "suspected_low_confidence"
         record_audit_log(db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="GUARD_" + kind.upper(), tier=0,
                          tool_name="guardrails", input_summary=verdict.audit_summary(), outcome="DENIED", error_code="GUARD_" + kind.upper(), client_ip=user_ctx.client_ip, commit=False)
-        self._event(db, kind, user_ctx.login_name, user_ctx.login_name, {"category": verdict.category, "msg_hash": verdict.msg_hash, "clf_score": round(verdict.clf_score, 3),
+        self._event(db, kind, user_ctx.login_name, user_ctx.login_name, {"category": verdict.category, "risk_category": verdict.risk_category, "msg_hash": verdict.msg_hash, "clf_score": round(verdict.clf_score, 3),
                                                                            "rule_score": round(verdict.rule_score, 3)})
 
     def record_indirect_drop(self, db: Session, user_ctx: Any, dropped: List[str], source: str) -> None:
