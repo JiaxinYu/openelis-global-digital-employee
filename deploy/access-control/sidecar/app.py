@@ -8,7 +8,7 @@
 Identity: the browser's session cookie is exchanged for the user via OE's own /session (cached <=10 s); account state and lab-unit
 assignments come from a read-only DB role (oe_acl_ro).  Everything fails closed (DB/OE error -> 503, not allow).
 """
-import fnmatch, hashlib, json, os, re, sys, threading, time, urllib.parse, uuid
+import fnmatch, hashlib, hmac, json, os, re, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -16,6 +16,7 @@ import psycopg
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit
+import audit_db
 
 E = os.environ.get
 OE = E("OE_BASE_URL", "https://oe.openelis.org:8443").rstrip("/")
@@ -34,6 +35,7 @@ MAX_BODY = 8 * 1024 * 1024
 BACKGROUND = ["/rest/notifications", "/rest/digital-employee/notifications", "/rest/digital-employee/health", "/rest/digital-employee/context",
               "/rest/home-dashboard", "/rest/server-time", "/session", "/rest/module-registry", "/rest/results-entry/presence"]
 ADMIN_ROLE = "Global Administrator"
+GW_KEY = (E("ACL_GATEWAY_HMAC_KEY", "") or (open(E("ACL_GATEWAY_HMAC_KEY_FILE")).read().strip() if E("ACL_GATEWAY_HMAC_KEY_FILE") and os.path.exists(E("ACL_GATEWAY_HMAC_KEY_FILE")) else "")).encode()
 
 oe = httpx.Client(verify=False, timeout=20.0, follow_redirects=False)
 _lock = threading.Lock()
@@ -378,8 +380,9 @@ def decide(method, raw_uri, headers, body=None):
         qv = [v for k, vs in urllib.parse.parse_qs(query).items() if k.lower() in ("lastname", "firstname", "stnumber", "subjectnumber", "nationalid", "guid", "labnumber", "dateofbirth", "externalid", "patientid") for v in vs]
         if not any(re.sub(r"[%_*\s]", "", v) for v in qv):       # blank / wildcard-only searches are refused (plan §1.3, option C)
             return Decision(False, 403, "search_too_broad", ident=ident, roles=roles)
+    ids = collect_ids(rel, query, body)
+    d.ctx["ids"] = ids; d.ctx["rel"] = rel
     if not is_admin and not is_demo and not (is_search and is_rec):
-        ids = collect_ids(rel, query, body)
         if any(ids.values()):
             bad = out_of_scope(ids, ident, is_rec, rel)
             if bad:
@@ -397,7 +400,7 @@ def mask(v):
     return (v[:1] + "*" * min(len(v) - 1, 5)) if v else ""
 
 
-def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None):
+def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None, to_jsonl=False):
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
@@ -413,7 +416,96 @@ def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=No
     if rows is not None:
         ev["rows_returned"] = rows
     ev.update(extra or {}); ev.update({k: v for k, v in d.ctx.items() if k in ("resource", "resource_id_hash", "report")})
-    audit.append(AUDIT_FILE, ev)
+    stored = audit.append(AUDIT_FILE, ev)
+    if not to_jsonl:                      # DENY / WOULD_DENY / search / error events: mirror to oe_audit (PHI_* events are submitted by phi_access_audit)
+        audit_db.submit(db_event(stored, d))
+    return stored
+
+# ───────────── M3: signed gateway identity for de-bridge ─────────────
+def gw_headers(ident):
+    """X-ACL-* response headers of a successful auth_request.  nginx copies them to de-bridge (overwriting anything the client sent);
+    de-bridge verifies the HMAC and requires the identity to equal the one OE's own /session returns for the cookie."""
+    if not ident or not GW_KEY or ident.get("sys_id") is None:
+        return [("X-ACL-User", (ident or {}).get("login", ""))]
+    ts, nonce = str(int(time.time())), uuid.uuid4().hex
+    uid, login = str(ident["sys_id"]), ident.get("login", "")
+    sig = hmac.new(GW_KEY, f"{ts}.{nonce}.{uid}.{login}".encode(), hashlib.sha256).hexdigest()
+    return [("X-ACL-User", login), ("X-ACL-Uid", uid), ("X-ACL-Ts", ts), ("X-ACL-Nonce", nonce), ("X-ACL-Sig", sig)]
+
+
+# ───────────── M4: PHI-read audit (ALLOW events: UI/API record reads, reports) ─────────────
+PHI_SKIP = ("/rest/patient-search-results", "/rest/patient-search")        # audited separately (rows, query hash)
+PHI_MAX_PATIENTS = 50
+
+
+def resolve_patients(ids):
+    """patient ids behind the ids found in a request (patient ids as given, plus the owners of samples / accessions / items / analyses)."""
+    pats = set(_num(ids["pat"]))
+    samples = set()
+    if ids["acc"]:
+        accs = set(ids["acc"])
+        for a in list(accs):
+            m = re.match(r"^(.*)-\d+$", a)
+            if m: accs.add(m.group(1))
+        samples |= {str(r[0]) for r in q("SELECT id FROM clinlims.sample WHERE accession_number = ANY(%s)", (sorted(accs),))}
+    if ids["smp"]:
+        samples |= {str(r[0]) for r in q("SELECT id FROM clinlims.sample WHERE id::text = ANY(%s)", (_num(ids["smp"]),))}
+    if ids["item"]:
+        samples |= {str(r[0]) for r in q("SELECT samp_id FROM clinlims.sample_item WHERE id::text = ANY(%s)", (_num(ids["item"]),))}
+    if ids["ana"]:
+        samples |= {str(r[0]) for r in q("SELECT si.samp_id FROM clinlims.analysis a JOIN clinlims.sample_item si ON si.id=a.sampitem_id WHERE a.id::text = ANY(%s)", (_num(ids["ana"]),))}
+    if samples:
+        pats |= {str(r[0]) for r in q("SELECT DISTINCT patient_id FROM clinlims.sample_human WHERE samp_id::text = ANY(%s)", (sorted(samples),))}
+    return sorted(pats, key=lambda x: int(x))
+
+
+def db_event(ev, d=None, patient_id=None, action=None):
+    """Map a gateway event dict to the oe_audit event schema (plan section 3.3)."""
+    who = ev.get("who") or {}
+    skip = {"who", "source", "result", "reason_code", "purpose", "client_ip", "request_id", "rows_returned", "event_id", "ts", "seq", "prev_hash", "hash"}
+    return {"source": ev.get("source", "API"), "action": action or ev.get("action") or ("PATIENT_SEARCH" if ev.get("reason_code") == "patient_search" else
+            ("GATEWAY_DENY" if ev.get("result") in ("DENY", "WOULD_DENY") else "GATEWAY")),
+            "resource": ev.get("path", "")[:200], "result": ev.get("result"), "reason_code": ev.get("reason_code", ""),
+            "user_id": str(who.get("user_id") or ""), "login_name": who.get("login_name") or "", "roles": who.get("roles") or [],
+            "lab_unit": ",".join(who.get("lab_units") or []) if not (d and d.ctx.get("is_demo") or d and d.ctx.get("is_admin")) else "ALL",
+            "patient_id": patient_id, "purpose": ev.get("purpose", "UNSPECIFIED"), "client_ip": ev.get("client_ip", ""),
+            "request_id": ev.get("request_id", ""), "rows_returned": ev.get("rows_returned"),
+            "sample_ref_hash": ev.get("resource_id_hash") or ev.get("sample_ref_hash"),
+            "detail": {k: v for k, v in ev.items() if k not in skip}, "legacy_hash": ev.get("hash")}
+
+
+def phi_access_audit(d, method, raw_uri, hdrs, ids, rel):
+    """Called for every ALLOWED request that touches a patient / accession.  Best effort: audit problems never change the answer."""
+    try:
+        if rel.startswith(PHI_SKIP) or any(rel.startswith(b) for b in BACKGROUND):
+            return
+        is_report = rel in ("/ReportPrint", "/rest/ReportPrint")
+        if not (any(ids.values()) or is_report):
+            return
+        pats = resolve_patients(ids) if any(ids.values()) else []
+        ident = d.ident or {}
+        accs = sorted(ids["acc"])[:10]
+        ref = audit.qhash(hkey(), ",".join(accs)) if accs else None
+        purpose = "REPORTING" if is_report else ("REGISTRATION" if d.ctx.get("is_rec") else
+                  ("VALIDATION" if "alidation" in rel else ("RESULT_ENTRY" if ("esult" in rel or "Logbook" in rel) else "UNSPECIFIED")))
+        referer = bool(hdrs.get("Referer") or hdrs.get("Origin"))
+        extra = {"source": "REPORT" if is_report else ("UI" if referer else "API"), "action": "REPORT_PRINT" if is_report else "PHI_READ" if method in ("GET", "HEAD") else "PHI_WRITE",
+                 "purpose": purpose, "patients_n": len(pats)}
+        if is_report:
+            qs = urllib.parse.parse_qs(raw_uri.partition("?")[2]); extra["report"] = (qs.get("report") or [None])[0]
+        # JSONL (fallback chain): pseudonymous only (hashes, counts)
+        ev = audit_event(d, method, raw_uri, hdrs, "ALLOW", "phi_access", rows=len(pats), extra=dict(extra, sample_ref_hash=ref, patient_hash=[audit.qhash(hkey(), p) for p in pats[:PHI_MAX_PATIENTS]]), to_jsonl=True)
+        if ev is None:
+            return
+        base = dict(ev); base.pop("patient_hash", None)
+        if pats:
+            for pid in pats[:PHI_MAX_PATIENTS]:
+                audit_db.submit(db_event(base, d, patient_id=int(pid)))
+        else:
+            audit_db.submit(db_event(base, d))
+    except Exception as e:      # noqa: BLE001
+        print("phi audit failed:", type(e).__name__, file=sys.stderr)
+
 
 # ───────────── search post-processing ─────────────
 def post_filter_search(d, qs, resp_json, ident):
@@ -499,10 +591,10 @@ class H(BaseHTTPRequestHandler):
             r = self._deny(d, method, raw_uri, hdrs, not auth_mode)
             if r is not None or MODE != "report":
                 return
+        if d.allow and d.ident and d.filt is None and d.reason == "ok":
+            phi_access_audit(d, method, raw_uri, hdrs, d.ctx.get("ids") or {"acc": set(), "pat": set(), "smp": set(), "ana": set(), "item": set()}, d.ctx.get("rel", ""))
         if auth_mode:
-            if d.audit_it and d.filt is None:
-                pass
-            return self._send(200, b"", [("X-ACL-User", (d.ident or {}).get("login", ""))])
+            return self._send(200, b"", gw_headers(d.ident))
         return self._proxy(d, method, raw_uri, hdrs, body_bytes)
 
     def _proxy(self, d, method, uri, hdrs, body):
@@ -536,8 +628,9 @@ class H(BaseHTTPRequestHandler):
 def main():
     if not DB_URL: sys.exit("ACL_DB_URL missing")
     os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
+    audit_db.start()
     srv = Quiet(("0.0.0.0", int(E("ACL_PORT", "8080"))), H); srv.daemon_threads = True
-    print(f"access-gateway up mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
+    print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
     srv.serve_forever()
 
 

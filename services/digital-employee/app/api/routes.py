@@ -515,6 +515,11 @@ async def download_export(
         client_ip=user_ctx.client_ip,
         commit=True,
     )
+    w = getattr(request.app.state, "oe_audit", None)
+    if w is not None and w.enabled:   # M4: an export file carries the (scope-filtered) rows out of the system -> its own PHI-read event
+        w.record(user_ctx, action="DE_EXPORT", resource=f"export_{format}", rows=len(artifact.get("rows") or []),
+                 detail={"export_token_sha256": __import__("hashlib").sha256(export_token.encode()).hexdigest()},
+                 request_id=getattr(request.state, "request_id", ""))
 
     if format == "csv":
         content = render_csv_bytes(artifact["columns"], artifact["rows"])

@@ -1,0 +1,25 @@
+# M3/M4 override: docker compose -f compose.<env>.yml -f compose.acl.yml -f compose.m3m4.yml ...
+# Keys read from .env (written by deploy_all.sh / apply scripts, chmod 600, never printed):
+#   ACL_GATEWAY_HMAC_KEY  OE_AUDIT_GW_PASSWORD  OE_AUDIT_DE_PASSWORD  (+ existing ACL_ALLOW_DEMO / ACL_DEMO_LOGINS)
+# Optional: DE_ALLOW_FREE_SQL (default false), BRIDGE_NONCE_BACKEND (memory|db), OE_AUDIT_FAIL_CLOSED (default false = fail-open + spool)
+services:
+  access-gateway:
+    environment:
+      - ACL_GATEWAY_HMAC_KEY=${ACL_GATEWAY_HMAC_KEY}
+      - ACL_AUDIT_DB_URL=postgresql://oe_audit_gw:${OE_AUDIT_GW_PASSWORD}@db.openelis.org:5432/oe_audit
+  de-bridge:
+    environment:
+      - ACL_GATEWAY_HMAC_KEY=${ACL_GATEWAY_HMAC_KEY}
+      - ACL_REQUIRE_GATEWAY=true
+  digital-employee-api:
+    environment:
+      - BRIDGE_REQUIRE_NONCE=true
+      - BRIDGE_NONCE_BACKEND=${BRIDGE_NONCE_BACKEND:-memory}
+      - DE_SCOPED_ROLE=oe_de_scoped
+      - DE_ALLOW_FREE_SQL=${DE_ALLOW_FREE_SQL:-false}
+      - DE_DEMO_FALLBACK=false
+      - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}
+      - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}
+      - OE_AUDIT_DATABASE_URL=postgresql+psycopg://oe_audit_de:${OE_AUDIT_DE_PASSWORD}@db.openelis.org:5432/oe_audit
+      - OE_AUDIT_FAIL_CLOSED=${OE_AUDIT_FAIL_CLOSED:-false}
+      - OE_AUDIT_SPOOL_FILE=/tmp/oe_de_audit_spool.jsonl

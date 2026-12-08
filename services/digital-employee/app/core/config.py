@@ -25,6 +25,30 @@ class Settings(BaseSettings):
         alias="BRIDGE_SHARED_SECRET",
     )
     bridge_max_skew_seconds: int = Field(default=30, alias="BRIDGE_MAX_SKEW_SECONDS")
+    # M3: replay protection.  A nonce is remembered for max(skew*2, BRIDGE_NONCE_MIN_TTL_SECONDS).
+    #   backend "memory" (single worker) | "db" (agent_meta.bridge_nonces; use with several workers / replicas)
+    bridge_require_nonce: bool = Field(default=True, alias="BRIDGE_REQUIRE_NONCE")
+    bridge_nonce_backend: Literal["memory", "db"] = Field(default="memory", alias="BRIDGE_NONCE_BACKEND")
+    bridge_nonce_min_ttl_seconds: int = Field(default=60, alias="BRIDGE_NONCE_MIN_TTL_SECONDS")
+    bridge_nonce_max_entries: int = Field(default=200000, alias="BRIDGE_NONCE_MAX_ENTRIES")
+
+    # M3: per-request DB scope.  Every clinlims query runs in one transaction as
+    #   SET LOCAL ROLE <de_scoped_role>; set_config('app.user_id'|'app.lab_units', ..., true)  and only reads schema de_scope views.
+    # "" disables the role switch (legacy / sqlite unit tests).
+    de_scoped_role: str = Field(default="oe_de_scoped", alias="DE_SCOPED_ROLE")
+    # Free-form SQL tool (run_guarded_sql): OFF by default (plan section 2.3).
+    de_allow_free_sql: bool = Field(default=False, alias="DE_ALLOW_FREE_SQL")
+    # When a clinlims query FAILS on a real engine, fabricate hard-coded demo rows (old behaviour) or fail closed (default).
+    de_demo_fallback: bool = Field(default=False, alias="DE_DEMO_FALLBACK")
+    # DEMO account(s): whole-hospital view (== all lab units).  Refused when ACL_ALLOW_DEMO=false.
+    acl_allow_demo: bool = Field(default=False, alias="ACL_ALLOW_DEMO")
+    acl_demo_logins: str = Field(default="astai2026", alias="ACL_DEMO_LOGINS")
+
+    # M4: audit database (separate DB oe_audit, role with EXECUTE on audit.append_events only).  "" = disabled (spool/file only).
+    oe_audit_database_url: str = Field(default="", alias="OE_AUDIT_DATABASE_URL")
+    oe_audit_spool_file: str = Field(default="/tmp/oe_de_audit_spool.jsonl", alias="OE_AUDIT_SPOOL_FILE")
+    oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
+    oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
 
     # Database URLs
     database_url: str = Field(
@@ -101,6 +125,10 @@ class Settings(BaseSettings):
 
     # Exports
     export_dir: str = Field(default="/tmp/oe_de_exports", alias="EXPORT_DIR")
+
+    @property
+    def demo_logins(self) -> List[str]:
+        return [x.strip() for x in self.acl_demo_logins.split(",") if x.strip()]
 
     @property
     def webhook_http_allowlist(self) -> List[str]:

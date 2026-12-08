@@ -80,6 +80,12 @@ class AgentUserContext:
     last_name: str = ""
     nonce: str = ""
     client_ip: str = ""
+    is_demo: bool = False  # login is one of ACL_DEMO_LOGINS (shared whole-hospital DEMO account)
+
+    @property
+    def scope_all(self) -> bool:
+        """Whole-hospital request (admin or DEMO).  Only a REQUEST: the database honours it for admins / de_scope.all_scope_logins only."""
+        return self.is_global_admin or self.is_demo
 
     @property
     def normalized_roles(self) -> Set[str]:
@@ -178,6 +184,7 @@ def verify_bridge_headers(
     settings: Settings,
     client_ip: str = "",
     now_ts: Optional[float] = None,
+    nonce_store=None,
 ) -> AgentUserContext:
     if not context_b64 or not timestamp_str or not signature_header:
         raise AgentError(
@@ -238,6 +245,27 @@ def verify_bridge_headers(
 
     user_id = str(payload.get("user_id", "")).strip()
     login_name = str(payload.get("login_name", "")).strip()
+    nonce = str(payload.get("nonce") or "").strip()
+    if settings.bridge_require_nonce:
+        if not nonce:
+            raise AgentError(
+                code="INVALID_BRIDGE_SIGNATURE",
+                status_code=401,
+                message="Bridge context has no nonce.",
+                localized_message="代理上下文缺少 nonce。",
+            )
+        from app.core.nonce import get_nonce_store
+
+        store = nonce_store or get_nonce_store(settings)
+        if not store.check_and_store(nonce, now=current_ts):
+            exc = AgentError(
+                code="BRIDGE_REPLAY",
+                status_code=409,
+                message="Bridge nonce was already used (replay refused).",
+                localized_message="代理 nonce 已使用過，重放請求已拒絕。",
+            )
+            exc.audit_actor = {"user_id": user_id, "login_name": login_name}  # type: ignore[attr-defined]
+            raise exc
     if not user_id:
         raise AgentError(
             code="UNAUTHORIZED",
@@ -264,8 +292,9 @@ def verify_bridge_headers(
         locale=locale,
         first_name=str(payload.get("first_name") or ""),
         last_name=str(payload.get("last_name") or ""),
-        nonce=str(payload.get("nonce") or ""),
+        nonce=nonce,
         client_ip=client_ip,
+        is_demo=login_name in set(settings.demo_logins),
     )
 
 
@@ -275,16 +304,47 @@ async def get_current_user(
 ) -> AgentUserContext:
     forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
     client_ip = forwarded_for or (request.client.host if request.client else "")
-    ctx = verify_bridge_headers(
-        context_b64=request.headers.get("X-OE-Agent-Context"),
-        timestamp_str=request.headers.get("X-OE-Agent-Timestamp"),
-        signature_header=request.headers.get("X-OE-Agent-Signature"),
-        settings=settings,
-        client_ip=client_ip,
-    )
+    rid = getattr(request.state, "request_id", "") or request.headers.get("X-Request-Id", "")
+    try:
+        ctx = verify_bridge_headers(
+            context_b64=request.headers.get("X-OE-Agent-Context"),
+            timestamp_str=request.headers.get("X-OE-Agent-Timestamp"),
+            signature_header=request.headers.get("X-OE-Agent-Signature"),
+            settings=settings,
+            client_ip=client_ip,
+        )
+    except AgentError as exc:
+        _audit_auth_denied(request, exc, client_ip, rid)
+        raise
+    if ctx.is_demo and not settings.acl_allow_demo:
+        exc = AgentError(
+            code="DEMO_DISABLED",
+            status_code=403,
+            message="The shared DEMO account is disabled on this deployment (ACL_ALLOW_DEMO=false).",
+            localized_message="此環境已停用共用 DEMO 帳號。",
+        )
+        exc.audit_actor = {"user_id": ctx.user_id, "login_name": ctx.login_name}  # type: ignore[attr-defined]
+        _audit_auth_denied(request, exc, client_ip, rid)
+        raise exc
     request.state.user_id = ctx.user_id
     request.state.user_ctx = ctx
     return ctx
+
+
+def _audit_auth_denied(request: Request, exc: AgentError, client_ip: str, rid: str) -> None:
+    """Replay / signature / demo refusals are written to oe_audit (DENY).  Best effort: never masks the original error."""
+    try:
+        from app.audit.oe_audit import get_oe_audit
+
+        w = get_oe_audit()
+        if w is None or not w.enabled:
+            return
+        actor = getattr(exc, "audit_actor", None) or {}
+        ctx = AgentUserContext(user_id=actor.get("user_id", ""), login_name=actor.get("login_name", ""), client_ip=client_ip)
+        w.record(ctx, action="DE_AUTH", resource=request.url.path, result="DENY", reason_code=getattr(exc, "code", "AUTH_DENIED"),
+                 detail={"method": request.method}, request_id=rid)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def require_template_permission(user_ctx: AgentUserContext, template_code: str) -> None:
