@@ -61,6 +61,10 @@ def _utc_naive(dt):
 
 
 def clean(conn):
+    # 真實 OE schema：oe_ui_link.sql 之類的後處理會把合成檢體掛到 sample_human（FK samphuman_sample_fk）→ 先解除，才能重載
+    if conn.execute(text("SELECT to_regclass('clinlims.sample_human')")).scalar() is not None:
+        conn.execute(text("""DELETE FROM clinlims.sample_human WHERE samp_id IN
+            (SELECT id FROM clinlims.sample WHERE accession_number LIKE :p)"""), {"p": ACC_PREFIX + "%"})
     conn.execute(text("""DELETE FROM clinlims.result WHERE analysis_id IN (SELECT a.id FROM clinlims.analysis a
         JOIN clinlims.sample_item si ON si.id=a.sampitem_id JOIN clinlims.sample s ON s.id=si.samp_id
         WHERE s.accession_number LIKE :p)"""), {"p": ACC_PREFIX + "%"})
@@ -70,6 +74,35 @@ def clean(conn):
         WHERE accession_number LIKE :p)"""), {"p": ACC_PREFIX + "%"})
     conn.execute(text("DELETE FROM clinlims.sample WHERE accession_number LIKE :p"), {"p": ACC_PREFIX + "%"})
     conn.execute(text("DELETE FROM sim_lab.result_meta WHERE accession LIKE :p"), {"p": ACC_PREFIX + "%"})
+
+
+
+def _localization_style(c):
+    """localization 表的兩種 schema：
+    - "columns"：舊 schema，localization 本身有 english/french 欄（沙盒 QA seed、舊版 OE）
+    - "values"：OE 3.4 schema，english/french 欄已移除，譯文改存 clinlims.localization_value(localization_id, locale, value)
+    """
+    has_cols = c.execute(text("SELECT 1 FROM information_schema.columns WHERE table_schema='clinlims' AND "
+                              "table_name='localization' AND column_name='english'")).scalar()
+    return "columns" if has_cols else "values"
+
+
+def _insert_localization(c, loc_id, name, style):
+    """新增一筆 localization（en/fr 名稱皆為 name），依 schema 寫入對應位置。"""
+    p = {"i": loc_id, "n": name}
+    if style == "columns":
+        c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,:n,:n,:n)"), p)
+        return
+    c.execute(text("INSERT INTO clinlims.localization(id,description,lastupdated) VALUES(:i,:n,now())"), p)
+    # OE（Hibernate）用 localization_value_seq 取 id；直接用 nextval 才不會和之後 OE 自己新增的譯文撞號。
+    # 沒有該 sequence 的資料庫才退回 MAX(id)+1。
+    if c.execute(text("SELECT to_regclass('clinlims.localization_value_seq')")).scalar() is not None:
+        id_expr = "nextval('clinlims.localization_value_seq')"
+    else:
+        id_expr = "(SELECT COALESCE(MAX(id),0) + 1 FROM clinlims.localization_value)"
+    for loc in ("en", "fr"):
+        c.execute(text("INSERT INTO clinlims.localization_value(id,localization_id,locale,value,last_updated,origin) "
+                       f"VALUES({id_expr},:i,:l,:n,now(),'SITE')"), dict(p, l=loc))
 
 
 def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_only=False):
@@ -88,6 +121,7 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
         c.execute(text(DDL))
         clean(c)
         real = _is_real_schema(c)
+        loc_style = _localization_style(c) if real else None
         summary["schema_mode"] = "real_oe" if real else "qa_seed"
         conv = _utc_naive if real else (lambda d: d)
         if clean_only:
@@ -107,8 +141,7 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             s = _section_of(row["test"])
             if s not in sec_id:
                 if real:
-                    c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,:n,:n,:n)"),
-                              {"i": next_loc, "n": s})
+                    _insert_localization(c, next_loc, s, loc_style)
                     c.execute(text("INSERT INTO clinlims.test_section(id,name,description,is_active,name_localization_id) "
                                    "VALUES(:i,:n,:n,'Y',:l)"), {"i": next_sec, "n": s, "l": next_loc})
                     next_loc += 1
@@ -120,8 +153,7 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             code = row["test"]
             if (code, _name_of(code)) not in test_id:
                 if real:
-                    c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,:n,:n,:n)"),
-                              {"i": next_loc, "n": _name_of(code)})
+                    _insert_localization(c, next_loc, _name_of(code), loc_style)
                     c.execute(text("INSERT INTO clinlims.test(id,name,description,test_section_id,is_active,guid,name_localization_id) "
                                    "VALUES(:i,:c,:d,:s,'Y',:g,:l)"),
                               {"i": next_test, "c": code, "d": _name_of(code), "s": sec_id[s], "g": f"sim26-{code}", "l": next_loc})
@@ -136,7 +168,7 @@ def load_dataset(dsn, data_dir, rebase_now=False, now=None, tz="+08:00", clean_o
             row = c.execute(text("SELECT id FROM clinlims.type_of_sample ORDER BY id LIMIT 1")).first()
             if row is None:
                 tos = nid("type_of_sample")
-                c.execute(text("INSERT INTO clinlims.localization(id,description,english,french) VALUES(:i,'SIM whole blood','SIM whole blood','SIM whole blood')"), {"i": next_loc})
+                _insert_localization(c, next_loc, "SIM whole blood", loc_style)
                 c.execute(text("INSERT INTO clinlims.type_of_sample(id,description,domain,name_localization_id,is_active) VALUES(:i,'SIM Whole Blood','H',:l,'Y')"), {"i": tos, "l": next_loc})
                 next_loc += 1
             else:
