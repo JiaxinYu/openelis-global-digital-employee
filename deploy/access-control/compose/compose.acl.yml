@@ -1,0 +1,40 @@
+# Override file: docker compose -f compose.<env>.yml -f compose.acl.yml ...   (adds the access-gateway sidecar; mounts the nginx includes into proxy)
+# Required variables (set in .env / --env-file, written by apply_*.sh, never printed): OE_ACL_RO_PASSWORD
+# Optional: ACL_ALLOW_DEMO (true on the demo environment), ACL_DEMO_LOGINS (default astai2026), ACL_SEARCH_LIMIT (20), ACL_IDLE_MINUTES (15),
+#           ACL_BASIC_EXCEPTIONS (default none), ACL_MODE (enforce|report), ACL_BASE_IMAGE (default python:3.12-slim)
+services:
+  access-gateway:
+    image: astai/access-gateway:1
+    build:
+      context: ./acl/sidecar
+      args: { BASE_IMAGE: "${ACL_BASE_IMAGE:-python:3.12-slim}" }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    mem_limit: 128m
+    pids_limit: 128
+    tmpfs: [ "/tmp:size=8m" ]
+    # no "ports:" on purpose: reachable only from the compose network (nginx)
+    environment:
+      - OE_BASE_URL=https://oe.openelis.org:8443
+      - ACL_DB_URL=postgresql://oe_acl_ro:${OE_ACL_RO_PASSWORD}@db.openelis.org:5432/clinlims
+      - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}
+      - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}
+      - ACL_SEARCH_LIMIT=${ACL_SEARCH_LIMIT:-20}
+      - ACL_IDLE_MINUTES=${ACL_IDLE_MINUTES:-15}
+      - ACL_BASIC_EXCEPTIONS=${ACL_BASIC_EXCEPTIONS:-}
+      - ACL_MODE=${ACL_MODE:-enforce}
+      - ACL_AUDIT_FILE=/audit/acl_audit_v1.jsonl
+    volumes:
+      - ./logs/acl:/audit
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/_acl/health',timeout=3)" ]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  proxy:
+    volumes:
+      - ./acl/nginx:/etc/nginx/acl:ro
+    depends_on:
+      access-gateway: { condition: service_started }
