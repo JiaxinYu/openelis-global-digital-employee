@@ -191,3 +191,10 @@ def test_tool_can_create_suggestion_via_p2_function_only_when_asked(clean_agent_
         made = run_clinical_rule_check(db, s, ctx, {"mode": "ast_validate", "isolate_ref": iso, "create_suggestion": True})
         db.commit()
     assert made["task"]["status"] == "ai_prechecked"
+
+
+async def test_health_does_not_expose_retention_setting(client):
+    for path in ("/health", "/internal/v1/health"):
+        r = await client.get(path)
+        if r.status_code == 200:
+            assert "retention" not in json.dumps(r.json()).lower()

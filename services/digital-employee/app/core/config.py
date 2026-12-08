@@ -8,6 +8,9 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+AUDIT_RETENTION_MIN_YEARS = 6
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -91,6 +94,11 @@ class Settings(BaseSettings):
     # Exports
     export_dir: str = Field(default="/tmp/oe_de_exports", alias="EXPORT_DIR")
 
+    # Audit retention (H-5). Floor of 6 years: 45 CFR 164.316(b)(2)(i) and 164.530(j)(2).
+    # Values below the floor make Settings validation fail (startup refuses). Purge guards and
+    # expiry export are Phase 1; this only fixes the configuration contract.
+    audit_retention_years: int = Field(default=6, ge=AUDIT_RETENTION_MIN_YEARS, alias="AUDIT_RETENTION_YEARS")
+
     # Clinical rule check (Phase 0): directory of a micro-synth *small* dataset (SYNTHETIC data only).
     cdss_fixture_dir: str = Field(default="", alias="CDSS_FIXTURE_DIR")
 
@@ -122,6 +130,17 @@ class Settings(BaseSettings):
             except ValueError:
                 continue
         return values or [5.0, 30.0, 120.0]
+
+
+def audit_retention_check(settings: "Settings") -> dict:
+    """Internal configuration check (deliberately NOT exposed through /health)."""
+    years = int(settings.audit_retention_years)
+    return {
+        "audit_retention_years": years,
+        "minimum_years": AUDIT_RETENTION_MIN_YEARS,
+        "ok": years >= AUDIT_RETENTION_MIN_YEARS,
+        "basis": ["45 CFR 164.316(b)(2)(i)", "45 CFR 164.530(j)(2)"],
+    }
 
 
 @lru_cache(maxsize=1)
