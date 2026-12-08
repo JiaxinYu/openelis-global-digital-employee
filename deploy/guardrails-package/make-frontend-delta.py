@@ -18,7 +18,7 @@ def refs(d):
     return sorted(set(REF.findall(open(os.path.join(d, "index.html"), encoding="utf-8").read())))
 
 
-key = lambda n: (split(n).group(1), split(n).group(2)) if split(n) else (n, "")
+key = lambda n: (split(n).group(1).rstrip("-"), split(n).group(2)) if split(n) else (n, "")
 nr = refs(new)
 pairs = set()
 for base in bases.split(":"):
@@ -37,6 +37,13 @@ for f in sorted(os.listdir(os.path.join(new, "assets"))):
     if f.endswith(".map"):
         continue
     shutil.copy2(os.path.join(new, "assets", f), os.path.join(out, "files", "assets", f)); n += 1
+# add-only branding images the bundle references (Header/Login use astai-*-v1.png); present with or without the branding package, never replaces an existing different file (apply.sh skips those)
+os.makedirs(os.path.join(out, "files", "images"), exist_ok=True)
+for f in sorted(os.listdir(os.path.join(new, "images"))):
+    if re.match(r"^astai-.*-v1\.png$", f):
+        shutil.copy2(os.path.join(new, "images", f), os.path.join(out, "files", "images", f)); n += 1
+if os.path.exists(os.path.join(new, "manifest-astai-v1.json")):
+    shutil.copy2(os.path.join(new, "manifest-astai-v1.json"), os.path.join(out, "files", "manifest-astai-v1.json")); n += 1
 with open(os.path.join(out, "rename_map.tsv"), "w", encoding="utf-8") as fh:
     for o, nn in sorted(pairs):
         fh.write(f"{o}\t{nn}\n")

@@ -61,6 +61,8 @@ fe_state(){   # prints: applied | ok | skip:<reason>   (read-only).  rename_map.
   if [ $n_ok = 0 ]; then echo applied; else echo ok; fi
 }
 FE_STATE="$(fe_state)"; say "widget front-end state: $FE_STATE"
+# branding-cleanup (favicon blank / astai-only logo / 2x launcher) live or not: informational only - the widget bundle already contains those changes and index.html is only edited by file-name substitution, so BOTH live states take the same path
+if [ -f "$FE/index.html" ]; then if grep -q 'astai-branding-cleanup:begin' "$FE/index.html"; then say "branding-cleanup on target: deployed (its index.html injection and images are left untouched)"; else say "branding-cleanup on target: NOT deployed (bundle brings the astai-*-v1 images add-only; blank favicon still needs the branding package)"; fi; fi
 
 if [ "$DRY_RUN" = 1 ]; then
   say "PLAN: backup (incl. fe-dist/index.html) -> $BK ; migrate 004 + 005 (weekly rating) ; stage de-app/migrations under $T/guardrails ; replace de_bridge.py in place ; sidecar+nginx include update, build access-gateway ; token into .env (chmod 600) ; recreate containers ; widget assets into $FE (state: $FE_STATE; 'skip' = server side only, widget UI unchanged) ; health checks (incl. rating API) ; install $T/rollback-guardrails.sh"
@@ -112,7 +114,9 @@ $D exec oe-full-proxy-1 sh -c "envsubst '\$OE_HTTPS_PORT' < /etc/nginx/nginx.con
 step "frontend"
 case "$FE_STATE" in
   ok)
-    cp -R "$FEP/files/." "$FE/" || rollback "copy widget assets"
+    cp -R "$FEP/files/assets/." "$FE/assets/" 2>/dev/null || { mkdir -p "$FE/assets" && cp -R "$FEP/files/assets/." "$FE/assets/"; } || rollback "copy widget assets"
+    mkdir -p "$FE/images" && for im in "$FEP"/files/images/*; do [ -f "$im" ] && { [ -e "$FE/images/$(basename "$im")" ] || cp "$im" "$FE/images/"; }; done   # add-only: never replaces what the branding package installed
+    [ -e "$FE/manifest-astai-v1.json" ] || { [ -f "$FEP/files/manifest-astai-v1.json" ] && cp "$FEP/files/manifest-astai-v1.json" "$FE/"; }
     while IFS="$(printf '\t')" read -r old new; do
       [ -n "$old" ] || continue
       o_esc=$(printf '%s' "$old" | sed 's/[.[\*^$]/\\&/g')
