@@ -1,0 +1,167 @@
+"""oe-full 數位員工 Bridge sidecar（取代 repo 的 Java DigitalEmployeeBridgeController，因官方 OE 映像不含它）。
+
+路徑：/api/OpenELIS-Global/rest/digital-employee/<sub>  →  DE_API_URL/internal/v1/<sub>
+與 Java bridge 相同的安全不變式：
+  * 以瀏覽器帶來的 OE session cookie 向 OE /session 查詢；未登入/逾時 → 401 JSON（UNAUTHORIZED）
+  * user_id / login_name / 姓名 / roles / lab_units 一律由 OE 伺服器端決定（/session 回應），不信任瀏覽器送來的 X-OE-Agent-*
+  * 非 GET 請求須帶與 session 相同的 X-CSRF-Token
+  * API 離線 → 503 JSON（AGENT_UNAVAILABLE）；SSE 串流直通
+bridge secret 只從環境變數讀，不輸出。
+"""
+import base64, hashlib, hmac, json, os, threading, time, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import httpx
+
+SECRET = os.environ["BRIDGE_SHARED_SECRET"].encode()
+SESSION_URL = os.environ.get("OE_SESSION_URL", "https://oe.openelis.org:8443/api/OpenELIS-Global/session")
+API = os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/")
+PREFIXES = ("/api/OpenELIS-Global/rest/digital-employee", "/rest/digital-employee")
+oe = httpx.Client(verify=False, timeout=15.0)
+api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0))
+_cache, _lock = {}, threading.Lock()
+
+
+def get_session(cookie):
+    if not cookie:
+        return None
+    now = time.time()
+    with _lock:
+        hit = _cache.get(cookie)
+        if hit and now - hit[0] < 10:
+            return hit[1]
+    try:
+        r = oe.get(SESSION_URL, headers={"Cookie": cookie, "Accept": "application/json"})
+        s = r.json() if r.status_code == 200 else None
+    except Exception:
+        s = None
+    if s is not None and not s.get("authenticated"):
+        s = None
+    with _lock:
+        _cache[cookie] = (now, s)
+        if len(_cache) > 500:
+            _cache.clear()
+    return s
+
+
+def _unmask(tok):
+    """Spring Security 6 的 XorCsrfTokenRequestAttributeHandler 每次回傳的 CSRF 字串都重新遮罩 → 解遮罩後比對原始 token。"""
+    try:
+        raw = base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4))
+        n = len(raw) // 2
+        if n and len(raw) == 2 * n:
+            return bytes(a ^ b for a, b in zip(raw[:n], raw[n:]))
+    except Exception:
+        pass
+    return tok.encode()
+
+
+def csrf_ok(expected, got):
+    """非 GET 請求的 CSRF 檢查；fail-closed：session 沒有 CSRF token（欄位名稱對不上或 session 異常）一律拒絕。"""
+    if not expected or not got:
+        return False
+    return hmac.compare_digest(got.encode(), expected.encode()) or hmac.compare_digest(_unmask(got), _unmask(expected))
+
+
+def sign(sess, locale):
+    roles = sorted({str(r).strip() for r in (sess.get("roles") or []) if str(r).strip()})
+    labs = sess.get("userLabRolesMap") or {}
+    lab_units = sorted(labs.keys()) if isinstance(labs, dict) else []
+    payload = {"user_id": str(sess.get("userId") or ""), "login_name": sess.get("loginName") or "",
+               "first_name": sess.get("firstName") or "", "last_name": sess.get("lastName") or "",
+               "roles": roles, "lab_units": lab_units, "locale": locale, "nonce": str(uuid.uuid4())}
+    b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode()).decode()
+    ts = str(int(time.time()))
+    sig = hmac.new(SECRET, f"{ts}.{b64}".encode(), hashlib.sha256).hexdigest()
+    return {"X-OE-Agent-Context": b64, "X-OE-Agent-Timestamp": ts, "X-OE-Agent-Signature": f"sha256={sig}"}
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        print("%s %s" % (self.command, self.path.split("?")[0]), flush=True)
+
+    def _err(self, status, code, msg, zh, rid):
+        body = json.dumps({"error": {"code": code, "message": msg, "localized_message": zh, "request_id": rid}},
+                          ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle(self):
+        rid = "req_" + uuid.uuid4().hex[:16]
+        path, _, query = self.path.partition("?")
+        sub = None
+        for p in PREFIXES:
+            if path == p or path.startswith(p + "/"):
+                sub = path[len(p):] or "/health"
+        if sub is None or any(seg in ("..", ".") for seg in sub.split("/")) or "%" in sub or "\\" in sub:
+            return self._err(404, "NOT_FOUND", "Not found", "找不到", rid)  # 不允許 ../、百分比編碼、反斜線跳出 /internal/v1
+        try:
+            n = max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return self._err(400, "BAD_REQUEST", "Invalid Content-Length.", "請求格式錯誤。", rid)
+        body = self.rfile.read(n) if n else b""
+        sess = get_session(self.headers.get("Cookie", ""))
+        if not sess:
+            return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital Employee endpoints.",
+                             "需要登入 OpenELIS 才能使用數位員工服務。", rid)
+        if self.command not in ("GET", "HEAD"):
+            csrf = sess.get("csrf") or sess.get("CSRF") or ""
+            if not csrf_ok(csrf, self.headers.get("X-CSRF-Token", "")):
+                return self._err(403, "CSRF_INVALID", "CSRF token missing or invalid.", "CSRF 驗證失敗，請重新整理頁面。", rid)
+        loc = (self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language") or "en").strip().lower()
+        locale = "zh-TW" if loc.startswith("zh") else "en"
+        headers = {"X-Request-Id": rid, **sign(sess, locale)}
+        for k in ("Content-Type", "Accept"):
+            if self.headers.get(k):
+                headers[k] = self.headers[k]
+        if self.headers.get("X-Real-IP"):
+            headers["X-Forwarded-For"] = self.headers["X-Real-IP"]
+        url = f"{API}/internal/v1{sub}" + (f"?{query}" if query else "")
+        sse = "/notifications/stream" in sub
+        try:
+            req = api.build_request(self.command, url, headers=headers, content=body or None,
+                                    timeout=None if sse else httpx.Timeout(120.0, connect=5.0))
+            r = api.send(req, stream=True)
+        except Exception:
+            return self._err(503, "AGENT_UNAVAILABLE",
+                             "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                             "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
+        try:
+            ct = r.headers.get("content-type", "")
+            self.send_response(r.status_code)
+            for k in ("content-type", "content-disposition", "x-request-id"):
+                if k in r.headers:
+                    self.send_header(k, r.headers[k])
+            if sse or "text/event-stream" in ct:
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for chunk in r.iter_raw():
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                self.close_connection = True
+            else:
+                data = r.read()
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            r.close()
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
+
+
+if __name__ == "__main__":
+    pass
+    import warnings
+    warnings.filterwarnings("ignore")
+    print("de-bridge listening on :8099 ->", API, flush=True)
+    ThreadingHTTPServer(("0.0.0.0", 8099), H).serve_forever()

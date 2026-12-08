@@ -7,6 +7,7 @@ Built on top of **OpenELIS Global 2** (`Java 21 / Spring Boot` + `React IBM Carb
 - [Development Specification (開發規格書)](./development_spec.md)
 - [Test & QA Specification (測試規格書)](./test_spec.md)
 - [Independent QA Verification Report — `APPROVED` (獨立 QA 驗收報告)](./qa_verification_report.md)
+- [Full OpenELIS Trial Site — 完整 OE ＋ 數位員工臨時公開試用站 (`deploy/trial-full`)](../../deploy/trial-full/README.md)
 
 ## Repository Layout (Digital Employee Additions)
 

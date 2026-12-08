@@ -1,0 +1,49 @@
+# deploy/trial-full：本地機密、狀態與產物一律不進 git
+# 機密 / 帳密
+.env
+.env.*
+!.env.example
+.creds
+.creds_*
+.cdsn
+.bridge
+secrets/
+bridge.txt
+.admin_pw_applied
+.dockerd_started_by_trial
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.crt
+
+# 執行期狀態 / 紀錄（含 tunnel 網址）
+logs/
+*.log
+current_url.txt
+tunnelmole*.log
+
+# 截圖與驗證輸出
+screenshots/
+verify/*.json
+
+# 前端 build 產物
+fe-dist/
+
+# 相依套件
+node_modules/
+lt/
+
+# labsim 產生的合成資料（可由 tools/lab-sim 重新產生）
+data/
+
+# DB dump
+*.dump
+*.sql.gz
+*.backup
+dump/
+
+# python
+__pycache__/
+*.pyc
