@@ -22,6 +22,31 @@ for f in apply_zh_tw.sh rollback_zh_tw.sh common.sh SHA256SUMS MANIFEST.txt snip
 done
 ls "$P"/files/assets/messages-zh_TW-*.js >/dev/null 2>&1 && ok "包內有 messages-zh_TW-*.js" || bad "包內缺 chunk"
 [ "$(head -n 1 "$P/apply_zh_tw.sh")" = "#!/bin/bash" ] && [ "$(head -n 1 "$P/rollback_zh_tw.sh")" = "#!/bin/bash" ] && ok "shebang 是 #!/bin/bash" || bad "shebang"
+# setval(regclass, bigint)：所有 setval( 呼叫的第二參數必須含 ::bigint（id 是 numeric，否則 Postgres 報 function setval(unknown, numeric) does not exist）
+if python3 -I - "$P/sql" "$HERE/.." <<'PY'
+import re, sys, glob
+files = glob.glob(sys.argv[1] + "/*.sql") + [sys.argv[2] + "/supported_locale.sql", sys.argv[2] + "/gen_sql.py"]
+n = 0; bad = 0
+for f in files:
+    t = open(f, encoding="utf-8").read()
+    for m in re.finditer(r"setval\(", t):
+        i = m.end(); depth = 1; args = [""]; in_s = False
+        while depth and i < len(t):
+            c = t[i]
+            if c == "'": in_s = not in_s
+            if not in_s:
+                if c == "(": depth += 1
+                elif c == ")":
+                    depth -= 1
+                    if not depth: break
+                elif c == "," and depth == 1: args.append(""); i += 1; continue
+            args[-1] += c; i += 1
+        n += 1
+        if len(args) < 2 or "::bigint" not in args[1]:
+            print("setval 第二參數缺 ::bigint:", f); bad += 1
+sys.exit(1 if bad or n < 2 else 0)
+PY
+then ok "所有 setval( 第二參數含 ::bigint"; else bad "setval 第二參數缺 ::bigint"; fi
 # bash 3.2 / BSD 相容性靜態檢查
 if grep -nE 'declare -A|mapfile|readarray|\|&|\$\{[A-Za-z_]+,,\}|\$\{[A-Za-z_]+\^\^\}|grep -P|readlink -f|date -d|sed -i' "$P"/*.sh; then
   bad "含 bash4 / GNU-only 語法"; else ok "無 bash4 / GNU-only 語法"; fi

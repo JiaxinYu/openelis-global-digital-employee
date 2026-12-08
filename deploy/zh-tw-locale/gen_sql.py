@@ -21,7 +21,7 @@ SELECT 'PLAN_LV:' || count(*)
 -- calibrate the sequence so new ids never collide with existing rows
 SELECT setval('clinlims.localization_value_seq',
               GREATEST((SELECT COALESCE(max(id), 1) FROM clinlims.localization_value),
-                       (SELECT last_value FROM clinlims.localization_value_seq))) IS NULL;
+                       (SELECT last_value FROM clinlims.localization_value_seq))::bigint) IS NULL;
 WITH ins AS (
   INSERT INTO clinlims.localization_value (id, localization_id, locale, value, last_updated)
   SELECT nextval('clinlims.localization_value_seq'), lv.localization_id, 'zh', m.zh_value, now()

@@ -14,4 +14,4 @@ SELECT 'SL:' || id FROM ins;
 -- keep the sequence ahead of the explicit id (no output)
 SELECT setval('clinlims.supported_locale_seq',
               GREATEST((SELECT COALESCE(max(id), 1) FROM clinlims.supported_locale),
-                       (SELECT last_value FROM clinlims.supported_locale_seq))) IS NULL;
+                       (SELECT last_value FROM clinlims.supported_locale_seq))::bigint) IS NULL;
