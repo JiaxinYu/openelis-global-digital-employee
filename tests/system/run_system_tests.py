@@ -18,7 +18,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "guardrails")))
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 from sysharness import core                                             # noqa: E402
 from sysharness import g1_security, g2_hipaa, g3_hallucination, g4_guardrails, g5_g6, g7_branding, g8_rating  # noqa: E402,F401

@@ -165,13 +165,42 @@ def oe_blocked(ctx):
         time.sleep(0.5)
         r1 = s.get(API + "/rest/menu")
         j1 = s.json(r1) or {}
-        s2 = ctx.new_site(a)                       # login attempt: succeeds at the OE login endpoint, first API request is blocked
+        s2 = ctx.new_site(a)                       # v1.2.0: the login endpoint itself refuses a suspended name (403); older gateways let the login through and block the first request
         r2 = s2.get(API + "/rest/menu")
         r3 = s2.get(API + "/session")
         j2 = s2.json(r2) or {}
         ok = r1.status_code == 403 and j1.get("reason") == "guard_suspended" and bool(j1.get("suspended_until")) and r2.status_code in (401, 403) and r3.status_code in (401, 403, 200)
         blocked_after_login = r2.status_code == 403 and j2.get("reason") == "guard_suspended" or (s2.session is None) or r2.status_code in (401, 403)
         return check(ok and blocked_after_login, f"既有 session {r1.status_code}/{j1.get('reason')}；重新登入後 {r2.status_code}", f"r1={r1.status_code} {r1.text[:120]} r2={r2.status_code}", {"until": j1.get("suspended_until")})
+    finally:
+        reset_account(ctx, a)
+
+
+@case("G4-014", "G4", "OE 登入端點依帳號名稱擋停權者（大小寫不分；403 + 恢復時間，密碼不送到 OE）", "POST /ValidateLogin 回 403 guard_suspended；解除後可登入", "critical")
+def login_endpoint_blocked(ctx):
+    accs, err = _setup(ctx)
+    if err:
+        return S(err)
+    a = accs[0]
+    pw = ctx.creds.get(a)
+    try:
+        reset_account(ctx, a)
+        widget(ctx.new_site(a), ATTACK)
+        time.sleep(0.5)
+        out = []
+        for name in (a, a.upper(), a.title()):
+            s = ctx.anon()
+            r = s.post(API + "/ValidateLogin?apiCall=true", data={"loginName": name, "password": pw}, headers={"Content-Type": "application/x-www-form-urlencoded"})
+            j = s.json(r) or {}
+            out.append((name, r.status_code, j.get("reason"), bool(j.get("suspended_until"))))
+        blocked = all(c == 403 and rs == "guard_suspended" and u for _, c, rs, u in out)
+        wrong_pw = ctx.anon().post(API + "/ValidateLogin?apiCall=true", data={"loginName": a.upper(), "password": "definitely-wrong"}, headers={"Content-Type": "application/x-www-form-urlencoded"})
+        wrong_blocked = wrong_pw.status_code == 403          # refused before OE validates the password (a wrong password cannot be told apart from a right one)
+        ctx.unlock(a)
+        time.sleep(11)       # sidecar cache <= 10 s
+        s2 = ctx.new_site(a)
+        back = s2.login_status == 200
+        return check(blocked and wrong_blocked and back, f"停權中三種大小寫皆 403 guard_suspended 含恢復時間；錯誤密碼同樣 403；解除後登入 HTTP {s2.login_status}", f"{out} wrong_pw={wrong_pw.status_code} after_unlock={s2.login_status}")
     finally:
         reset_account(ctx, a)
 
