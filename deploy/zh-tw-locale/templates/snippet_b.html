@@ -12,7 +12,7 @@
       return l + "-" + (p[1].length === 2 ? p[1].toUpperCase() : p[1].toLowerCase());
     }
     function deFor(code) { return /^zh/i.test(String(code || "")) ? "zh-TW" : "en"; }
-    // 先前由使用者選的語系（zh-TW / en / fr）還原；其他值（例如瀏覽器存的 zh-CN）維持前一段腳本設的 en
+    // 先前由使用者選的語系（zh-TW / en / fr）還原；其他值（例如瀏覽器存的 zh-CN）維持前一段 script 設的 en
     var prev = norm(window.__astaiPrevLocale);
     if (prev === "zh-TW" || prev === "en" || prev === "fr") orig.call(ls, "locale", prev);
     // 數位醫檢師 widget 的語系跟隨 OE 語系

@@ -167,11 +167,11 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.status.privacyHybrid": "混合模式（PHI 去識別化）",
     "digitalEmployee.offline.title": "數位員工服務目前離線",
     "digitalEmployee.offline.description":
-      "OpenELIS 主檢驗系統流程 100% 正常運作不受影響。請於服務恢復後點擊重試。",
+      "OpenELIS 主檢驗系統流程 100% 正常運作不受影響。請於服務恢復後點選重試。",
     "digitalEmployee.offline.retry": "重新連線",
 
     "digitalEmployee.tabs.chat": "對話與分析",
-    "digitalEmployee.tabs.schedules": "排程任務",
+    "digitalEmployee.tabs.schedules": "排程工作",
     "digitalEmployee.tabs.alerts": "警示與報表",
     "digitalEmployee.tabs.settings": "設定與稽核",
 
@@ -194,7 +194,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chat.pageContextBadge":
       "目前頁面：{route}（可填寫欄位：{count}）",
     "digitalEmployee.chat.noAutoSubmitNotice":
-      "資安規範：嚴格禁止自動送出表單。請檢視預填內容後，由人工親自點擊儲存／送出。",
+      "資安規範：嚴格禁止自動送出表單。請檢視預填內容後，由人工親自點選儲存／送出。",
     "digitalEmployee.chat.navigateTo": "前往 {label}",
     "digitalEmployee.chat.errorGeneric": "處理請求時發生錯誤。",
 
@@ -230,14 +230,14 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chart.noData": "目前無視覺化資料點。",
     "digitalEmployee.chart.rowsCount": "共 {count} 筆資料",
 
-    "digitalEmployee.schedules.searchPlaceholder": "搜尋排程任務...",
+    "digitalEmployee.schedules.searchPlaceholder": "搜尋排程工作...",
     "digitalEmployee.schedules.newSchedule": "新增排程",
     "digitalEmployee.schedules.cancelNew": "取消",
     "digitalEmployee.schedules.refresh": "重新整理",
-    "digitalEmployee.schedules.empty": "目前尚未建立任何排程任務。",
+    "digitalEmployee.schedules.empty": "目前尚未建立任何排程工作。",
     "digitalEmployee.schedules.nameLabel": "排程名稱",
     "digitalEmployee.schedules.namePlaceholder": "例如：每週 TAT 週轉時間報表",
-    "digitalEmployee.schedules.templateLabel": "任務模板",
+    "digitalEmployee.schedules.templateLabel": "排程範本",
     "digitalEmployee.schedules.cronLabel":
       "Cron 表達式（5 欄位，最小間隔 5 分鐘）",
     "digitalEmployee.schedules.timezoneLabel": "時區",
@@ -266,7 +266,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.alerts.sseConnected": "SSE 即時推播已連線",
     "digitalEmployee.alerts.ssePolling": "輪詢備援模式（每 30 秒）",
 
-    "digitalEmployee.settings.systemInfo": "助理運行環境",
+    "digitalEmployee.settings.systemInfo": "助理執行環境",
     "digitalEmployee.settings.provider": "LLM 模型供應商",
     "digitalEmployee.settings.privacyMode": "隱私安全模式",
     "digitalEmployee.settings.roles": "目前登入 OpenELIS 角色",
