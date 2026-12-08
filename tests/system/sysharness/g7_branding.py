@@ -1,4 +1,5 @@
-"""G7 branding regression: no OpenELIS logo, favicon, launcher size (2x original, measured in CSS px)."""
+"""G7 branding regression: no OpenELIS logo, favicon, launcher size (2x original, measured in CSS px); assistant name = 數位醫檢師 / Digital MT; no header subtitle;
+no legacy assistant name in the served bundle or in the widget DOM (suite 1.3.0)."""
 from __future__ import annotations
 
 import os
@@ -145,20 +146,107 @@ def browser_ui(ctx):
         return S("需要 node 與 playwright（PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright）；不可用，靜態檢查見 G7-001~005")
     if not ctx.has("acl_mt_a"):
         return S("缺 acl_mt_a 憑證")
-    env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright"),
-               UI_BASE=ctx.base, UI_USER="acl_mt_a", UI_PASS=ctx.creds["acl_mt_a"], UI_BASE_PX=str(BASE_PX), UI_INSECURE="" if ctx.verify else "1")
-    try:
-        p = subprocess.run([node, script], env=env, capture_output=True, text=True, timeout=180)
-    except Exception as e:
-        return S(f"node 執行失敗：{type(e).__name__}")
-    try:
-        j = json.loads((p.stdout or "").strip().splitlines()[-1])
-    except Exception:
-        return S("ui_check 無有效輸出（可能 playwright 未安裝）：" + ((p.stderr or "")[:120]))
-    if j.get("error"):
-        return S("瀏覽器檢查無法執行：" + str(j["error"])[:120])
+    j, why = _browser_json(ctx)
+    if j is None:
+        return S(why)
     size = j.get("launcher")
     ok_size = bool(size) and abs(size["w"] - 2 * BASE_PX) <= 1 and abs(size["h"] - 2 * BASE_PX) <= 1
     logos = j.get("logos") or []
     ctx.notes["launcher_px"] = size
     return check(ok_size and not logos, f"launcher={size}，登入前後 logo 命中 0", f"launcher={size}（期望 {2*BASE_PX}±1）logos={logos[:3]}")
+
+
+def _browser_json(ctx):
+    """Run ui_check.mjs once per harness run; (json, None) or (None, skip reason)."""
+    if "ui_json" in ctx.notes:
+        return ctx.notes["ui_json"]
+    node = shutil.which("node")
+    script = os.path.join(os.path.dirname(__file__), "..", "ui_check.mjs")
+    if not node or not os.path.exists(script):
+        ctx.notes["ui_json"] = (None, "需要 node 與 playwright；不可用，靜態檢查見 G7-007/008")
+        return ctx.notes["ui_json"]
+    if not ctx.has("acl_mt_a"):
+        ctx.notes["ui_json"] = (None, "缺 acl_mt_a 憑證")
+        return ctx.notes["ui_json"]
+    env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright"),
+               UI_BASE=ctx.base, UI_USER="acl_mt_a", UI_PASS=ctx.creds["acl_mt_a"], UI_BASE_PX=str(BASE_PX), UI_INSECURE="" if ctx.verify else "1")
+    try:
+        p = subprocess.run([node, script], env=env, capture_output=True, text=True, timeout=180)
+        j = json.loads((p.stdout or "").strip().splitlines()[-1])
+    except Exception as e:
+        ctx.notes["ui_json"] = (None, f"ui_check 無有效輸出（node/playwright 不可用？）：{type(e).__name__}")
+        return ctx.notes["ui_json"]
+    ctx.notes["ui_json"] = (None, "瀏覽器檢查無法執行：" + str(j["error"])[:120]) if j.get("error") else (j, None)
+    return ctx.notes["ui_json"]
+
+
+# ------------------------------------------------------------------ assistant name / subtitle / legacy names (suite 1.3.0)
+LEGACY_RX = re.compile(r"Digital Employee|數位員工|Digital Lab Technologist|OpenELIS Clinical Assistant|OpenELIS 臨床檢驗助理|Clinical Assistant|臨床檢驗助理", re.I)
+_INJECT = re.compile(r"<!--\s*astai-digital-mt-rename:begin.*?astai-digital-mt-rename:end\s*-->", re.S)   # the digital-mt-rename injection NAMES old strings to replace them: not a user-visible string
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_REF = re.compile(r"(?<![A-Za-z0-9_.\-])[A-Za-z0-9_.\-]{3,160}\.(?:js|css)\b")
+
+
+def _served_bundle(ctx, limit=160):
+    """index.html + the transitive closure of the JS/CSS it loads, fetched over HTTP (cached).  Returns {path: text}."""
+    if "bundle" in ctx.notes:
+        return ctx.notes["bundle"]
+    a = ctx.anon()
+    html = a.get("/").text
+    files = {"/": _COMMENT.sub("", _INJECT.sub("", html))}
+    todo = [m for m in re.findall(r"(?:src|href)=[\"'](/assets/[^\"'?]+\.(?:js|css))", html)]
+    seen = set(todo)
+    while todo and len(files) < limit:
+        path = todo.pop()
+        r = a.get(path)
+        if r.status_code != 200:
+            continue
+        files[path] = r.text
+        for name in set(_REF.findall(r.text)):
+            q = "/assets/" + name
+            if q not in seen and name != path.rsplit("/", 1)[-1]:
+                seen.add(q); todo.append(q)
+    ctx.notes["bundle"] = files
+    return files
+
+
+@case("G7-007", "G7", "站台實際送出的 bundle（index.html＋載入的 JS/CSS 閉包）無舊助理名稱、無 widget 標題下 subtitle 字串", "0 命中", "medium")
+def no_legacy_in_bundle(ctx):
+    files = _served_bundle(ctx)
+    if len(files) <= 1:
+        return S("首頁沒有引用 /assets/ 的 JS/CSS（mock 或非 SPA）；不適用")
+    hits = []
+    for path, text in files.items():
+        for m in LEGACY_RX.finditer(text):
+            hits.append(f"{path}: {m.group(0)}")
+    return check(not hits, f"掃描 {len(files)} 個檔案（index.html 的改名注入區塊與 HTML 註解不計），舊名稱與 subtitle 字串 0 命中", f"{len(hits)} 處", hits[:5])
+
+
+@case("G7-008", "G7", "bundle 內含新名稱「數位醫檢師」與 \"Digital MT\"（widget 標題）", "兩者皆有", "medium")
+def new_name_in_bundle(ctx):
+    files = _served_bundle(ctx)
+    if len(files) <= 1:
+        return S("首頁沒有引用 /assets/ 的 JS/CSS；不適用")
+    blob = "\n".join(files.values())
+    miss = [n for n in ("數位醫檢師", "Digital MT") if n not in blob]
+    return check(not miss, "bundle 含「數位醫檢師」與 Digital MT", f"缺少：{miss}")
+
+
+@case("G7-009", "G7", "瀏覽器 DOM：開啟 widget — 標題為「數位醫檢師」／「Digital MT」、標題下無 subtitle、widget DOM（文字與 aria-label／title／placeholder）無舊名稱", "標題正確、無 subtitle、0 舊名", "medium")
+def widget_dom(ctx):
+    j, why = _browser_json(ctx)
+    if j is None:
+        return S(why)
+    w = j.get("widget")
+    if not w:
+        return S("ui_check 未回報 widget 區塊（舊版 ui_check 或 launcher 未出現）")
+    errs = []
+    if w.get("title_en") != "Digital MT":
+        errs.append(f"英文標題={w.get('title_en')!r}")
+    if w.get("title_zh") != "數位醫檢師":
+        errs.append(f"中文標題={w.get('title_zh')!r}")
+    if w.get("subtitle"):
+        errs.append(f"標題下有 subtitle：{w.get('subtitle')!r}")
+    if w.get("legacy"):
+        errs.append(f"DOM 舊名稱：{w.get('legacy')[:3]}")
+    return check(not errs, f"英文={w.get('title_en')}／中文={w.get('title_zh')}，無 subtitle，DOM 舊名稱 0 命中", "；".join(errs))
