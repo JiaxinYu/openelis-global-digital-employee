@@ -54,6 +54,8 @@ def mask_icu(text):
 
 
 def find_forbidden(text):
+    # 放寬（有理由）：「登錄號」是 accession number 的台灣標準譯名（NCBI／GenBank 登錄號），不是 login 的「登錄」
+    text = text.replace("登錄號", "")
     hits = [a for a, _ in FORBIDDEN if a in text]
     if re.search(r"(?<!電子)郵件", text):
         hits.append("郵件")
@@ -80,6 +82,20 @@ def apply_forbidden(text, en=None):
     text = re.sub(r"(?<!來)源儀器", "來源儀器", text)
     text = re.sub(r"(?<![皇王太])后", "後", text)
     text = text.replace("占比", "佔比")
+    # pass2 人工抽樣／術語複核發現的大陸用語：質量→品質（LOINC 的 [質量/體積] 為「mass」，保留）、只讀→唯讀、丟失→遺失、登入號／登記號→登錄號（accession）
+    text = re.sub(r"(?<!\[)質量(?!/)", "品質", text)
+    for a, b in (("只讀", "唯讀"), ("丟失", "遺失"), ("登入號", "登錄號"), ("登記號", "登錄號")):
+        text = text.replace(a, b)
+    # pass 的語意：OpenCC 把「通過」轉成「透過」（pass2 人工抽樣 #35 發現「透過率」）。「透過」僅在 via 語意正確。
+    for a, b in (("未透過", "未通過"), ("品管透過", "品管通過"), ("檢查透過", "檢查通過"), ("透過率", "通過率"), ("透過驗收", "通過驗收"), ("透過審核", "通過審核")):
+        text = text.replace(a, b)
+    # 台灣引號用「」，不用 “ ”
+    text = re.sub(r"“([^“”]*)”", r"「\1」", text)
+    # assign → 指派（「分配」偏大陸用語）；release → 發出（「釋出」用於軟體發行）
+    if en and re.search(r"\bassign", en, re.I):
+        text = text.replace("重新分配", "重新指派").replace("分配", "指派")
+    if en and re.search(r"\breleas", en, re.I):
+        text = text.replace("釋出", "發出")
     return text
 
 

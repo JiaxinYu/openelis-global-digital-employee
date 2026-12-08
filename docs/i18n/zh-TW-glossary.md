@@ -97,6 +97,18 @@ OpenELIS、FHIR、HL7、LOINC、SNOMED、ICD、QR、ID、Email、URL、API、PDF
 | 導入／導出 | 匯入／匯出 | | 掃描 | 掃描 |
 | 優化 | 最佳化 | | 備註 | 備註 |
 
+補充規則（pass2 人工抽樣後新增）：
+
+| 大陸／機翻用語 | 台灣用語 | 說明 |
+|---|---|---|
+| 登錄（login） | 登入 | 例外：accession number 的「登錄號」是台灣標準譯名（GenBank 登錄號），允許 |
+| 透過率／未透過／品管透過 | 通過率／未通過／品管通過 | pass 的語意；「透過」只用於 via（OpenCC 會把「通過」轉成「透過」） |
+| 只讀／丟失 | 唯讀／遺失 | |
+| 分配（assign） | 指派 | 僅當英文原文是 assign |
+| 釋出（release 報告／結果） | 發出 | 僅當英文原文是 release |
+| 質量（quality） | 品質 | 例外：LOINC `[質量/體積]` 的 mass 保留 |
+| “…” 引號 | 「…」 | 台灣標點慣例 |
+
 簡體字（如「检测」「样本」「设置」）一律不得出現；`pass2_static.py` 以 OpenCC `s2t` 往返比對偵測。
 
 ## 四、自動替換規則（`scripts/i18n/zhtw_lib.py` 的 FORBIDDEN）
