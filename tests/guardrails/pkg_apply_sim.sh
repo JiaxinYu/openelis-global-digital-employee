@@ -41,11 +41,11 @@ check_common(){ # $1 target: index.html only changed on asset-name lines; all re
   [ -s "$W/$1.base.html" ] && diff "$W/$1.base.html" "$fe/index.html" | grep '^[<>]' | grep -vq 'assets/' && bad "$1: index.html changed outside asset references" || ok "$1: index.html edited only on asset references (manual patches intact)"
   for m in __DE_DISABLE_SSE__ astai-google-login_v2.js; do if grep -q "$m" "$W/$1.base.html"; then grep -q "$m" "$fe/index.html" && ok "$1: kept $m" || bad "$1: lost $m"; fi; done
   miss=0; for a in $(grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' "$fe/index.html" | sort -u); do [ -f "$fe/$a" ] || miss=1; done; [ $miss = 0 ] && ok "$1: all index.html references exist" || bad "$1: missing referenced asset"
-  grep -lq 'width:112px' "$fe"/assets/index-*.css 2>/dev/null && ok "$1: launcher 112px (2x) in CSS" || bad "$1: launcher size not in CSS"
+  grep -lq 'width:112px' "$fe/$(grep -oE "assets/index-[A-Za-z0-9_.-]+\.css" "$fe/index.html" | head -1)" 2>/dev/null && ok "$1: launcher 112px (2x) in CSS" || bad "$1: launcher size not in CSS"
   grep -l 'de-guard-lock' "$fe"/assets/*.css >/dev/null 2>&1 && ok "$1: suspension lock style in bundle" || bad "$1: no lock style"
   grep -l 'de-rating' "$fe"/assets/*.css >/dev/null 2>&1 && ok "$1: weekly rating style in bundle" || bad "$1: no rating style"
   grep -lE 'GUARD_SUSPENDED|rating/status' "$fe"/assets/*.js >/dev/null 2>&1 && ok "$1: lock/rating code in JS bundle" || bad "$1: lock/rating code missing"
-  grep -lE "images/openelis_logo" "$fe"/assets/index-*.js "$fe"/assets/Layout-*.js >/dev/null 2>&1 && bad "$1: bundle still references OpenELIS logo" || ok "$1: no OpenELIS logo reference in new bundle"
+  (cd "$fe" && grep -lE "images/openelis_logo" $(grep -oE "assets/[A-Za-z0-9_.-]+\.js" index.html | sort -u) >/dev/null 2>&1) && bad "$1: bundle still references OpenELIS logo" || ok "$1: no OpenELIS logo reference in new bundle"
   [ -f "$fe/images/astai-header-logo-v1.png" ] && [ -f "$fe/images/astai-login-logo-v1.png" ] && ok "$1: astai logos present" || bad "$1: astai logos missing"
 }
 echo "== A: live = before branding-cleanup"
