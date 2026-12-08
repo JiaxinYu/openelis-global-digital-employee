@@ -123,7 +123,7 @@ FE_STATE="$(fe_state)"; say "widget front-end state: $FE_STATE"
 if [ -f "$FE/index.html" ]; then if grep -q 'astai-branding-cleanup:begin' "$FE/index.html"; then say "branding-cleanup on target: deployed (its index.html injection and images are left untouched)"; else say "branding-cleanup on target: NOT deployed (bundle brings the astai-*-v1 images add-only; blank favicon still needs the branding package)"; fi; fi
 
 if [ "$DRY_RUN" = 1 ]; then
-  u1p="$(unit_u1)"; say "test accounts: U1 of acl_mt_a = ${u1p:-unknown (accounts would be skipped)}; acl_guard_t1/t2 would be ensured (read-only check only in DRY_RUN)"
+  say "test accounts: acl_guard_t1/t2 would be ensured in the lab unit of acl_mt_a (looked up at apply time; DRY_RUN touches the database only for the oe_audit existence check)"
   say "PLAN: backup (incl. fe-dist/index.html) -> $BK ; migrate 004 + 005 (weekly rating) ; stage de-app/migrations under $T/guardrails ; replace de_bridge.py in place ; sidecar+nginx include update, build access-gateway ; token into .env (chmod 600) ; recreate containers ; widget assets into $FE (state: $FE_STATE; 'skip' = server side only, widget UI unchanged) ; health checks (incl. rating API) ; ensure test accounts acl_guard_t1/t2 + credential lines ($CREDS, chmod 600) ; install $T/rollback-guardrails.sh and $T/guard-admin.sh (host CLI)"
   say "DRY_RUN complete: nothing modified"; exit 0
 fi
