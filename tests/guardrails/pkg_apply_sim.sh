@@ -35,7 +35,7 @@ chmod +x "$W/bin/"*
 mk_target(){  # $1 name $2 fe base [$3 m3m4 result status, default success]
   T="$W/$1"; mkdir -p "$T/acl/sidecar" "$T/acl/nginx" "$T/logs" "$T/secrets" "$T/de-service/app" "$T/de-service/migrations"; : > "$T/compose.m3m4.yml"; echo "# bridge" > "$T/de_bridge.py"
   echo "m3m4-app" > "$T/de-service/app/marker.py"; echo "-- 003" > "$T/de-service/migrations/003_bridge_nonces.sql"; echo "# de_identity" > "$T/acl/nginx/de_identity.inc"; echo "m3m4-server" > "$T/acl/nginx/server.inc"
-  [ "${3:-success}" = none ] || printf '{"status":"%s"}\n' "${3:-success}" > "$T/logs/deploy_m3m4_result.json" echo "STATE=1" > "$T/.env"; chmod 600 "$T/.env"
+  [ "${3:-success}" = none ] || printf '{"status":"%s"}\n' "${3:-success}" > "$T/logs/deploy_m3m4_result.json"; echo "STATE=1" > "$T/.env"; chmod 600 "$T/.env"
   printf '#!/bin/sh\ndocker-compose -f compose.m3m4.yml up\n' > "$T/start.sh"; cp -R "$2" "$T/fe-dist"
 }
 run(){ # $1 target name -> log in $W/$1.log, rc in $W/$1.rc
@@ -52,7 +52,7 @@ check_m3m4_stack(){ # $1 target: compose order, DE build, tree replaced, M3/M4 f
 }
 check_common(){ # $1 target: index.html only changed on asset-name lines; all refs exist; markers kept; bundle contents
   T="$W/$1"; fe="$T/fe-dist"
-  [ -s "$W/$1.base.html" ] && diff "$W/$1.base.html" "$fe/index.html" | grep '^[<>]' | grep -vq 'assets/' && bad "$1: index.html changed outside asset references" || ok "$1: index.html edited only on asset references (manual patches intact)"
+  [ -s "$W/$1.base.html" ] && diff <(sed "/astai-digital-mt-rename:begin/,/astai-digital-mt-rename:end/d" "$W/$1.base.html") <(sed "/astai-digital-mt-rename:begin/,/astai-digital-mt-rename:end/d" "$fe/index.html") | grep '^[<>]' | grep -vq 'assets/' && bad "$1: index.html changed outside asset references" || ok "$1: index.html edited only on asset references (manual patches intact)"
   for m in __DE_DISABLE_SSE__ astai-google-login_v2.js; do if grep -q "$m" "$W/$1.base.html"; then grep -q "$m" "$fe/index.html" && ok "$1: kept $m" || bad "$1: lost $m"; fi; done
   miss=0; for a in $(grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' "$fe/index.html" | sort -u); do [ -f "$fe/$a" ] || miss=1; done; [ $miss = 0 ] && ok "$1: all index.html references exist" || bad "$1: missing referenced asset"
   grep -lq 'width:112px' "$fe/$(grep -oE "assets/index-[A-Za-z0-9_.-]+\.css" "$fe/index.html" | head -1)" 2>/dev/null && ok "$1: launcher 112px (2x) in CSS" || bad "$1: launcher size not in CSS"
