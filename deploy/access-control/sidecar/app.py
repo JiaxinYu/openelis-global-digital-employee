@@ -132,7 +132,7 @@ PATH_IDS = [  # (regex on path relative to API, kind, group)  -- only formats co
     (r"^/rest/sample-acceptance-checklist/sample-item/(\d+)", "item"), (r"^/rest/order/([^/]+)/attachments", "acc"),
     (r"^/rest/qa-checklist/by-lab-number/([^/]+)$", "acc"), (r"^/rest/qa-checklist/(\d+)$", "smp"), (r"^/rest/storage/sample-items/(\d+)", "item"),
     (r"^/rest/reportQueue/orders/(\d+)$", "smp"), (r"^/rest/order-override/([^/]+)$", "acc"), (r"^/rest/box-sample/by-sample/(\d+)$", "smp"),
-    (r"^/rest/sample/unassigned-by-accession/([^/]+)$", "acc"), (r"^/rest/patient-id-documents/(\d+)", "pat"), (r"^/rest/patient/merge/details/(\d+)$", "pat"),
+    (r"^/rest/sample/unassigned-by-accession/([^/]+)$", "acc"), (r"^/rest/patient-id-documents/(\d+)", "pat"), (r"^/rest/patient-photos/(\d+)/", "pat"), (r"^/rest/patient/merge/details/(\d+)$", "pat"),
     (r"^/rest/sample-type-requests/sample/(\d+)/", "smp"), (r"^/rest/order/(\d+)/items$", "smp"),
 ]
 PATH_IDS = [(re.compile(a), b) for a, b in PATH_IDS]
