@@ -7,12 +7,23 @@
 set -u
 PROFILE="${PROFILE:-mac}"; DRY_RUN="${DRY_RUN:-0}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Profile variables mirror deploy-m3m4/deploy_all.sh (d127f79) so that both packages drive the SAME compose stack the same way.
 if [ "$PROFILE" = box ]; then
-  T="${ASTAI_DIR:-/workspace/trial-site-full}"; D="sudo docker"; PUB="${PUBLIC_URL:-https://127.0.0.1:18443}"; DB=oe-full-db.openelis.org-1
+  T="${ASTAI_DIR:-/workspace/trial-site-full}"; D="${DOCKER:-sudo docker}"; PUB="${PUBLIC_URL:-https://127.0.0.1:18443}"; DB="${DB_CT:-oe-full-db.openelis.org-1}"
+  ISO="${ISO:-/workspace/trial-site-macmini/isolation}"
+  BASE_FILE="${BASE_FILE:-compose.full.yml}"; COMPOSE_CMD="${COMPOSE_CMD:-sudo env LLM_PROVIDER=mock LLM_MODEL=mock-v1 LLM_HTTPS_PROXY= docker compose}"; PROJECT_ARGS="${PROJECT_ARGS:--p oe-full}"
+  ENV_ARGS="${ENV_ARGS:---env-file $T/.env --env-file $ISO/m1m2/box_acl.env --env-file $ISO/m3m4/box_m3m4.env}"
+  COMPOSE_FILES="${COMPOSE_FILES:--f compose.acl.yml -f compose.m3m4.yml -f compose.m3m4.box.yml -f compose.guardrails.yml -f compose.guardrails.box.yml}"
+  BUILD_DE=0          # box: the DE app is a read-only bind mount (compose.guardrails.box.yml), no image build
 else
   export PATH=/Applications/OrbStack.app/Contents/MacOS/xbin:$PATH; export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.orbstack/run/docker.sock}"
-  T="${ASTAI_DIR:-$HOME/astai-trial}"; D=docker; PUB="${PUBLIC_URL:-https://trial.astai.me}"; DB=oe-full-db.openelis.org-1
+  T="${ASTAI_DIR:-$HOME/astai-trial}"; D="${DOCKER:-docker}"; PUB="${PUBLIC_URL:-https://trial.astai.me}"; DB="${DB_CT:-oe-full-db.openelis.org-1}"
+  BASE_FILE="${BASE_FILE:-compose.mac.yml}"; COMPOSE_CMD="${COMPOSE_CMD:-docker-compose}"; PROJECT_ARGS="${PROJECT_ARGS:-}"
+  ENV_ARGS="${ENV_ARGS:---env-file $T/.env}"
+  COMPOSE_FILES="${COMPOSE_FILES:--f compose.acl.yml -f compose.m3m4.yml -f compose.guardrails.yml}"      # same order as the live M3/M4 deployment, guardrails last
+  BUILD_DE=1          # mac: the DE image is BUILT from ./de-service (the build: section lives on digital-employee-migrate, api reuses that image) - see d127f79
 fi
+NGX_CT="${NGX_CT:-oe-full-proxy-1}"; GW_CT="${GW_CT:-oe-full-access-gateway-1}"; API_CT="${API_CT:-oe-full-digital-employee-api-1}"; BR_CT="${BR_CT:-oe-full-de-bridge-1}"
 TS="$(date +%Y%m%d-%H%M%S)"; BK="$T/backups/guardrails-$TS"; LOCK="$T/.deploy.lock"; RES="$T/logs/guardrails_result.json"; LOG="$T/logs/guardrails_apply_$TS.log"
 STEPS=""; STATUS=running; HAVE_LOCK=0; CHANGED=0
 say(){ echo "[guardrails] $*"; }
@@ -23,31 +34,42 @@ write_result(){   # $1 status $2 message
   printf '{"time":"%s","version":"%s","status":"%s","message":"%s","steps":"%s","backup":"%s","test_accounts":"%s"}\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$(cat "$HERE/VERSION" 2>/dev/null)" "$1" "$2" "$STEPS" "$BK" "${ACCT_STATE:-not-run}" > "$RES"
 }
 rollback(){ say "FAILED ($1) -> automatic rollback"; if [ "$CHANGED" = 1 ] && [ -x "$T/rollback-guardrails.sh" ]; then GUARD_LOCK_HELD=1 bash "$T/rollback-guardrails.sh" "$BK" || say "rollback script reported errors"; write_result rolled_back "$1"; else write_result failed_nothing_changed "$1"; fi; exit 1; }
-release(){ [ "$HAVE_LOCK" = 1 ] && rmdir "$LOCK" 2>/dev/null; }
+release(){ [ "$HAVE_LOCK" = 1 ] && { rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; }; return 0; }
 trap release EXIT
 
-DC="docker-compose --env-file .env -f compose.mac.yml -f compose.acl.yml -f compose.m3m4.yml"
-[ "$PROFILE" = box ] && DC="${OE_COMPOSE:-docker compose} --env-file .env -f compose.acl.yml -f compose.m3m4.yml"
+dc(){ ( cd "$T" && $COMPOSE_CMD $PROJECT_ARGS $ENV_ARGS -f "$BASE_FILE" $COMPOSE_FILES "$@" ); }
 
 # ---- 1. lock (mkdir is atomic; wait <= 10 min)
 if [ "$DRY_RUN" = 1 ]; then say "DRY_RUN=1 PROFILE=$PROFILE: no lock taken, no change will be made"
 else
   mkdir -p "$T" 2>/dev/null; n=0
   until mkdir "$LOCK" 2>/dev/null; do n=$((n+1)); [ $n -gt 60 ] && { say "deploy lock busy for 10 min - giving up"; exit 1; }; sleep 10; done
-  HAVE_LOCK=1; step "lock"
+  HAVE_LOCK=1; echo "guardrails pid=$$ ts=$TS" > "$LOCK/owner" 2>/dev/null; step "lock"
 fi
 
 # ---- 2. preflight (read-only)
 step "preflight"
 [ -d "$T" ] || { say "target dir $T missing"; exit 1; }
-# M3/M4 (Digital Employee + oe_audit) must already be deployed: compose.m3m4.yml, the de_bridge.py it mounts, and the oe_audit database.  branding-cleanup is NOT required (it only selects the widget path).
+# M3/M4 must already be deployed.  Markers it leaves behind (deploy-m3m4/deploy_all.sh): compose.m3m4.yml, the de_bridge.py it mounts, the oe_audit database, and logs/deploy_m3m4_result.json.
+# The result JSON is the primary marker: status=success passes; a failed_* status STOPs (the latest result wins; a later dry_run_ok does not overwrite knowledge of a real deployment, so it only warns).
 for f in compose.m3m4.yml de_bridge.py; do [ -f "$T/$f" ] || { say "STOP: $T/$f missing - M3/M4 is not deployed; apply M3/M4 first"; exit 1; }; done
 [ -d "$T/acl/sidecar" ] || { say "STOP: $T/acl/sidecar missing - M1/M2 gateway not installed"; exit 1; }
+[ "$BUILD_DE" = 1 ] && { [ -d "$T/de-service/app" ] || { say "STOP: $T/de-service/app missing (the DE image is built from it)"; exit 1; }; }
+M3R="$T/logs/deploy_m3m4_result.json"; M3S=""
+[ -f "$M3R" ] && M3S="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('status',''))" "$M3R" 2>/dev/null)"
+case "$M3S" in
+  success) M3NOTE="M3/M4 result JSON status=success" ;;
+  failed*) say "STOP: $M3R says status=$M3S - the last M3/M4 deployment failed; fix/redo M3/M4 first"; exit 1 ;;
+  "") M3NOTE="no M3/M4 result JSON (relying on compose.m3m4.yml + oe_audit)" ;;
+  *) M3NOTE="M3/M4 result JSON status=$M3S (not a final status; relying on compose.m3m4.yml + oe_audit)"; say "WARN $M3NOTE" ;;
+esac
 $D exec "$DB" psql -X -q -t -A -U admin -d postgres -c "select 1 from pg_database where datname='oe_audit'" 2>/dev/null | grep -q 1 || { say "STOP: database oe_audit missing - M4 is not deployed; apply M4 first"; exit 1; }
+# the RUNNING DE api must already carry the M3 code (checked inside the container: works for the baked image on the Mac and for the bind-mounted tree on the box)
+if [ "$DRY_RUN" != 1 ]; then $D exec "$API_CT" test -f /app/migrations/002_scoped_views.sql >/dev/null 2>&1 || { say "STOP: running DE api ($API_CT) has no migrations/002_scoped_views.sql - M3 code is not live"; exit 1; }; fi
 for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 for f in guard-admin.sh.tpl accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 ( cd "$HERE" && [ -f MANIFEST.sha256 ] && { shasum -a 256 -c MANIFEST.sha256 >/dev/null 2>&1 || sha256sum -c MANIFEST.sha256 >/dev/null 2>&1; } ) || { say "STOP: MANIFEST.sha256 check failed"; exit 1; }
-say "preflight OK (M3/M4: compose.m3m4.yml + de_bridge.py + oe_audit database; payload integrity)"
+say "preflight OK ($M3NOTE; compose.m3m4.yml + de_bridge.py + oe_audit database; payload integrity)"
 
 # ---- synthetic test accounts acl_guard_t1 / acl_guard_t2 (single lab unit = the unit of acl_mt_a, non-admin, idle 15 min, password expiry +90 days; same rules as gen_accounts.py)
 GUARD_ACCTS="acl_guard_t1:Guard:T1 acl_guard_t2:Guard:T2"; CREDS="$T/secrets/acl_test_accounts.creds"; ACCT_STATE="not-run"
@@ -124,7 +146,8 @@ if [ -f "$FE/index.html" ]; then if grep -q 'astai-branding-cleanup:begin' "$FE/
 
 if [ "$DRY_RUN" = 1 ]; then
   say "test accounts: acl_guard_t1/t2 would be ensured in the lab unit of acl_mt_a (looked up at apply time; DRY_RUN touches the database only for the oe_audit existence check)"
-  say "PLAN: backup (incl. fe-dist/index.html) -> $BK ; migrate 004 + 005 (weekly rating) ; stage de-app/migrations under $T/guardrails ; replace de_bridge.py in place ; sidecar+nginx include update, build access-gateway ; token into .env (chmod 600) ; recreate containers ; widget assets into $FE (state: $FE_STATE; 'skip' = server side only, widget UI unchanged) ; health checks (incl. rating API) ; ensure test accounts acl_guard_t1/t2 + credential lines ($CREDS, chmod 600) ; install $T/rollback-guardrails.sh and $T/guard-admin.sh (host CLI)"
+  say "PLAN: compose stack: $BASE_FILE $COMPOSE_FILES (DE image: $( [ "$BUILD_DE" = 1 ] && echo "rebuilt from ./de-service via digital-employee-migrate+api" || echo "bind-mounted staged copy, no build" ))"
+  say "PLAN: backup (de-service.tgz, images tagged pre-guardrails-<ts>, incl. fe-dist/index.html) -> $BK ; migrate 004 + 005 (weekly rating) ; put DE app+migrations into the build tree ; replace de_bridge.py in place ; sidecar (policy/tools tree replaced) + nginx include update, build access-gateway ; token into .env (chmod 600) ; recreate access-gateway, nginx reload, then digital-employee-api + de-bridge ; widget assets into $FE (state: $FE_STATE; 'skip' = server side only, widget UI unchanged) ; health checks (incl. rating API) ; ensure test accounts acl_guard_t1/t2 + credential lines ($CREDS, chmod 600) ; install $T/rollback-guardrails.sh and $T/guard-admin.sh (host CLI)"
   say "DRY_RUN complete: nothing modified"; exit 0
 fi
 exec > >(tee -a "$LOG") 2>&1
@@ -134,6 +157,11 @@ cd "$T" || exit 1
 step "backup"; mkdir -p "$BK" "$T/logs"
 cp -p de_bridge.py "$BK/de_bridge.py" 2>/dev/null; cp -R acl/sidecar "$BK/acl-sidecar"; cp -R acl/nginx "$BK/acl-nginx"; [ -f .env ] && { cp -p .env "$BK/.env"; chmod 600 "$BK/.env"; }; [ -f start.sh ] && cp -p start.sh "$BK/start.sh"
 [ -f "$FE/index.html" ] && cp -p "$FE/index.html" "$BK/fe-index.html"
+[ -d de-service ] && tar czf "$BK/de-service.tgz" --exclude='__pycache__' de-service        # mac: the tree the DE image is built from (restored in place by the rollback)
+# remember + tag the running images so the rollback can put them back without a rebuild (same scheme as deploy-m3m4: tag pre-guardrails-<ts>)
+GW_IMG="$($D inspect -f '{{.Config.Image}}' "$GW_CT" 2>/dev/null)"; API_IMG="$($D inspect -f '{{.Config.Image}}' "$API_CT" 2>/dev/null)"
+for img in "$GW_IMG" "$API_IMG"; do [ -n "$img" ] && $D tag "$img" "${img%%:*}:pre-guardrails-$TS" 2>/dev/null; done
+printf '{"ts":"%s","gateway_image":"%s","api_image":"%s","profile":"%s","build_de":%s}\n' "$TS" "$GW_IMG" "$API_IMG" "$PROFILE" "$BUILD_DE" > "$BK/state.json"
 cp "$HERE/accounts/remove_account.sql.tpl" "$BK/remove_account.sql.tpl"     # rollback uses this + the persistent marker $T/.guard_test_accounts
 # rollback script is installed BEFORE any change so a half-applied state can always be reverted
 sed -e "s|@TARGET@|$T|" -e "s|@PROFILE@|$PROFILE|" "$HERE/rollback-guardrails.sh.tpl" > "$T/rollback-guardrails.sh"; chmod 755 "$T/rollback-guardrails.sh"
@@ -156,23 +184,37 @@ for kv in "GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800
 
 # ---- 6. stage files
 step "stage"
-rm -rf guardrails/de-app guardrails/de-migrations; mkdir -p guardrails
-cp -R "$HERE/payload/digital-employee-app/app" guardrails/de-app
-cp -R "$HERE/payload/migrations" guardrails/de-migrations
-# overlay: keep migrations 001-003 of the installed app (payload carries all)
-cat "$HERE/payload/de_bridge.py" > de_bridge.py                      # in place (bind-mounted single file keeps its inode)
+cat "$HERE/payload/de_bridge.py" > de_bridge.py                      # in place (the Mac bind-mounted single file keeps its inode; same as deploy-m3m4)
+rm -rf acl/sidecar/policy acl/sidecar/tools                           # same replace-the-tree step as deploy-m3m4 (sidecar payload = M3/M4 sidecar + guard_client/login block)
 cp -R "$HERE/payload/sidecar/." acl/sidecar/
-cp "$HERE/payload/nginx/server.inc" "$HERE/payload/nginx/auth_request.inc" acl/nginx/
+cp "$HERE/payload/nginx/server.inc" "$HERE/payload/nginx/auth_request.inc" acl/nginx/      # de_identity.inc (M3/M4) stays untouched
 cp "$HERE/compose.guardrails.yml" compose.guardrails.yml
 sed -e "s|@TARGET@|$T|" -e "s|@PROFILE@|$PROFILE|" "$HERE/guard-admin.sh.tpl" > "$T/guard-admin.sh"; chmod 755 "$T/guard-admin.sh"       # host emergency CLI
+if [ "$BUILD_DE" = 1 ]; then
+  # Mac: DE app + migrations go INTO the build tree (like deploy-m3m4 does) and the image is rebuilt below; no bind-mount overlay
+  rm -rf de-service/app.gr de-service/migrations.gr
+  cp -R "$HERE/payload/digital-employee-app/app" de-service/app.gr && cp -R "$HERE/payload/migrations" de-service/migrations.gr || rollback "copy de-service tree"
+  rm -rf de-service/app de-service/migrations; mv de-service/app.gr de-service/app; mv de-service/migrations.gr de-service/migrations
+else
+  # box: read-only bind-mount overlay (compose.guardrails.box.yml) of a staged copy, stacked AFTER compose.m3m4.box.yml
+  rm -rf guardrails/de-app guardrails/de-migrations guardrails/de_bridge.py; mkdir -p guardrails
+  cp -R "$HERE/payload/digital-employee-app/app" guardrails/de-app; cp -R "$HERE/payload/migrations" guardrails/de-migrations; cp "$HERE/payload/de_bridge.py" guardrails/de_bridge.py
+  cp "$HERE/compose.guardrails.box.yml" compose.guardrails.box.yml
+fi
 if [ -f start.sh ] && ! grep -q 'compose.guardrails.yml' start.sh; then sed -i.tmp 's|-f compose.m3m4.yml|-f compose.m3m4.yml -f compose.guardrails.yml|' start.sh; rm -f start.sh.tmp; fi
-DC="$DC -f compose.guardrails.yml"
 
-# ---- 7. build + recreate
+# ---- 7. build + recreate (order as deploy-m3m4: gateway -> nginx -> DE api + bridge)
 step "build-recreate"
-$DC build access-gateway >/dev/null 2>&1 || rollback "build access-gateway"
-$DC up -d --force-recreate access-gateway digital-employee-api de-bridge >/dev/null 2>&1 || rollback "compose up"
-$D exec oe-full-proxy-1 sh -c "envsubst '\$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && nginx -t && nginx -s reload" >/dev/null 2>&1 || rollback "nginx reload"
+dc build access-gateway >"$BK/build1.log" 2>&1 || rollback "build access-gateway"
+if [ "$BUILD_DE" = 1 ]; then dc build digital-employee-migrate digital-employee-api >"$BK/build2.log" 2>&1 || rollback "build digital-employee-migrate/api image"; fi
+dc up -d --no-deps --force-recreate access-gateway >"$BK/up1.log" 2>&1 || rollback "compose up access-gateway"
+$D exec "$NGX_CT" sh -c "envsubst '\$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && nginx -t && nginx -s reload" >/dev/null 2>&1 || rollback "nginx reload"
+dc up -d --force-recreate digital-employee-api de-bridge >"$BK/up2.log" 2>&1 || rollback "compose up digital-employee-api/de-bridge"
+# the running DE image/tree must really contain the guardrails + rating code and migrations (on the Mac the build: section is on digital-employee-migrate)
+j=0; while [ $j -lt 30 ]; do [ "$($D inspect -f '{{.State.Running}}' "$API_CT" 2>/dev/null)" = true ] && break; j=$((j+1)); sleep 2; done
+for f in app/guardrails/engine.py app/rating/store.py migrations/004_guardrails.sql migrations/005_weekly_rating.sql migrations/002_scoped_views.sql; do
+  $D exec "$API_CT" test -f "/app/$f" >/dev/null 2>&1 || rollback "running DE api has no /app/$f (image not rebuilt / mount missing)"
+done
 
 # ---- 7b. widget assets (bind-mounted fe-dist; no container restart needed)
 step "frontend"
@@ -197,14 +239,14 @@ esac
 step "health"
 ok=0; i=0
 while [ $i -lt 40 ]; do
-  bad=0; for c in oe-full-access-gateway-1 oe-full-digital-employee-api-1 oe-full-de-bridge-1; do
+  bad=0; for c in "$GW_CT" "$API_CT" "$BR_CT"; do
     s=$($D inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null); [ "$s" = healthy ] || bad=1; done
   [ $bad = 0 ] && { ok=1; break; }; i=$((i+1)); sleep 3
 done
 [ $ok = 1 ] || rollback "containers not healthy"
 c=$(curl -sk -m 20 -o /dev/null -w '%{http_code}' "$PUB/login"); [ "$c" = 200 ] || rollback "public URL HTTP $c"
 # guard endpoint (machine token endpoint inside the DE container; token never printed)
-g=$($D exec oe-full-digital-employee-api-1 python -c "import os,urllib.request as u;r=u.Request('http://127.0.0.1:8000/internal/guard/status?login=health_probe',headers={'X-Guard-Token':os.environ['GUARD_STATUS_TOKEN']});print(u.urlopen(r,timeout=5).status)" 2>/dev/null)
+g=$($D exec "$API_CT" python -c "import os,urllib.request as u;r=u.Request('http://127.0.0.1:8000/internal/guard/status?login=health_probe',headers={'X-Guard-Token':os.environ['GUARD_STATUS_TOKEN']});print(u.urlopen(r,timeout=5).status)" 2>/dev/null)
 [ "$g" = 200 ] || rollback "guard status endpoint ($g)"
 bc=$(curl -sk -m 15 -o /dev/null -w '%{http_code}' "$PUB/api/OpenELIS-Global/rest/digital-employee/admin/guard/alerts")   # unauthenticated: must be refused, not 5xx
 case "$bc" in 401|403) : ;; *) rollback "admin guard path answered $bc without auth" ;; esac
@@ -212,7 +254,7 @@ case "$bc" in 401|403) : ;; *) rollback "admin guard path answered $bc without a
 rc=$(curl -sk -m 15 -o /dev/null -w '%{http_code}' "$PUB/api/OpenELIS-Global/rest/digital-employee/rating/status")
 case "$rc" in 401|403) : ;; *) rollback "rating status path answered $rc without auth" ;; esac
 # (2) DE api: signed, READ-ONLY admin summary of a far-future week (200 + weeks[]); writes nothing, creates no activity row
-rs=$($D exec -i oe-full-digital-employee-api-1 python - <<'PY' 2>/dev/null
+rs=$($D exec -i "$API_CT" python - <<'PY' 2>/dev/null
 import json, os, urllib.request as u
 from app.core.auth import sign_bridge_context
 from app.core.config import Settings
