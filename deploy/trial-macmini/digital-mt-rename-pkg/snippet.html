@@ -1,4 +1,8 @@
     <!-- astai-digital-mt-rename:begin (apply_digital_mt_rename.sh 注入；勿手改，rollback_digital_mt_rename.sh 會移除) -->
+    <style id="astai-digital-mt-rename-css">
+      /* 移除 widget header 的 subtitle「OpenELIS Clinical Assistant」/「OpenELIS 臨床檢驗助理」（使用者已要求移除；guardrails 的 widget chunk 會再帶回來，這裡以 CSS 隱藏）。 */
+      .de-widget-root .de-header-subtitle, [data-de-widget="true"] .de-header-subtitle, .de-panel-header .de-header-subtitle { display: none !important; }
+    </style>
     <script id="astai-digital-mt-rename-js">
       /* 數位醫檢師改名（執行期）：不論載入哪一版 widget chunk，只在 widget 容器內把使用者看得到的舊名稱換成新名稱。
          「數位員工」→「數位醫檢師」；"Digital Employee Assistant" / "Digital Employee" → "Digital MT"（Assistant 版一次吃掉，不會變成 "Digital MT Assistant"）。
