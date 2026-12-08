@@ -1,0 +1,24 @@
+--- a/etunnel.js	2026-12-08 16:00:43.254418643 +0800
++++ b/etunnel.js	2026-12-08 16:03:47.869534541 +0800
+@@ -374,6 +374,7 @@
+     let resp;
+     try {
+       resp = await fetch(`${target}${path}`, {
++        redirect: 'manual', // oe-full patch: pass 3xx (e.g. OE login redirect) through to the browser instead of following it
+         method: st.req.method,
+         headers,
+         body: ['GET', 'HEAD'].includes(st.req.method) ? undefined : body,
+@@ -400,6 +401,13 @@
+         else delete rh[ceKey];
+       }
+     }
++    // oe-full patch: keep Content-Length consistent with the body actually sent (recompression can change
++    // the gzip size, e.g. 1622 -> 1616) - otherwise browsers fail with ERR_CONTENT_LENGTH_MISMATCH.
++    for (const k of Object.keys(rh)) {
++      if (k.toLowerCase() === 'content-length' && st.req.method !== 'HEAD' && ![204, 304].includes(resp.status)) {
++        rh[k] = Array.isArray(rh[k]) ? [String(buf.length)] : String(buf.length);
++      }
++    }
+     send(JSON.stringify({ type: 'res', streamId: id, status: resp.status, headers: rh }));
+     for (let i = 0; i < buf.length; i += MAXP) sendBin(frame(0x01, id, buf.subarray(i, Math.min(i + MAXP, buf.length))));
+     sendBin(frame(0x02, id));

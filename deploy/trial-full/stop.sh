@@ -19,6 +19,10 @@ pids_here(){ # $1 = 指令列關鍵字
 # 1) 通道監督程序與 tunnelmole
 for p in $(pids_here "run_tmole_full.sh"); do kill "$p" && log "stopped tunnelmole supervisor pid $p"; done
 for p in $(pids_here "tunnelmole"); do [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$TRIAL_DIR" ] && kill "$p" && log "stopped tunnelmole client pid $p"; done
+for p in $(pids_here "run_etunnel_full.sh"); do kill "$p" && log "stopped etunnel supervisor pid $p"; done
+for p in $(pgrep -f "node_modules/.bin/etunnel"); do
+  case "$(readlink "/proc/$p/cwd" 2>/dev/null)" in "$TRIAL_DIR"/*) kill "$p" && log "stopped etunnel client pid $p";; esac
+done
 # 2) front proxy
 for p in $(pids_here "front_proxy.mjs"); do kill "$p" && log "stopped front_proxy.mjs pid $p"; done
 # 3) 容器與 volume

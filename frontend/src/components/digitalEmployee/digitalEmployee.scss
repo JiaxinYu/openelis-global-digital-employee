@@ -29,7 +29,7 @@
   height: 56px;
   border-radius: 50%;
   border: none;
-  background-color: #0f62fe;
+  background-color: #0043ce;
   color: #ffffff;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
@@ -145,7 +145,7 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background-color: #0f62fe;
+  background-color: #0043ce;
   color: #ffffff;
   flex-shrink: 0;
   overflow: hidden;
@@ -193,7 +193,7 @@
 
 .de-header-subtitle {
   font-size: 11px;
-  color: #c6c6c6;
+  color: #e0e0e0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -245,7 +245,7 @@
 }
 
 .de-lang-btn {
-  border-color: #525252;
+  border-color: #262626;
   font-weight: 500;
 }
 
@@ -266,7 +266,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  color: #521417;
+  color: #161616;
 
   strong {
     display: inline-flex;
@@ -294,7 +294,7 @@
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #525252;
+  color: #161616;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -308,7 +308,7 @@
   &--active {
     color: #161616;
     font-weight: 600;
-    border-bottom-color: #0f62fe;
+    border-bottom-color: #0043ce;
     background-color: #ffffff;
   }
 }
@@ -358,7 +358,7 @@
 }
 
 .de-context-pill {
-  color: #525252;
+  color: #262626;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -378,7 +378,7 @@
 .de-link-btn {
   background: none;
   border: none;
-  color: #0f62fe;
+  color: #0043ce;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -412,7 +412,7 @@
 
   p {
     font-size: 12px;
-    color: #525252;
+    color: #262626;
     margin: 0 0 14px;
     line-height: 1.45;
   }
@@ -421,7 +421,7 @@
 .de-quick-prompts-label {
   font-size: 11px;
   font-weight: 600;
-  color: #6f6f6f;
+  color: #393939;
   text-transform: uppercase;
   margin-bottom: 8px;
 }
@@ -435,7 +435,7 @@
 .de-quick-prompt-chip {
   padding: 6px 10px;
   font-size: 12px;
-  color: #0f62fe;
+  color: #0043ce;
   background-color: #edf5ff;
   border: 1px solid #a6c8ff;
   border-radius: 16px;
@@ -456,7 +456,7 @@
     align-self: flex-end;
 
     .de-msg-bubble {
-      background-color: #0f62fe;
+      background-color: #0043ce;
       color: #ffffff;
       border-radius: 12px 12px 2px 12px;
     }
@@ -476,8 +476,8 @@
 
   &--error .de-msg-bubble {
     background-color: #fff1f1;
-    border-color: #ffb3b8;
-    color: #750e13;
+    border-color: #da1e28;
+    color: #161616;
   }
 }
 
@@ -556,7 +556,7 @@
   }
 
   .de-md-link {
-    color: #0f62fe;
+    color: #0043ce;
     text-decoration: underline;
   }
 }
@@ -617,7 +617,7 @@
 
 .de-kpi-label {
   font-size: 11px;
-  color: #525252;
+  color: #262626;
 }
 
 .de-kpi-value {
@@ -630,7 +630,7 @@
 .de-kpi-unit {
   font-size: 11px;
   font-weight: 400;
-  color: #6f6f6f;
+  color: #393939;
   margin-left: 3px;
 }
 
@@ -711,7 +711,7 @@
 
 .de-chart-empty {
   font-size: 12px;
-  color: #6f6f6f;
+  color: #393939;
   padding: 12px 0;
   text-align: center;
 }
@@ -830,11 +830,11 @@
 }
 
 .de-hitl-old {
-  color: #6f6f6f;
+  color: #393939;
 }
 
 .de-hitl-new {
-  color: #0f62fe;
+  color: #0043ce;
 }
 
 .de-hitl-skip-reason {
@@ -845,7 +845,7 @@
 .de-hitl-safety-note {
   margin-top: 6px;
   font-size: 11px;
-  color: #525252;
+  color: #262626;
 }
 
 .de-hitl-kv {
@@ -863,7 +863,7 @@
 
   dt {
     font-weight: 600;
-    color: #525252;
+    color: #262626;
     min-width: 90px;
   }
 
@@ -895,7 +895,7 @@
 }
 
 .de-secret-once-hint {
-  color: #525252;
+  color: #262626;
   margin-bottom: 6px;
 }
 
@@ -991,7 +991,7 @@
 
 .de-item-meta {
   font-size: 11px;
-  color: #525252;
+  color: #262626;
   margin-top: 2px;
 }
 
@@ -1033,7 +1033,7 @@
 }
 
 .de-run-time {
-  color: #6f6f6f;
+  color: #393939;
   flex-shrink: 0;
 }
 
@@ -1069,7 +1069,7 @@
 
   dt {
     font-size: 11px;
-    color: #525252;
+    color: #262626;
   }
 
   dd {
@@ -1117,7 +1117,7 @@
 .de-empty-state,
 .de-muted-text {
   font-size: 12px;
-  color: #6f6f6f;
+  color: #393939;
   padding: 10px 4px;
 }
 
@@ -1155,4 +1155,94 @@
   transition:
     background-color 0.25s ease,
     outline-color 0.25s ease;
+}
+
+/* ===== Readability: dark text on every light surface (WCAG AA ≥ 4.5:1) =====
+ * OE 的全域主題會把部分 Carbon 元件文字設成白色（label、toggle、inline loading），
+ * 在 Widget 的白 / 淺灰底上幾乎看不見；這裡在 Widget 範圍內一律改為深色字。
+ * 稽核：deploy/trial-full/verify/verify_contrast.mjs（逐一量測面板內所有可見文字的對比度）。 */
+.de-widget-root .de-panel {
+  .cds--label,
+  .cds--form__helper-text,
+  .cds--toggle__text,
+  .cds--toggle__label-text,
+  .cds--inline-loading__text,
+  .cds--checkbox-label-text,
+  .cds--radio-button__label-text,
+  .cds--select-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--search-input,
+  .cds--list-box__label {
+    color: #161616;
+  }
+
+  /* OE 主題把 Carbon 輸入框底色設成深灰（#262626）→ 改回淺底，配深色字 */
+  .cds--search-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--select-input {
+    background-color: #f4f4f4;
+  }
+
+  .cds--search-magnifier-icon,
+  .cds--search-close svg {
+    fill: #161616;
+  }
+
+  .cds--text-input::placeholder,
+  .cds--text-area::placeholder,
+  .cds--search-input::placeholder {
+    color: #525252;
+  }
+
+  .cds--btn--ghost,
+  .cds--btn--tertiary {
+    color: #161616;
+
+    .cds--btn__icon,
+    svg {
+      fill: #161616;
+    }
+  }
+
+  .cds--btn--primary:not(:disabled) {
+    background-color: #0043ce;
+    color: #ffffff;
+
+    &:hover {
+      background-color: #002d9c;
+    }
+  }
+
+  /* 停用中的按鈕（例如沒輸入文字時的 Send）：淺灰底 + 深灰字，仍可讀（≈ 9:1） */
+  .cds--btn:disabled,
+  .cds--btn.cds--btn--disabled {
+    background-color: #e0e0e0;
+    border-color: #a8a8a8;
+    color: #393939;
+    cursor: not-allowed;
+
+    .cds--btn__icon,
+    svg {
+      fill: #393939;
+    }
+  }
+}
+
+.de-offline-banner .cds--btn--ghost {
+  flex-shrink: 0;
+  background-color: #ffffff;
+  border: 1px solid #161616;
+  color: #161616;
+
+  &:hover {
+    background-color: #f4f4f4;
+    color: #000000;
+  }
+
+  .cds--btn__icon,
+  svg {
+    fill: #161616;
+  }
 }

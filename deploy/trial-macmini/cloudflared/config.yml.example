@@ -1,0 +1,8 @@
+# AST.AI 試用站 named tunnel（astai-trial）→ https://trial.astai.me
+tunnel: <TUNNEL_ID>
+credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+no-autoupdate: true
+ingress:
+  - hostname: trial.astai.me
+    service: http://front-proxy:18082
+  - service: http_status:404

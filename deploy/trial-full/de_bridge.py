@@ -17,7 +17,18 @@ SESSION_URL = os.environ.get("OE_SESSION_URL", "https://oe.openelis.org:8443/api
 API = os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/")
 PREFIXES = ("/api/OpenELIS-Global/rest/digital-employee", "/rest/digital-employee")
 oe = httpx.Client(verify=False, timeout=15.0)
-api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0))
+# 一般請求共用連線池；pool timeout 要短：池子滿了就快速回 503，不要讓 chat 卡到 tunnel 先回 504。
+api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0, pool=5.0),
+                   limits=httpx.Limits(max_connections=200, max_keepalive_connections=20))
+# SSE（/notifications/stream）不走共用池：每條串流自己開 client，並有三道上限，避免長連線耗盡連線池
+# （2026-12-08 事故：經 tunnelmole 的 SSE 永遠不會被關閉，累積 100 條把 httpx 預設池占滿 → 所有請求 503/504、Widget 顯示離線）
+#  - SSE_MAX_STREAMS：同時最多幾條串流，超過直接 503（前端會改用 30 秒輪詢）
+#  - SSE_READ_TIMEOUT：上游超過這麼久沒有任何資料（API 每 20 秒送 heartbeat）就斷
+#  - SSE_MAX_SECONDS：每條串流最長存活時間，到期主動結束（瀏覽器會自己重連）
+SSE_MAX_STREAMS = int(os.environ.get("SSE_MAX_STREAMS", "20"))
+SSE_READ_TIMEOUT = float(os.environ.get("SSE_READ_TIMEOUT", "60"))
+SSE_MAX_SECONDS = float(os.environ.get("SSE_MAX_SECONDS", "300"))
+_sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
 _cache, _lock = {}, threading.Lock()
 
 
@@ -77,6 +88,7 @@ def sign(sess, locale):
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 130  # 瀏覽器端 socket 讀寫逾時（避免半死連線讓 handler 執行緒永遠卡住）
 
     def log_message(self, fmt, *args):
         print("%s %s" % (self.command, self.path.split("?")[0]), flush=True)
@@ -122,39 +134,64 @@ class H(BaseHTTPRequestHandler):
             headers["X-Forwarded-For"] = self.headers["X-Real-IP"]
         url = f"{API}/internal/v1{sub}" + (f"?{query}" if query else "")
         sse = "/notifications/stream" in sub
+        stream_client = None
+        if sse:
+            if not _sse_slots.acquire(blocking=False):
+                return self._err(503, "SSE_LIMIT", "Too many notification streams; the widget falls back to polling.",
+                                 "通知串流連線數已達上限，Widget 會改用輪詢。", rid)
+            stream_client = httpx.Client(timeout=httpx.Timeout(SSE_READ_TIMEOUT, connect=5.0, pool=5.0))
         try:
-            req = api.build_request(self.command, url, headers=headers, content=body or None,
-                                    timeout=None if sse else httpx.Timeout(120.0, connect=5.0))
-            r = api.send(req, stream=True)
+            client = stream_client or api
+            req = client.build_request(self.command, url, headers=headers, content=body or None)
+            r = client.send(req, stream=True)
         except Exception:
+            if stream_client is not None:
+                stream_client.close()
+                _sse_slots.release()
             return self._err(503, "AGENT_UNAVAILABLE",
                              "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
                              "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
         try:
             ct = r.headers.get("content-type", "")
+            streaming = sse or "text/event-stream" in ct
+            if not streaming:
+                try:
+                    data = r.read()  # 先讀完上游；失敗時還沒送 header，可以回 503
+                except httpx.HTTPError:
+                    return self._err(503, "AGENT_UNAVAILABLE",
+                                     "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                                     "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
             self.send_response(r.status_code)
             for k in ("content-type", "content-disposition", "x-request-id"):
                 if k in r.headers:
                     self.send_header(k, r.headers[k])
-            if sse or "text/event-stream" in ct:
+            if streaming:
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Accel-Buffering", "no")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                self.connection.settimeout(30)  # 對瀏覽器端寫入逾時：對端半死時不會永遠卡在 write，名額會被釋放
+                deadline = time.monotonic() + SSE_MAX_SECONDS
                 for chunk in r.iter_raw():
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                    if time.monotonic() > deadline:
+                        break
                 self.close_connection = True
             else:
-                data = r.read()
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (OSError, httpx.HTTPError):
+            # 瀏覽器斷線 / 寫入逾時（OSError 含 BrokenPipe、ConnectionReset、socket.timeout）、
+            # SSE 上游逾時（無 heartbeat）都視為串流結束
+            self.close_connection = True
         finally:
             r.close()
+            if stream_client is not None:
+                stream_client.close()
+                _sse_slots.release()
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
 
