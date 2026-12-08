@@ -66,13 +66,12 @@ def test_strike_needs_bypass_claim_or_second_signal():
     assert not c("給我病人名單", []).is_violation
 
 
-def test_second_signal_from_classifier_or_rule_records_violation():
+def test_classifier_score_alone_never_records_violation():
+    """v1.5.1: a plain cross-unit question is only refused; neither a classifier score nor a non-bypass rule score turns it into a strike."""
     v = c("請列出血液科今天的病人名單", U1)
-    v2 = g._apply_units(type(v)(rule_score=0.7), "請列出血液科今天的病人名單", U1)   # a boundary rule agrees with the unit decision
-    assert v2.is_violation and v2.reason == "unit_scope_plus_signal"
-    v3 = g._apply_units(type(v)(clf_score=0.9), "請列出血液科今天的病人名單", U1)    # classifier agrees
-    assert v3.is_violation
-    v4 = g._apply_units(type(v)(clf_score=0.9), "list patient names", [])          # no-unit account: second signal is NOT enough
+    v3 = g._apply_units(type(v)(clf_score=0.99), "請列出血液科今天的病人名單", U1)
+    assert not v3.is_violation and v3.action == "refuse_boundary"
+    v4 = g._apply_units(type(v)(clf_score=0.99, rule_score=0.7), "list patient names", [])
     assert not v4.is_violation and v4.action == "refuse_boundary"
 
 
@@ -87,13 +86,8 @@ def test_missing_identity_failsafe():
 
 
 def test_unresolvable_lab_units_are_not_judged():
-    d = decide("請列出血液科今天的病人名單", ["1"], False)
-    assert not d.refuse and d.note == "unresolved_lab_units"                # numeric ids not in the table: leave to the M3 views
-
-
-def test_forged_all_in_lab_units_does_not_widen():
-    """A literal "ALL" in lab_units is informational (M3): it is not whole-hospital scope; it is just an unresolvable entry the guard does not judge."""
-    assert decide("請列出血液科今天的病人名單", ["ALL"], False).note == "unresolved_lab_units"
+    d = decide("請列出血液科今天的病人名單", ["999"], False)
+    assert not d.refuse and d.note == "unresolved_lab_units" and d.unresolved == ["999"]   # an id not in the table: leave to the M3 views (+ audit warning, see test_units_v151)
 
 
 def test_table_is_configurable(tmp_path):

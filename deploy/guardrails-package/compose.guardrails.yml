@@ -9,6 +9,9 @@ services:
       - GUARD_ENABLED=true
       - GUARD_STATUS_TOKEN=${GUARD_STATUS_TOKEN}
       - GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}
+      # unit table (names / test_section ids / tests per lab unit); default file ships inside the DE app tree (/app/app = image on the Mac, read-only bind mount on the box). Override: point to another mounted JSON.
+      - GUARD_UNIT_TABLE=${GUARD_UNIT_TABLE:-/app/app/guardrails/unit_table.default.json}
+      - GUARD_UNIT_WARN_INTERVAL_SECONDS=${GUARD_UNIT_WARN_INTERVAL_SECONDS:-3600}
       - RATING_ENABLED=${RATING_ENABLED:-true}
       - RATING_TZ=Asia/Taipei
   de-bridge:

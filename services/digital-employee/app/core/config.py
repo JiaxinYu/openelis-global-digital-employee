@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
     guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # optional 3rd opinion on boundary cases (non-mock provider only)
     guard_unit_table: str = Field(default="", alias="GUARD_UNIT_TABLE")                         # optional JSON file: unit names / synonyms / tests for the unit-aware guard (empty = built-in table)
+    guard_unit_warn_interval_seconds: int = Field(default=3600, alias="GUARD_UNIT_WARN_INTERVAL_SECONDS")  # throttle of the GUARD_UNIT_UNRESOLVED audit warning, per (login, unresolved value set)
     guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
 
     # Weekly rating (ISO week in Asia/Taipei, asked once per user per week; state is decided by the server)

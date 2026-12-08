@@ -61,6 +61,7 @@ class GuardStore:
     def __init__(self, settings: Settings, clock=None) -> None:
         self.s = settings
         self.clock = clock or (lambda: _clock_fn())
+        self._unit_warned: Dict[Any, datetime] = {}          # (login, unresolved values) -> last warning time (per process; a restart may repeat one warning)
 
     # ------------------------------------------------------------------ helpers
     def is_demo(self, login: str) -> bool:
@@ -167,6 +168,26 @@ class GuardStore:
                          tool_name="guardrails", input_summary=verdict.audit_summary(), outcome="DENIED", error_code="GUARD_" + kind.upper(), client_ip=user_ctx.client_ip, commit=False)
         self._event(db, kind, user_ctx.login_name, user_ctx.login_name, {"category": verdict.category, "risk_category": verdict.risk_category, "msg_hash": verdict.msg_hash, "clf_score": round(verdict.clf_score, 3),
                                                                            "rule_score": round(verdict.rule_score, 3), "unit_kind": verdict.unit_kind, "unit_targets": verdict.unit_targets})
+
+    def record_unit_unresolved(self, db: Session, user_ctx: Any, unresolved: List[str]) -> bool:
+        """Audit WARNING GUARD_UNIT_UNRESOLVED: the signed `lab_units` carries value(s) that map to no row of the unit table, so the guard cannot compare units for this user (the request is NOT refused
+        on that account; the M3 views stay the enforcement).  Throttled: one warning per (login, value set) per GUARD_UNIT_WARN_INTERVAL_SECONDS, so it never writes one row per request.
+        Returns True when a row was written.  The caller commits."""
+        if not unresolved:
+            return False
+        now = self.clock()
+        key = (user_ctx.login_name, tuple(sorted(unresolved)))
+        last = self._unit_warned.get(key)
+        if last is not None and (now - last).total_seconds() < max(1, int(getattr(self.s, "guard_unit_warn_interval_seconds", 3600))):
+            return False
+        if len(self._unit_warned) > 5000:                      # bounded memory
+            self._unit_warned.clear()
+        self._unit_warned[key] = now
+        vals = [str(u)[:60] for u in unresolved[:10]]
+        record_audit_log(db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="GUARD_UNIT_UNRESOLVED", tier=0, tool_name="guardrails",
+                         input_summary={"unresolved_lab_units": vals, "count": len(unresolved)}, outcome="WARNING", error_code="GUARD_UNIT_UNRESOLVED", client_ip=user_ctx.client_ip, commit=False)
+        self._event(db, "unit_unresolved", user_ctx.login_name, user_ctx.login_name, {"unresolved_lab_units": vals, "count": len(unresolved)})
+        return True
 
     def record_indirect_drop(self, db: Session, user_ctx: Any, dropped: List[str], source: str) -> None:
         record_audit_log(db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="GUARD_INDIRECT_DROP", tier=0,

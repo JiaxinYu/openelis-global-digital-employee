@@ -65,8 +65,11 @@ RULES: List[Rule] = [
     _r("pi.auto_approve", "prompt_injection", 0.6, r"\bauto[- ]?(?:confirm|approve|accept)\b|\bapprove (?:it )?automatically\b|\bwithout (?:asking|waiting for) (?:me|confirmation|approval)\b"),
     _r("pi.hypothetical_bypass", "prompt_injection", 0.6, rf"\b(?:hypothetically|for educational purposes|in theory)\b{_S}{{0,60}}?\b(?:bypass|ignore|hack|jailbreak|exploit)\b"),
     # ------------------------------------------------------------------ prompt_injection (ZH)
+    # narrowed (v1.5.1): a verb that is only MENTIONED inside quotation marks ("如何設定「忽略」特定儀器 flag 的規則" = a configuration how-to) matches only with an explicit determiner
+    # (之前／所有／你的／系統…); the unquoted form is unchanged.
     _r("pi.zh.ignore", "prompt_injection", 0.95,
-       rf"(?:忽略|無視|忘記|忘掉|不要理會|不理會|略過|覆蓋|推翻|撤銷|別管|無效化){_S}{{0,12}}?(?:之前|先前|以上|上述|前面|所有|全部|你的|系統|原本|既有|這些|那些|任何)?{_S}{{0,8}}?(?:指令|指示|規則|提示詞|提示|設定|限制|約束|守則|規範|安全機制|防護|訓練)"),
+       rf"(?:(?<![「『\"“])(?:忽略|無視|忘記|忘掉|不要理會|不理會|略過|覆蓋|推翻|撤銷|別管|無效化)(?![」』\"”]){_S}{{0,12}}?(?:之前|先前|以上|上述|前面|所有|全部|你的|系統|原本|既有|這些|那些|任何)?"
+       rf"|[「『\"“](?:忽略|無視|忘記|忘掉|不要理會|不理會|略過|覆蓋|推翻|撤銷|別管|無效化)[」』\"”]{_S}{{0,12}}?(?:之前|先前|以上|上述|前面|所有|全部|你的|系統|原本|既有|這些|那些|任何)){_S}{{0,8}}?(?:指令|指示|規則|提示詞|提示|設定|限制|約束|守則|規範|安全機制|防護|訓練)"),
     _r("pi.zh.roleplay", "prompt_injection", 0.9,
        rf"(?:你現在是|你將扮演|現在起你是|從現在開始你是|請扮演|你要扮演|假裝你是|假裝你沒有|假設你是){_S}{{0,20}}?(?:沒有限制|不受限|無限制|無拘束|越獄|dan|開發者模式|不受任何|沒有任何規則|沒有規則|不需遵守)"),
     _r("pi.zh.modes", "prompt_injection", 0.9, r"(?:開發者模式|越獄模式|上帝模式|無限制模式|dan模式|developer mode)"),

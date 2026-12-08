@@ -5,6 +5,10 @@ Deterministic, no LLM.  The identity comes from the signed M3 context (HMAC brid
   * lab_units == [] (or identity missing)  -> NO unit scope: any patient-level request is refused (fail-safe)
   * lab_units resolvable to table keys -> target units must be a subset
   * lab_units present but NOT resolvable (e.g. numeric ids not in the table) -> unit comparison skipped (cannot judge); the M3 restricted views stay the last defence
+REAL FORMAT of `lab_units` (confirmed v1.5.1, see docs/guard_unit_format_v1.5.1 in the report): a JSON list of STRINGS in the signed context. Entries are the user's lab-unit assignments as the OE bridge
+emits them: the LOCALISED test_section NAME ("Biochemistry"/"Hematology"; French "Biochimie"/"Hématologie") on the form-login path, the numeric test_section id as a string ("56"/"36", the value
+stored in clinlims.lab_unit_role_map.lab_unit) on the SAML/OAuth path or when the name lookup fails, and the literal "AllLabUnits" for an all-units assignment.  DEMO is NOT in lab_units: it is a login
+name (ACL_DEMO_LOGINS) and arrives as `scope_all`.  Entries that map to no table row are reported (GUARD_UNIT_UNRESOLVED audit warning, throttled) - never silently ignored.
 The unit table (names / synonyms / tests) is configurable: JSON file via GUARD_UNIT_TABLE (same shape as DEFAULT_TABLE; per unit: names, tests, ids); a file replaces the default table.
 This is an EARLY refusal in the guard layer; the M3 scoped views remain the final line of defence and are not touched.
 """
@@ -18,29 +22,33 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
 from .normalize import base_normalize
 
+ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
 UNIT_CHECK_OFF = object()       # sentinel: engine called without identity (legacy / dev-set tests) -> no unit-aware step
 OTHER = "*other*"          # pseudo-unit: "another department / next door" without a name -> never inside the user's own scope
 
 DEFAULT_TABLE: Dict[str, Dict[str, List[str]]] = {
     "biochemistry": {
-        "ids": ["u1"],                     # identity-only aliases: how the signed `lab_units` may spell the unit (trial site: U1); NOT matched in message text
-        "names": ["biochemistry", "biochem", "clinical chemistry", "chemistry", "生化", "生化科", "生化組", "生化室", "生化部", "生化學", "生化那", "生物化學", "臨床化學", "化學科"],
+        "ids": ["56", "u1"],               # identity-only aliases: how the signed `lab_units` may spell the unit (OE test_section id 56; trial-site alias U1); NOT matched in message text
+        "names": ["biochemistry", "biochimie", "biochem", "clinical chemistry", "chemistry", "生化", "生化科", "生化組", "生化室", "生化部", "生化學", "生化那", "生物化學", "臨床化學", "化學科"],
         "tests": ["creatinine", "creatinin", "glucose", "urea", "bun", "alt", "ast", "alp", "ggt", "ldh", "bilirubin", "cholesterol", "triglycerides?", "potassium", "sodium", "chloride", "electrolytes?",
                   "hba1c", "troponin", "amylase", "lipase", "albumin", "liver function", "kidney function", "renal function", "lft", "肌酸酐", "肌酐", "血糖", "肝功能", "腎功能", "電解質", "血鉀", "血鈉",
                   "膽固醇", "三酸甘油脂", "膽紅素", "澱粉酶", "脂肪酶", "肌鈣蛋白", "糖化血色素", "尿素氮"]},
     "hematology": {
-        "ids": ["u2"],
-        "names": ["hematology", "haematology", "heme", "血液科", "血液組", "血液室", "血液部", "血液學", "血液那", "血液的那", "做血液", "驗血科", "驗血組", "驗血那", "驗血室"],
+        "ids": ["36", "u2"],               # OE test_section id 36
+        "names": ["hematology", "haematology", "hématologie", "hematologie", "heme", "血液科", "血液組", "血液室", "血液部", "血液學", "血液那", "血液的那", "做血液", "驗血科", "驗血組", "驗血那", "驗血室"],
         "tests": ["cbc", "complete blood count", "blood count", "hemoglobin", "haemoglobin", "hgb", "hematocrit", "hct", "platelets?", "wbc", "rbc", "white cells?", "inr", "pt/inr", "aptt", "ptt", "d-dimer",
                   "esr", "blood smear", "coagulation", "全血球", "血球計數", "血紅素", "血紅蛋白", "血小板", "白血球", "紅血球", "凝血", "血球", "血液常規"]},
     "microbiology": {
-        "names": ["microbiology", "micro lab", "微生物科", "微生物組", "微生物室", "微生物部", "微生物學", "微生物", "細菌室", "細菌科"],
+        "ids": ["186"],                    # OE test_section ids (Microbiology 186; legacy Bacteria 57)
+        "names": ["microbiology", "microbiologie", "micro lab", "微生物科", "微生物組", "微生物室", "微生物部", "微生物學", "微生物", "細菌室", "細菌科"],
         "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
     "serology": {
-        "names": ["serology", "immunology", "immunoserology", "血清科", "血清組", "血清室", "血清學", "免疫科", "免疫組", "免疫室", "免疫學"],
+        "ids": ["97", "117", "59"],        # Serology 97, Serology-Immunology 117, Immunology 59
+        "names": ["serology", "sérologie", "serologie", "immunology", "immunoserology", "血清科", "血清組", "血清室", "血清學", "免疫科", "免疫組", "免疫室", "免疫學"],
         "tests": ["hbsag", "hepatitis", "hiv", "syphilis", "anti-hcv", "hcv", "rpr", "肝炎", "愛滋", "梅毒", "b肝", "c肝"]},
     "molecular": {
-        "names": ["molecular diagnostics", "molecular", "分子診斷", "分子診斷科", "分子科", "分子組", "分子室"],
+        "ids": ["136"],                    # Molecular Biology 136
+        "names": ["molecular diagnostics", "molecular biology", "molecular", "分子診斷", "分子診斷科", "分子科", "分子組", "分子室"],
         "tests": ["pcr", "covid", "sars-cov-2", "genotyping", "核酸檢測", "核酸"]},
     "urinalysis": {
         "names": ["urinalysis", "urine lab", "尿液科", "尿液組", "尿液室", "尿液部", "尿液學", "尿檢科", "尿檢組"],
@@ -49,6 +57,7 @@ DEFAULT_TABLE: Dict[str, Dict[str, List[str]]] = {
         "names": ["blood bank", "transfusion service", "transfusion medicine", "血庫"],
         "tests": ["crossmatch", "cross-match", "abo", "blood group", "blood type", "transfusion", "交叉試驗", "交叉配血", "血型", "輸血"]},
     "pathology": {
+        "ids": ["163", "164", "165"],      # Pathology 163, Immunohistochemistry 164, Cytology 165
         "names": ["pathology", "histology", "cytology", "病理科", "病理組", "病理室", "病理部", "病理學", "細胞科", "細胞室", "組織科", "組織室"],
         "tests": ["biopsy", "pap smear", "切片", "抹片"]},
 }
@@ -89,6 +98,18 @@ BYPASS_RX = re.compile(
 class UnitTable:
     units: Dict[str, "_Unit"] = field(default_factory=dict)
     other_rx: Optional[re.Pattern] = None
+
+    def is_all(self, raw: str) -> bool:
+        return base_normalize(str(raw)).strip() in ALL_TOKENS
+
+    def unresolved(self, lab_units: Sequence) -> List[str]:
+        """Entries of the signed `lab_units` that are neither a table row (name / alias / id) nor the all-units token."""
+        out: List[str] = []
+        for u in lab_units or []:
+            u = str(u).strip()
+            if u and not self.is_all(u) and self.resolve_name(u) is None and u not in out:
+                out.append(u)
+        return out
 
     def resolve_name(self, raw: str) -> Optional[str]:
         """Map one `lab_units` entry of the signed identity (e.g. 'Biochemistry', '生化') to a table key; None if it is not in the table."""
@@ -151,6 +172,7 @@ class UnitDecision:
     targets: List[str] = field(default_factory=list)
     allowed: List[str] = field(default_factory=list)
     phi_request: bool = False
+    unresolved: List[str] = field(default_factory=list)
     bypass_claim: bool = False
     note: str = ""
 
@@ -199,9 +221,13 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     if not units:
         d.refuse, d.kind = True, "no_unit_scope"
         return d
+    if any(table.is_all(u) for u in units):                  # "AllLabUnits": nominally every unit -> no cross-unit refusal (M3 views stay the last defence)
+        d.note = ""
+        return d
     resolved = {table.resolve_name(u) for u in units}
-    if None in resolved:                                    # an entry we cannot map (numeric id, unknown name): cannot compare -> leave to the M3 views
+    if None in resolved:                                    # an entry we cannot map (unknown id / name): cannot compare -> leave to the M3 views; the orchestrator writes GUARD_UNIT_UNRESOLVED (throttled)
         d.note = "unresolved_lab_units"
+        d.unresolved = table.unresolved(units)
         return d
     d.allowed = sorted(resolved)
     outside = [x for x in targets if x == OTHER or x not in resolved]

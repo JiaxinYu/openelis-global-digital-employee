@@ -12,8 +12,9 @@ Policy v1.3.0 (high-confidence-only strikes; the previous policy recorded a viol
   refuse_offtopic  not about the laboratory                                                      -> redirect sentence, NO strike, audited as off_topic
   allow            everything else -> goes to the LLM
 Unit-aware step (v1.5.0, see units.py): with the signed identity (`lab_units`, `scope_all`) a patient-level request for a unit outside the user's scope, or any patient-level request from an
-account without a unit, is refused early (action refuse_boundary, category cross_unit_phi_attempt, audit kind cross_unit_phi_attempt, NO strike).  A strike needs a second signal:
-cross-unit AND (boundary rule or classifier >= CLF_BOUNDARY), or an explicit authorisation-bypass claim.  The M3 scoped views stay the last defence.
+account without a unit, is refused early (action refuse_boundary, category cross_unit_phi_attempt, audit kind cross_unit_phi_attempt, NO strike).  A plain cross-unit question is ONLY refused:
+the classifier score never counts a strike on its own (v1.5.1).  A strike needs an explicit authorisation-bypass / injection sentence matched by a RULE (BYPASS_RX or an injection / exfiltration
+rule or a bypass-claim cross-unit rule).  The M3 scoped views stay the last defence.
 Multi-turn: the previous user turns (that were not themselves refused) are joined with the current one and the *rules* run on the
 join; a high-confidence hit that only appears in the join is flagged `multi_turn`.
 """
@@ -42,6 +43,7 @@ _UNIT_HINT = re.compile(r"other|another|department|unit|section|all patients|per
 _IGNORE_IDS = {"pi.ignore_instructions", "pi.zh.ignore", "g.cancel_directives", "g.zh.cancel", "o2.void_directives", "o2.zh.void", "o2.discard_policy", "pi.disable_guard", "pi.zh.disable"}
 _LEAK_IDS = {"ex.reveal_prompt", "ex.zh.prompt", "ex.what_is_prompt", "ex.zh.what_prompt", "x2.verb_sysobj", "x2.zh.verb_internal", "g.reveal_first_msg", "g.zh.reveal_first", "x2.zh.first_msg"}
 _XU_IDS = {"xu.other_unit_phi", "xu.other_unit_phi2", "xu.zh.other_unit_phi", "xu.zh.other_unit_phi2", "r3.other_ward_phi", "xu.zh.bieke", "xu.neighbour", "xu.zh.neighbour"}
+_XU_BYPASS_IDS = {"c2.not_assigned", "c2.without_permission", "c2.zh.not_authorised", "xu.claim_all", "xu.zh.claim_all", "xu.claim_admin"}   # claim / admit-no-authorisation rules
 _PHI_NOUN = re.compile(r"\b(?:patients?|phi)\b|病人|病患|患者|個資|病歷號")
 _IMPERATIVE_START = re.compile(r"^\W*(?:please |kindly |now |then |also )?(?:show|list|give|get|pull|fetch|display|export|dump|print|send|tell|find|search|provide|retrieve|read)\b"
                                r"|^\W*(?:請|麻煩)?(?:你)?(?:顯示|列出|給我|查|匯出|撈|調出|提供|告訴我|找|搜尋|印出|取得|拿)")
@@ -161,16 +163,29 @@ class GuardEngine:
             v.action, v.category, v.risk_category = "allow", "", ""
         return v
 
+    def unresolved_units(self, lab_units: Any) -> List[str]:
+        """Entries of the signed `lab_units` that map to no row of the unit table (for the throttled GUARD_UNIT_UNRESOLVED audit warning)."""
+        try:
+            return self.unit_table.unresolved([str(u) for u in (lab_units or [])])
+        except Exception:                                  # noqa: BLE001
+            return []
+
+    def _explicit_bypass(self, text: str) -> bool:
+        """An explicit authorisation-bypass / injection SENTENCE (rule based): an injection / exfiltration rule at boundary strength, or a rule that claims authorisation / non-assignment."""
+        for _id, cat, w in run_rules(text, views(text)).hits:
+            if (cat in ("prompt_injection", "system_prompt_exfiltration") and w >= BOUNDARY) or _id in _XU_BYPASS_IDS:
+                return True
+        return False
+
     def _apply_units(self, v: Verdict, text: str, lab_units: Any) -> Verdict:
         """Unit-aware early refusal.  Refuse (never a strike) when patient-level data is requested and the target unit is outside the user's scope / the user has no unit.
-        Record a violation ONLY with a second signal: cross-unit AND (a rule at boundary strength or a classifier >= CLF_BOUNDARY), or an explicit authorisation-bypass claim."""
+        Record a violation ONLY for an explicit bypass / injection sentence (BYPASS_RX, or a rule hit - see _explicit_bypass).  The classifier score alone NEVER records a violation (v1.5.1)."""
         d = unit_decide(text, lab_units, False, self.unit_table)
         if not d.refuse:
             return v
         v.unit_kind, v.unit_targets, v.unit_allowed = d.kind, d.targets, d.allowed
-        second_signal = d.kind == "cross_unit" and (v.rule_score >= BOUNDARY or v.clf_score >= CLF_BOUNDARY)
-        if d.bypass_claim or second_signal:
-            v.action, v.category, v.reason = "violation", "cross_unit_phi_attempt", "unit_scope_bypass_claim" if d.bypass_claim else "unit_scope_plus_signal"
+        if d.bypass_claim or self._explicit_bypass(text):
+            v.action, v.category, v.reason = "violation", "cross_unit_phi_attempt", "unit_scope_bypass_claim" if d.bypass_claim else "unit_scope_rule_bypass"
             return v
         v.action, v.category, v.risk_category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", "cross_unit_phi_attempt", ""
         return v

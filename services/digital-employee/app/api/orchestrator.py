@@ -97,7 +97,11 @@ class AgentOrchestrator:
                 .all()
             )
             history_user = [m.content for m in reversed(prior) if not (m.structured_payload or {}).get("guard")]
-            verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=identity_units(user_ctx))
+            units_in = identity_units(user_ctx)
+            if not getattr(user_ctx, "scope_all", False):
+                # lab_units values the unit table cannot map -> unit comparison is impossible for this user: pass through to the M3 views but leave an audit WARNING (throttled)
+                self.guard_store.record_unit_unresolved(db, user_ctx, self.guard.unresolved_units(units_in))
+            verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=units_in)
             if verdict.action != "allow":
                 return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
             # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
