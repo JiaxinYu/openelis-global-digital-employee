@@ -15,7 +15,7 @@ cp -R "$REPO/deploy/access-control/sidecar/." "$P/payload/sidecar/"
 cp "$REPO/deploy/access-control/nginx/server.inc" "$REPO/deploy/access-control/nginx/auth_request.inc" "$P/payload/nginx/"
 mkdir -p "$P/payload/frontend"
 if [ -n "${FE_DIST:-}" ]; then
-  python3 "$HERE/make-frontend-delta.py" "$FE_DIST" "${FE_BASE_DIST:?FE_BASE_DIST (build currently deployed) is required with FE_DIST}" "$W/fe" || { echo "front-end delta failed" >&2; exit 1; }
+  python3 "$HERE/make-frontend-delta.py" "$FE_DIST" "${FE_BASE_DIST:?FE_BASE_DIST (build(s) currently deployed, colon separated) is required with FE_DIST}" "$W/fe" || { echo "front-end delta failed" >&2; exit 1; }
   cp -R "$W/fe/." "$P/payload/frontend/"
 elif [ "${FE_OPTIONAL:-0}" = 1 ]; then : > "$P/payload/frontend/rename_map.tsv"; echo "WARN: package built WITHOUT the widget front-end" >&2
 else echo "FE_DIST not set (use FE_OPTIONAL=1 for a server-side-only package)" >&2; exit 1; fi

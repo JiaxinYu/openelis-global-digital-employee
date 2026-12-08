@@ -48,14 +48,16 @@ say "preflight OK (compose.m3m4.yml, oe_audit, payload integrity)"
 
 # ---- widget (fe-dist is a bind-mounted directory: only NEW hashed asset files are added, and index.html is edited by exact file-name substitution; nothing is deleted)
 FE="$T/fe-dist"; FEP="$HERE/payload/frontend"
-fe_state(){   # prints: applied | ok | skip:<reason>   (read-only)
+fe_state(){   # prints: applied | ok | skip:<reason>   (read-only).  rename_map.tsv: old<TAB>new, several olds (known earlier builds) may map to one new
   [ -s "$FEP/rename_map.tsv" ] || { echo "skip:package carries no widget front-end"; return; }
   [ -f "$FE/index.html" ] || { echo "skip:$FE/index.html not found"; return; }
   n_ok=0; n_new=0
-  while IFS="$(printf '\t')" read -r old new; do
-    [ -n "$old" ] || continue
-    if grep -qF "$new" "$FE/index.html"; then n_new=$((n_new+1)); elif grep -qF "$old" "$FE/index.html"; then n_ok=$((n_ok+1)); else echo "skip:index.html references neither $old nor $new (different front-end build)"; return; fi
-  done < "$FEP/rename_map.tsv"
+  for new in $(cut -f2 "$FEP/rename_map.tsv" | sort -u); do
+    if grep -qF "$new" "$FE/index.html"; then n_new=$((n_new+1)); continue; fi
+    found=0
+    while IFS="$(printf '\t')" read -r old n2; do [ "$n2" = "$new" ] && grep -qF "$old" "$FE/index.html" && found=1; done < "$FEP/rename_map.tsv"
+    [ $found = 1 ] && n_ok=$((n_ok+1)) || { echo "skip:index.html references neither a known old name nor $new (unknown front-end build)"; return; }
+  done
   if [ $n_ok = 0 ]; then echo applied; else echo ok; fi
 }
 FE_STATE="$(fe_state)"; say "widget front-end state: $FE_STATE"
