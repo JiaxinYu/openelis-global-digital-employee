@@ -1,4 +1,5 @@
 import config from "../../../config.json";
+import { isSseDisabled, MAX_SSE_FAILURES } from "../realtimeConfig";
 
 const BRIDGE_SUBPATH = "/rest/digital-employee";
 
@@ -330,6 +331,8 @@ export const digitalEmployeeClient = {
     let pollTimer = null;
     let reconnectTimer = null;
     let reconnectAttempts = 0;
+    let everConnected = false;
+    let sseFailures = 0;
 
     const startPolling = () => {
       if (pollTimer || closed) return;
@@ -377,6 +380,8 @@ export const digitalEmployeeClient = {
 
         eventSource.addEventListener("connected", () => {
           reconnectAttempts = 0;
+          everConnected = true;
+          sseFailures = 0;
           stopPolling();
           onConnectionModeChange?.("sse");
         });
@@ -396,6 +401,9 @@ export const digitalEmployeeClient = {
             eventSource = null;
           }
           startPolling();
+          sseFailures += 1;
+          // 通道不支援串流（例如公開網址回 204/504）時，不要無止盡重連：連續失敗且從未連上就只用輪詢
+          if (!everConnected && sseFailures >= MAX_SSE_FAILURES) return;
           scheduleReconnect();
         };
       } catch {
@@ -404,7 +412,11 @@ export const digitalEmployeeClient = {
       }
     };
 
-    connectSse();
+    if (isSseDisabled()) {
+      startPolling();
+    } else {
+      connectSse();
+    }
 
     return () => {
       closed = true;
