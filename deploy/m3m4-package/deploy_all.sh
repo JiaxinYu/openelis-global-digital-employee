@@ -278,7 +278,7 @@ apply_build_up(){
   hook build || return 1
   say "  build access-gateway$( [ "$PROFILE" = mac ] && echo ' + digital-employee-api' )"
   dc build access-gateway >"$WORK/build1.log" 2>&1 || { failstep build "access-gateway build: $(tail -3 "$WORK/build1.log" | tr '\n' ' ')"; return 1; }
-  if [ "$PROFILE" = mac ]; then dc build digital-employee-api >"$WORK/build2.log" 2>&1 || { failstep build "digital-employee-api build: $(tail -3 "$WORK/build2.log" | tr '\n' ' ')"; return 1; }; fi
+  if [ "$PROFILE" = mac ]; then dc build digital-employee-migrate digital-employee-api >"$WORK/build2.log" 2>&1 || { failstep build "digital-employee-api build: $(tail -3 "$WORK/build2.log" | tr '\n' ' ')"; return 1; }; fi
   # order: sidecar (emits signed identity + writes oe_audit) -> nginx (copies it to the bridge) -> DE api + bridge (require it)
   hook up || return 1
   dc up -d --no-deps --force-recreate access-gateway >"$WORK/up1.log" 2>&1 || { failstep up "access-gateway: $(tail -3 "$WORK/up1.log" | tr '\n' ' ')"; return 1; }
@@ -295,6 +295,10 @@ apply_build_up(){
   for i in $(seq 1 45); do
     [ "$($DOCKER inspect -f '{{.State.Health.Status}}' "$API_CT" 2>/dev/null)" = healthy ] && [ "$($DOCKER inspect -f '{{.State.Health.Status}}' "$BR_CT" 2>/dev/null)" = healthy ] && break; sleep 2
   done
+  # the running DE image must really contain the M3 code (on the Mac the build: section lives on digital-employee-migrate, not -api)
+  $DOCKER exec "$API_CT" test -f /app/migrations/002_scoped_views.sql >/dev/null 2>&1 || { failstep de_image "digital-employee-api image has no migrations/002_scoped_views.sql (image not rebuilt)"; return 1; }
+  # migrate (001 -> 002 -> 003) runs as a dependency; re-apply 002 explicitly so oe_agent_ro ends with no direct clinlims grants whatever order compose used
+  psql_a -d clinlims < "$PAY/de-service/migrations/002_scoped_views.sql" >/dev/null 2>"$WORK/sql5.err" || { failstep sql "re-apply 002 after up: $(head -c 300 "$WORK/sql5.err")"; return 1; }
   # if the proxy container was recreated by compose, cloudflared->front-proxy->nginx needs a front-proxy restart (known issue)
   local ngx_now; ngx_now="$($DOCKER inspect -f '{{.Id}}' "$NGX_CT" 2>/dev/null)"
   if [ "$ngx_now" != "$(python3 -c "import json;print(json.load(open('$BK/state.json'))['proxy_container_id'])")" ]; then
