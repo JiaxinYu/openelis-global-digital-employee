@@ -23,7 +23,7 @@
 | `locale_en.sh` | 在 `fe-dist/index.html` 插入 script，讓 OE 介面預設英文 |
 | `oe_ui_link.sql` | 讓 labsim 合成檢體在 OE UI 看得到（狀態碼、合成病人連結、序號校正） |
 | `tests/test_de_bridge.py` | de-bridge 行為測試（stub OE session 與 API，不需 docker/DB）：401、CSRF（含 XOR 遮罩、fail-closed）、路徑穿越 404 |
-| `verify/verify_*.mjs` | Playwright 驗收：完整流程、DEMO/品牌、預設語言 |
+| `verify/verify_*.mjs` | Playwright 驗收：完整流程、DEMO/品牌、預設語言、數位員工頭像 |
 | `.env.example` | 本地機密範本 |
 | `.gitignore` | 排除本地機密、logs、截圖、fe-dist 等 |
 
@@ -109,12 +109,25 @@ OE 前端啟動時用 `localStorage.getItem("locale") || navigator.language`，O
 `locale_en.sh` 在主程式前插入 `localStorage.setItem("locale", "en")`，所以不論瀏覽器語言都先顯示英文。
 數位員工 Widget 用自己的 `de_locale`，不受影響。
 
+## 數位員工頭像
+
+Widget 的啟動按鈕（右下角圓形按鈕）與面板標題列都顯示頭像（圓形，`object-fit: cover`）。
+預設圖檔：`frontend/src/components/digitalEmployee/assets/digital-employee-avatar.png`（兩位醫檢師卡通插圖，已裁成 256×256 方形、壓成約 47 KB 的 PNG）。可設定：
+
+1. **執行期**（不必重 build）：在 `index.html` 或部署設定注入 `window.__DE_AVATAR_URL__ = "https://…/avatar.png"`
+2. **建置期**：Vite 環境變數 `VITE_DE_AVATAR_URL`
+3. 都沒設定 → 預設頭像
+
+設定邏輯在 `frontend/src/components/digitalEmployee/avatarConfig.js`（單元測試：`__tests__/avatarConfig.test.js`）。
+更換頭像後重 build 前端、覆蓋 `fe-dist/`、再跑一次 `locale_en.sh`。
+
 ## 驗收
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FULL_URL="$(cat logs/current_url.txt)" SIM_PATIENT_ID=2 node verify/verify_full.mjs
 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FULL_URL="$(cat logs/current_url.txt)" node verify/verify_astai.mjs
 PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FULL_URL="$(cat logs/current_url.txt)" node verify/verify_locale.mjs
+PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FULL_URL="$(cat logs/current_url.txt)" node verify/verify_avatar.mjs   # 截圖前綴 avatar_
 ```
 帳密從 `OE_ADMIN_PASSWORD` / `DEMO_USER_PASSWORD` 或本地 `.creds` / `.creds_demo` 讀；截圖存 `screenshots/`，結果存 `logs/`（皆 gitignored）。
 Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGHT_MODULE` 指定。

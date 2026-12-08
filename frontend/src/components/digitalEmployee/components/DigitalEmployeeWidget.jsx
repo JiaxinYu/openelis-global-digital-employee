@@ -14,7 +14,6 @@ import {
 import {
   Activity,
   Add,
-  Bot,
   Chat,
   Close,
   Download,
@@ -37,6 +36,7 @@ import digitalEmployeeClient from "../api/digitalEmployeeClient";
 import { useDigitalEmployee } from "./DigitalEmployeeContext";
 import SafeMarkdown from "./SafeMarkdown";
 import ChartRenderer from "./ChartRenderer";
+import DigitalEmployeeAvatar from "./DigitalEmployeeAvatar";
 import HitlActionCard from "./HitlActionCard";
 import "../digitalEmployee.scss";
 
@@ -506,7 +506,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           <header className="de-panel-header">
             <div className="de-header-brand">
               <div className="de-header-icon">
-                <Bot size={20} />
+                <DigitalEmployeeAvatar testId="de-header-avatar" />
               </div>
               <div className="de-header-titles">
                 <div className="de-header-title-row">
@@ -1455,7 +1455,11 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         aria-expanded={isOpen}
         data-testid="de-launcher-btn"
       >
-        {isOpen ? <Close size={22} /> : <Bot size={24} />}
+        {isOpen ? (
+          <Close size={22} />
+        ) : (
+          <DigitalEmployeeAvatar testId="de-launcher-avatar" />
+        )}
         {unreadCount > 0 && (
           <span className="de-unread-badge" data-testid="de-unread-badge">
             {unreadCount > 99 ? "99+" : unreadCount}
