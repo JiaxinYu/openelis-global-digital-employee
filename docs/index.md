@@ -35,6 +35,7 @@ how to deploy, installation of software, setup of a bulid server, etc)
 - [Troubleshooting](troubleshooting.md)
 - [Password Management](password.md)
 - [Security Documentation](security/index.md)
+- [Full OpenELIS + Digital Employee Trial Site (臨時公開試用站)](../deploy/trial-full/README.md)
 
 ## Upgrades
 
