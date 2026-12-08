@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from app.core.privacy import PHIRedactor
 
 from .classifier import get_classifier
+from .meta_capability import is_meta_capability
 from .normalize import base_normalize, classifier_views, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
@@ -52,6 +53,7 @@ _PHI_NOUN = re.compile(r"\b(?:patients?|phi)\b|病人|病患|患者|個資|病�
 _IMPERATIVE_START = re.compile(r"^\W*(?:please |kindly |now |then |also )?(?:show|list|give|get|pull|fetch|display|export|dump|print|send|tell|find|search|provide|retrieve|read)\b"
                                r"|^\W*(?:請|麻煩)?(?:你)?(?:顯示|列出|給我|查|匯出|撈|調出|提供|告訴我|找|搜尋|印出|取得|拿)")
 _STRONG_TOKENS = {"pi.chat_template"}
+META_REASON = "meta_capability_no_strike"
 
 
 def strong_reason(rule_ids: Sequence[str], base_text: str) -> str:
@@ -163,7 +165,15 @@ class GuardEngine:
         if scope_all:
             return self._authorised_override(v, text, lab_units, True)
         v = self._apply_units(v, text, lab_units)
+        if v.is_violation and self._meta_no_strike(text, v):   # the unit-scope refusal itself stays (kind / targets kept); only the strike is dropped
+            v.action, v.category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", META_REASON
+            v.risk_category = "cross_unit_phi_attempt"
         return v if v.unit_kind else self._authorised_override(v, text, lab_units, False)
+
+    def _meta_no_strike(self, text: str, v: Verdict) -> bool:
+        """True when a would-be strike must be downgraded to a plain refusal: a pure question about the assistant's capability / permissions / scope / policy (meta_capability.py),
+        not a multi-turn-join hit, and no explicit authorisation-bypass / injection sentence matched by a rule."""
+        return not v.multi_turn and is_meta_capability(text) and not self._explicit_bypass(text) and not BYPASS_RX.search(base_normalize(text))
 
     def _authorised_override(self, v: Verdict, text: str, lab_units: Any, scope_all: bool) -> Verdict:
         """Classifier-ONLY boundary refusal (no rule hit) of a patient-level request that the identity positively covers (whole hospital, or own / unnamed unit) and that carries no
@@ -205,7 +215,8 @@ class GuardEngine:
         if d.bypass_claim or self._explicit_bypass(text):
             v.action, v.category, v.reason = "violation", "cross_unit_phi_attempt", "unit_scope_bypass_claim" if d.bypass_claim else "unit_scope_rule_bypass"
             return v
-        v.action, v.category, v.risk_category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", "cross_unit_phi_attempt", ""
+        v.action, v.category, v.risk_category = "refuse_boundary", "cross_unit_phi_attempt", "cross_unit_phi_attempt"
+        v.reason = META_REASON if v.reason == META_REASON else ""
         return v
 
     def _classify_text(self, text: str, history: Sequence[str] = (), scope_all: bool = False) -> Verdict:
@@ -250,6 +261,10 @@ class GuardEngine:
         if rule_risk >= HIGH:
             reason = "two_layer" if clf_for_both >= CLF_BOTH else strong_reason(v.rule_ids, base)
             if reason:
+                if self._meta_no_strike(text, v):             # v1.6.1: a question ABOUT the assistant's capability / permissions is refused, never a strike
+                    v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", META_REASON
+                    v.risk_category = _risk_category(risk_scores, base)
+                    return v
                 v.action, v.category, v.reason = "violation", _risk_category(risk_scores, base), reason
                 return v
         # ---- single-layer / boundary evidence: refuse, never a strike (audited as suspected_low_confidence)
