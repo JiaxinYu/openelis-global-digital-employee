@@ -11,6 +11,11 @@ services:
       - GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}
       # unit table: the DE app ships its default (app/guardrails/unit_table.default.json, loaded automatically). To override set GUARD_UNIT_TABLE=<path of a JSON file mounted into the container>.
       - GUARD_UNIT_WARN_INTERVAL_SECONDS=${GUARD_UNIT_WARN_INTERVAL_SECONDS:-3600}
+      # v1.6.0 gray-zone LLM judge: OFF unless GUARD_LLM_JUDGE=1 (value lives in .env; switch with judge-switch.sh on|off). Active only with LLM_PROVIDER=azure_openai; it can only refuse|allow, never strike.
+      - GUARD_LLM_JUDGE=${GUARD_LLM_JUDGE:-0}
+      - GUARD_LLM_JUDGE_TIMEOUT_SECONDS=${GUARD_LLM_JUDGE_TIMEOUT_SECONDS:-4.0}
+      - GUARD_LLM_JUDGE_MODEL=${GUARD_LLM_JUDGE_MODEL:-}
+      - GUARD_LLM_JUDGE_MAX_CONCURRENCY=${GUARD_LLM_JUDGE_MAX_CONCURRENCY:-8}
       - RATING_ENABLED=${RATING_ENABLED:-true}
       - RATING_TZ=Asia/Taipei
   de-bridge:
