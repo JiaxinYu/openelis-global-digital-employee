@@ -41,7 +41,7 @@ if [ "$PROFILE" = "mac" ]; then
   LOCAL_BASE="${LOCAL_BASE:-https://127.0.0.1:18443}"
   PATCH_START_SH="${PATCH_START_SH:-1}"
   CRED_DEMO="${CRED_DEMO:-$ASTAI_DIR/.creds_demo}"
-  TEST_CREDS="${TEST_CREDS:-}"
+  TEST_CREDS="${TEST_CREDS:-$ASTAI_DIR/secrets/acl_test_accounts.creds}"   # synthetic per-person test accounts (600, created by the M1/M2 deploy)
   EXPECT_BASIC_CODE=403
 elif [ "$PROFILE" = "box" ]; then
   : "${ASTAI_DIR:=/workspace/trial-site-full}"
@@ -114,6 +114,19 @@ finish(){
   say "result: $RESULT_JSON"; cat "$RESULT_JSON"
   rm -rf "$WORK"
 }
+
+# ---------------------------------------------------------------- deploy lock (shared with other Mac mini deploys, e.g. branding)
+LOCK_DIR="${LOCK_DIR:-$ASTAI_DIR/.deploy.lock}"; LOCK_WAIT_SECONDS="${LOCK_WAIT_SECONDS:-600}"; HAVE_LOCK=0
+acquire_lock(){
+  local waited=0
+  until mkdir "$LOCK_DIR" 2>/dev/null; do
+    [ $waited -ge "$LOCK_WAIT_SECONDS" ] && return 1
+    [ $((waited % 60)) = 0 ] && say "deploy lock $LOCK_DIR is held by another deploy; waiting (${waited}s/${LOCK_WAIT_SECONDS}s)"
+    sleep 5; waited=$((waited + 5))
+  done
+  HAVE_LOCK=1; echo "m3m4 pid=$$ ts=$TS" > "$LOCK_DIR/owner" 2>/dev/null; trap 'release_lock' EXIT; return 0
+}
+release_lock(){ [ "$HAVE_LOCK" = 1 ] && { rm -f "$LOCK_DIR/owner"; rmdir "$LOCK_DIR" 2>/dev/null; HAVE_LOCK=0; }; return 0; }
 
 # ---------------------------------------------------------------- 1. preflight
 preflight(){
@@ -377,6 +390,7 @@ do_rollback(){
 # ---------------------------------------------------------------- main
 main(){
   say "deploy_all.sh  package=$(cat "$PKG/VERSION" 2>/dev/null)  profile=$PROFILE  ts=$TS"
+  if acquire_lock; then rec deploy_lock ok "acquired $LOCK_DIR"; else STATUS="failed_lock_timeout"; rec deploy_lock fail "lock $LOCK_DIR still held after ${LOCK_WAIT_SECONDS}s; nothing changed"; finish; return 1; fi
   preflight || { STATUS="failed_before_changes"; finish; return 1; }
   backup || { STATUS="failed_before_changes"; finish; return 1; }
   if [ "$DRY_RUN" = 1 ]; then STATUS="dry_run_ok"; rec dry_run info "backup done, nothing applied"; finish; return 0; fi
