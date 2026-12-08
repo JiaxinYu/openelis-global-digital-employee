@@ -178,8 +178,8 @@ class H(BaseHTTPRequestHandler):
         body = self.rfile.read(n) if n else b""
         sess = get_session(self.headers.get("Cookie", ""))
         if not sess:
-            return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital Employee endpoints.",
-                             "需要登入 OpenELIS 才能使用數位員工服務。", rid)
+            return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital MT endpoints.",
+                             "需要登入 OpenELIS 才能使用數位醫檢師服務。", rid)
         if GW_REQUIRED:
             ok, code = gateway_identity_ok(self.headers, sess)
             if not ok:
@@ -225,8 +225,8 @@ class H(BaseHTTPRequestHandler):
                 stream_client.close()
                 _sse_slots.release()
             return self._err(503, "AGENT_UNAVAILABLE",
-                             "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
-                             "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
+                             "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                             "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
         try:
             ct = r.headers.get("content-type", "")
             streaming = sse or "text/event-stream" in ct
@@ -235,8 +235,8 @@ class H(BaseHTTPRequestHandler):
                     data = r.read()  # 先讀完上游；失敗時還沒送 header，可以回 503
                 except httpx.HTTPError:
                     return self._err(503, "AGENT_UNAVAILABLE",
-                                     "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
-                                     "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
+                                     "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                                     "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
             self.send_response(r.status_code)
             for k in ("content-type", "content-disposition", "x-request-id"):
                 if k in r.headers:
