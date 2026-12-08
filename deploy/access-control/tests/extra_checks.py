@@ -84,6 +84,16 @@ if p["mode"] == "hapi":
         except Exception as e: out["delete"] = str(e)[:80]
 print(json.dumps(out))
 '''
+code_poll = r'''
+import sys, json, time, httpx
+p = json.loads(sys.stdin.read()); B = "https://oe.openelis.org:8443/api/OpenELIS-Global"
+cl = httpx.Client(verify=False, timeout=30, follow_redirects=False)
+cl.post(B + "/ValidateLogin?apiCall=true", data={"loginName": p["user"], "password": p["pw"]})
+codes = []
+for i in range(5):
+    time.sleep(20); codes.append(cl.get(B + "/rest/notifications").status_code)
+s = cl.get(B + "/session", headers={"Accept": "application/json"}); print(json.dumps({"poll_status": codes, "session_authenticated_after_100s_of_polling": s.json().get("authenticated")}))
+'''
 BR = "oe-full-de-bridge-1"   # same compose network as OE and HAPI
 pa = creds()["acl_mt_a"]
 res["2a_fhir_before_gateway_A_no_fhir_role"] = dx(BR, code_http, {"mode": "fhir", "user": "acl_mt_a", "pw": pa})
@@ -99,6 +109,11 @@ res["3_basic_bypass_direct_oe"] = dx(BR, code_http, {"mode": "basic", "user": "a
 res["4_standalone_hapi_from_DE_network"] = dx(BR, code_http, {"mode": "hapi", "write": True})
 res["4b_hapi_published_ports"] = subprocess.run(["sudo", "docker", "port", "oe-full-fhir.openelis.org-1"], capture_output=True, text=True).stdout.strip() or "(no published ports)"
 res["4c_networks_of_containers"] = {c: subprocess.run(["sudo", "docker", "inspect", "-f", "{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}", c], capture_output=True, text=True).stdout.strip() for c in ("oe-full-fhir.openelis.org-1", "oe-full-digital-employee-api-1", "oe-full-de-bridge-1", "oe-full-access-gateway-1")}
+subprocess.run(["psql", "-X", "-q", "-c", "update clinlims.login_user set user_time_out='1' where login_name='acl_tmo_t'"], check=True)
+try:
+    res["5_polling_keeps_OE_session_alive"] = dx(BR, code_poll, {"user": "acl_tmo_t", "pw": creds()["acl_tmo_t"]})   # direct to OE, user_time_out=1 min, no gateway
+finally:
+    subprocess.run(["psql", "-X", "-q", "-c", "update clinlims.login_user set user_time_out='15' where login_name='acl_tmo_t'"], check=True)
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 if os.path.exists(OUT): sys.exit("exists: " + OUT)
 json.dump(res, open(OUT, "w"), ensure_ascii=False, indent=1); print(json.dumps(res, ensure_ascii=False, indent=1)[:6000])
