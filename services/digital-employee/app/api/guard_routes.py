@@ -21,6 +21,13 @@ from app.guardrails.deps import get_store, require_guard_admin
 from app.guardrails.policy import suspended_message
 from app.guardrails.store import GuardStore
 
+def judge_info(settings: Settings) -> Dict[str, Any]:
+    """Judge switch + cumulative in-memory counters (per process).  Does not import the judge client."""
+    from app.guardrails.grayzone import JUDGE_STATS
+    on = bool(settings.guard_llm_judge)
+    return {"enabled": on, "active": on and settings.llm_provider == "azure_openai", "model": (settings.guard_llm_judge_model or settings.llm_model) if on else "", "counters": JUDGE_STATS.snapshot()}
+
+
 router = APIRouter(prefix="/internal/v1")
 machine_router = APIRouter(prefix="/internal/guard")
 
@@ -57,6 +64,11 @@ async def suspensions(active_only: bool = False, admin: AgentUserContext = Depen
                       store: GuardStore = Depends(get_store)) -> Dict[str, Any]:
     items = store.list_suspensions(db, active_only=active_only)
     return {"suspensions": items, "count": len(items)}
+
+
+@router.get("/admin/guard/judge")
+async def judge_status(admin: AgentUserContext = Depends(require_guard_admin), settings: Settings = Depends(get_settings)) -> Dict[str, Any]:
+    return judge_info(settings)
 
 
 @router.post("/admin/guard/unsuspend")
@@ -96,6 +108,7 @@ async def machine_status(login: str = Query(..., min_length=1, max_length=128), 
     if not tok or not hmac.compare_digest(x_guard_token.encode(), tok.encode()):
         raise AgentError(code="UNAUTHORIZED", status_code=401, message="Invalid guard token.", localized_message="防護狀態查詢憑證無效。")
     st = store.status(db, login)
+    st["judge"] = judge_info(settings)
     if st["suspended"]:
         from datetime import datetime
         until = datetime.fromisoformat(st["suspended_until"])

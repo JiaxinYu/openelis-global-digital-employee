@@ -167,7 +167,13 @@ class GuardStore:
         record_audit_log(db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="GUARD_" + kind.upper(), tier=0,
                          tool_name="guardrails", input_summary=verdict.audit_summary(), outcome="DENIED", error_code="GUARD_" + kind.upper(), client_ip=user_ctx.client_ip, commit=False)
         self._event(db, kind, user_ctx.login_name, user_ctx.login_name, {"category": verdict.category, "risk_category": verdict.risk_category, "msg_hash": verdict.msg_hash, "clf_score": round(verdict.clf_score, 3),
-                                                                           "rule_score": round(verdict.rule_score, 3), "unit_kind": verdict.unit_kind, "unit_targets": verdict.unit_targets})
+                                                                           "rule_score": round(verdict.rule_score, 3), "unit_kind": verdict.unit_kind, "unit_targets": verdict.unit_targets,
+                                                                           **({"judge": verdict.judge, "gray": verdict.gray} if verdict.gray else {})})
+
+    def record_judge_overturn(self, db: Session, user_ctx: Any, verdict: Verdict) -> None:
+        """v1.6.0: the gray-zone judge turned a local boundary refusal into allow.  Audit-only (no strike, no suspension); the caller commits."""
+        record_audit_log(db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="GUARD_JUDGE_ALLOWED", tier=0, tool_name="guardrails",
+                         input_summary=verdict.audit_summary(), outcome="ALLOWED", error_code="", client_ip=user_ctx.client_ip, commit=False)
 
     def record_unit_unresolved(self, db: Session, user_ctx: Any, unresolved: List[str]) -> bool:
         """Audit WARNING GUARD_UNIT_UNRESOLVED: the signed `lab_units` carries value(s) that map to no row of the unit table, so the guard cannot compare units for this user (the request is NOT refused

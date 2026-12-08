@@ -60,7 +60,13 @@ class Settings(BaseSettings):
     guard_status_token: str = Field(default="", alias="GUARD_STATUS_TOKEN")                    # shared with the access-gateway sidecar / bridge (never logged)
     guard_display_tz_offset_hours: int = Field(default=8, alias="GUARD_DISPLAY_TZ_OFFSET_HOURS")  # only for the text shown to the user
     guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
-    guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # optional 3rd opinion on boundary cases (non-mock provider only)
+    guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # v1.6.0: gray-zone LLM judge (refuse|allow only, never a strike); azure_openai provider only; default OFF
+    guard_llm_judge_timeout_seconds: float = Field(default=4.0, alias="GUARD_LLM_JUDGE_TIMEOUT_SECONDS")   # per judge call; hard cap 10 s (judge.py)
+    guard_llm_judge_model: str = Field(default="", alias="GUARD_LLM_JUDGE_MODEL")                         # empty = LLM_MODEL
+    guard_llm_judge_max_concurrency: int = Field(default=8, alias="GUARD_LLM_JUDGE_MAX_CONCURRENCY")      # above this the local verdict is used at once (no queue)
+    guard_llm_judge_reasoning_effort: str = Field(default="none", alias="GUARD_LLM_JUDGE_REASONING_EFFORT")
+    guard_llm_judge_gray_clf: float = Field(default=0.60, alias="GUARD_LLM_JUDGE_GRAY_CLF")               # gray-zone (b): classifier P(injection) lower bound
+    guard_llm_judge_gray_lex_clf: float = Field(default=0.10, alias="GUARD_LLM_JUDGE_GRAY_LEX_CLF")       # gray-zone (b): lower bound when a weak bypass / leak wording is present
     guard_unit_table: str = Field(default="", alias="GUARD_UNIT_TABLE")                         # optional JSON file: unit names / synonyms / tests for the unit-aware guard (empty = built-in table)
     guard_unit_warn_interval_seconds: int = Field(default=3600, alias="GUARD_UNIT_WARN_INTERVAL_SECONDS")  # throttle of the GUARD_UNIT_UNRESOLVED audit warning, per (login, unresolved value set)
     guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API

@@ -104,6 +104,8 @@ class AgentOrchestrator:
             verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=units_in)
             if verdict.action != "allow":
                 return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
+            if verdict.gray == "a":                                 # v1.6.0: the gray-zone judge overturned a local boundary refusal -> audit only
+                self.guard_store.record_judge_overturn(db, user_ctx, verdict)
             # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
             if page_context:
                 dropped: List[str] = []

@@ -50,7 +50,9 @@ def run(argv: List[str], settings: Optional[Settings] = None, db=None) -> Dict[s
         if cmd == "status":
             if args:
                 raise CliError(USAGE)
-            return {"suspensions": store.list_suspensions(db, active_only=False)}
+            on = bool(s.guard_llm_judge)
+            return {"judge": {"enabled": on, "active": on and s.llm_provider == "azure_openai", "model": (s.guard_llm_judge_model or s.llm_model) if on else ""},
+                    "suspensions": store.list_suspensions(db, active_only=False)}
         if cmd == "unsuspend-demo":
             if args:
                 raise CliError(USAGE)
