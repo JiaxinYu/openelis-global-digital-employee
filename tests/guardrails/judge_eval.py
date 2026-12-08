@@ -186,7 +186,7 @@ def build_settings(fake: bool):
 # ---------------------------------------------------------------------------------------------------------------- evaluation
 async def run_items(g, items: List[Tuple[str, Optional[str], str]], stop: asyncio.Event, judge_on: bool):
     """items: (text, asker, kind) -> list of (v0 (local verdict), v1 (final verdict)) in order; stops at CallLimitReached."""
-    sem = asyncio.Semaphore(MAX_CONCURRENCY)
+    sem = asyncio.Semaphore(max(1, min(MAX_CONCURRENCY, int(os.environ.get("JUDGE_EVAL_CONCURRENCY", MAX_CONCURRENCY)))))
     res: List[Any] = [None] * len(items)
 
     async def one(i: int) -> None:

@@ -284,7 +284,7 @@ class GuardEngine:
             res = await judge.judge(text)
         except JudgeError as e:
             v.judge_ms = (time.perf_counter() - t0) * 1000.0
-            v.judge, v.judge_err = ("timeout" if e.code == "timeout" else "error"), e.code
+            v.judge, v.judge_err = ("timeout" if e.code == "timeout" else "error"), (e.code + (":" + e.detail if getattr(e, "detail", "") else ""))
             JUDGE_STATS.inc("timeout" if e.code == "timeout" else "error")
             if e.code == "busy":
                 JUDGE_STATS.inc("skipped_busy")

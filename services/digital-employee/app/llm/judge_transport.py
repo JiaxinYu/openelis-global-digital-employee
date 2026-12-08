@@ -32,6 +32,11 @@ def make_azure_transport(settings: Any, timeout: float) -> Callable[[Dict[str, A
         async with httpx.AsyncClient(**kwargs) as client:
             resp = await client.post(base + "/responses", json=body, headers=headers)
         if resp.status_code >= 400:
-            raise JudgeError("http_error")
+            ecode = ""
+            try:
+                ecode = str(((resp.json() or {}).get("error") or {}).get("code") or "")[:40]
+            except Exception:                                      # noqa: BLE001
+                pass
+            raise JudgeError("http_error", f"{resp.status_code}:{ecode}")
         return resp.json()
     return post
