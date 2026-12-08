@@ -37,6 +37,11 @@ SSE_READ_TIMEOUT = float(os.environ.get("SSE_READ_TIMEOUT", "60"))
 SSE_MAX_SECONDS = float(os.environ.get("SSE_MAX_SECONDS", "300"))
 _sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
 _cache, _lock = {}, threading.Lock()
+# AI guardrails: a suspended account is refused here too (defence in depth; the DE api and the access gateway enforce it as well).  Empty URL/token = off.
+GUARD_URL = os.environ.get("GUARD_STATUS_URL", os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/") + "/internal/guard/status")
+GUARD_TOKEN = os.environ.get("GUARD_STATUS_TOKEN", "")
+GUARD_TTL = min(10, int(os.environ.get("GUARD_CACHE_SECONDS", "5")))
+_guard_cache = {}
 
 
 def get_session(cookie):
@@ -59,6 +64,27 @@ def get_session(cookie):
         if len(_cache) > 500:
             _cache.clear()
     return s
+
+
+def guard_status(login, now=None):
+    """Suspension status from the DE api (cached <=10 s).  Lookup failure -> None (fail-open: the DE api itself still refuses a suspended account)."""
+    if not (GUARD_TOKEN and login):
+        return None
+    now = time.time() if now is None else now
+    with _lock:
+        hit = _guard_cache.get(login)
+        if hit and now - hit[0] < GUARD_TTL:
+            return hit[1]
+    try:
+        r = api.get(GUARD_URL, params={"login": login}, headers={"X-Guard-Token": GUARD_TOKEN}, timeout=3.0)
+        st = r.json() if r.status_code == 200 else None
+    except Exception:
+        st = None
+    with _lock:
+        _guard_cache[login] = (now, st)
+        if len(_guard_cache) > 2000:
+            _guard_cache.clear()
+    return st
 
 
 def _unmask(tok):
@@ -158,6 +184,18 @@ class H(BaseHTTPRequestHandler):
             ok, code = gateway_identity_ok(self.headers, sess)
             if not ok:
                 return self._err(401, code, "Gateway identity verification failed.", "閘道身分驗證失敗。", rid)
+        gst = guard_status(sess.get("loginName") or "")
+        if gst and gst.get("suspended"):
+            body = json.dumps({"error": {"code": "GUARD_SUSPENDED", "message": gst.get("message_en") or "Account suspended for prompt abuse.",
+                                         "localized_message": gst.get("message_zh") or "帳號因濫用提示詞停權中。", "request_id": rid,
+                                         "details": {"suspended_until": gst.get("suspended_until"), "strike_count": gst.get("strike_count"),
+                                                     "remaining_seconds": gst.get("remaining_seconds")}}}, ensure_ascii=False).encode()
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.command not in ("GET", "HEAD"):
             csrf = sess.get("csrf") or sess.get("CSRF") or ""
             if not csrf_ok(csrf, self.headers.get("X-CSRF-Token", "")):

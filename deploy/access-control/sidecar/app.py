@@ -17,6 +17,7 @@ import psycopg
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit
 import audit_db
+import guard_client
 
 E = os.environ.get
 OE = E("OE_BASE_URL", "https://oe.openelis.org:8443").rstrip("/")
@@ -333,6 +334,13 @@ def decide(method, raw_uri, headers, body=None):
         kill_session(cookie, sess)
         return Decision(False, 403, "account_disabled", ident=ident or dict(login=login), roles=roles)
     ident["roles"] = roles
+    # AI guardrails: an account suspended for prompt abuse is blocked on EVERY /api request (except Logout); expiry / early lift are handled by the DE api (<=10 s cache)
+    gst = guard_client.check(login)
+    if gst and gst.get("suspended") and rel != "/Logout":
+        if guard_client.KILL_SESSION:
+            kill_session(cookie, sess)
+        return Decision(False, 403, "guard_suspended", ident=ident, roles=roles,
+                        ctx=dict(until=gst.get("suspended_until"), strike_count=gst.get("strike_count"), remaining=gst.get("remaining_seconds")))
     interactive = not any(rel.startswith(b) for b in BACKGROUND)
     sid = sid_of(cookie); now = time.time()
     with _lock:
@@ -562,8 +570,14 @@ class H(BaseHTTPRequestHandler):
             print("audit failure", e, file=sys.stderr)
         if mode_report:
             return None
-        body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway."}).encode()
-        return self._send(d.status, body, [("X-ACL-Reason", d.reason)])
+        extra = {}
+        hdrs_out = [("X-ACL-Reason", d.reason)]
+        if d.reason == "guard_suspended":     # the user is told WHY and WHEN access returns (nginx copies X-ACL-Until / X-ACL-Detail into its own JSON body)
+            until = str(d.ctx.get("until") or ""); n = d.ctx.get("strike_count")
+            extra = {"suspended_until": until, "strike_count": n, "message": f"Account suspended for prompt abuse (strike {n}); access returns at {until}."}
+            hdrs_out += [("X-ACL-Until", until), ("X-ACL-Detail", extra["message"])]
+        body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway.", **extra}).encode()
+        return self._send(d.status, body, hdrs_out)
 
     def _handle(self):
         method = self.command
