@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Offline simulation of the FULL package deploy-guardrails-v1.6.1 (apply.sh / rollback-guardrails.sh / judge-switch.sh / check_home_lang.py).
 # Fake docker / docker-compose / curl, a fake OE edge (python http.server on 127.0.0.1) for the live /Home check, temp target dirs; no sudo, no real docker, no external network, synthetic data only.
-# usage: pkg_v161_sim.sh <deploy-guardrails-v1.6.1.tgz> <fe-dist dir with branding-cleanup live (copied, not modified)>
+# usage: pkg_v161_sim.sh <deploy-guardrails-v1.6.1.tgz> <fe-dist dir with branding-cleanup live (copied, not modified)> [<fe-dist with digital-mt-rename + branding-cleanup live, base of section 10>]
+# section 10 (zh-TW locale package v3 coexistence) uses the REAL snippet_a/snippet_b/messages-zh_TW chunk of /workspace/repos/oe-zh-tw-locale/deploy/zh-tw-locale/out/stage-v3/zh-tw-locale-pkg (read only; ZHP overrides)
 # env:   PY=<python with pytest + deps for the sidecar unit test>  (default /workspace/llm-judge/.venv/bin/python)
 set -u
-TGZ="$(cd "$(dirname "${1:?tgz}")" && pwd)/$(basename "$1")"; FEBASE="${2:?fe-dist}"
+TGZ="$(cd "$(dirname "${1:?tgz}")" && pwd)/$(basename "$1")"; FEBASE="${2:?fe-dist}"; FEZH="${3:-/workspace/branding-cleanup/rename/sim2/astai-trial/fe-dist}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"; PY="${PY:-/workspace/llm-judge/.venv/bin/python}"
 W="$(mktemp -d)"; FAIL=0; PASS=0
 ok(){ echo "  PASS $*"; PASS=$((PASS+1)); }; bad(){ echo "  FAIL $*"; FAIL=$((FAIL+1)); }
@@ -244,5 +245,132 @@ echo "== 9. multi-user login isolation (sidecar unit level: fake OE with session
 grep -q ' passed' "$W/9.out" && ! grep -q 'failed' "$W/9.out" && ok "9: consecutive logins through the guard proxy never carry a previous user's JSESSIONID; Set-Cookie passes through; /session uses the explicit Cookie" || bad "9: sidecar isolation tests"
 echo "-- 9b. the SAME tests against the packaged sidecar copy"
 cmp -s "$REPO/deploy/access-control/sidecar/app.py" "$PK/payload/sidecar/app.py" && cmp -s "$REPO/deploy/access-control/sidecar/guard_client.py" "$PK/payload/sidecar/guard_client.py" && cmp -s "$REPO/deploy/trial-full/de_bridge.py" "$PK/payload/de_bridge.py" && ok "9b: packaged sidecar app.py / guard_client.py / de_bridge.py are byte-identical to the tested sources" || bad "9b: packaged files differ from the tested sources"
+
+echo "== 10. zh-TW locale package v3 stays intact (real snippets + chunk of the zh-TW package; importmap after <meta charset, locale block before the first module script, like the live site)"
+ZHP="${ZHP:-/workspace/repos/oe-zh-tw-locale/deploy/zh-tw-locale/out/stage-v3/zh-tw-locale-pkg}"; ZCH=messages-zh_TW-cddd58243b.js
+if [ ! -f "$ZHP/snippet_a.html" ] || [ ! -f "$ZHP/snippet_b.html" ] || [ ! -f "$ZHP/files/assets/$ZCH" ]; then bad "10: zh-TW package files not found under $ZHP"; else
+blk_of(){ awk -v b="<!-- $2:begin -->" -v e="<!-- $2:end -->" 'index($0,b){on=1} on{print} index($0,e){on=0}' "$1"; }
+inj_counts(){ for k in astai-google-login astai-hide-login-notice __DE_DISABLE_SSE__ 'localStorage.setItem("locale"' astai-branding-cleanup digital-mt-rename; do grep -c -F -- "$k" "$1"; done | tr '\n' ' '; }
+refs_missing(){   # fetched files the index.html names (outside the importmap keys, which are only URL labels) + the importmap targets
+  sed -e '/<!-- astai-zh-tw:begin -->/,/<!-- astai-zh-tw:end -->/d' -e '/<!-- astai-zh-tw-b:begin -->/,/<!-- astai-zh-tw-b:end -->/d' "$1/index.html" | grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' | sort -u | while read -r a; do [ -f "$1/$a" ] || echo "$a"; done
+  blk_of "$1/index.html" astai-zh-tw | grep -oE ':"/assets/[A-Za-z0-9_.-]+\.js"' | tr -d ':"' | sed 's|^/||' | while read -r a; do [ -f "$1/$a" ] || echo "$a"; done; }
+keys_cover(){     # every messages-zh-*.js the new widget bundle (Layout-lVZxEybG.js) imports for ./zh.json is a key of the importmap
+  names="$(grep -o '"\./zh\.json":[^;]\{0,160\}' "$1/assets/Layout-lVZxEybG.js" | grep -o 'messages-zh-[A-Za-z0-9_-]*\.js')"; [ -n "$names" ] || return 1
+  for n in $names; do blk_of "$1/index.html" astai-zh-tw | grep -qF "\"/assets/$n\":" || return 1; done; return 0; }
+order_ok(){       # importmap line < first module script line and < first modulepreload line
+  lm="$(grep -n 'type="importmap"' "$1" | head -1 | cut -d: -f1)"; lj="$(grep -n '<script type="module"' "$1" | head -1 | cut -d: -f1)"; lp="$(grep -n 'rel="modulepreload"' "$1" | head -1 | cut -d: -f1)"
+  [ -n "$lm" ] && [ "$lm" -lt "$lj" ] && [ "$lm" -lt "$lp" ]; }
+zh_install(){     # $1 target name  $2 importmap keys: both | old (only messages-zh-BdqYCq7cn.js) | extra (both + a key that equals an OLD name of rename_map.tsv)
+  ti="$W/$1/fe-dist/index.html"
+  case "$2" in
+    both)  MAP='{"imports":{"/assets/messages-zh-BdqYCq7c.js":"/assets/'$ZCH'","/assets/messages-zh-BdqYCq7cn.js":"/assets/'$ZCH'"}}' ;;
+    old)   MAP='{"imports":{"/assets/messages-zh-BdqYCq7cn.js":"/assets/'$ZCH'"}}' ;;
+    extra) MAP='{"imports":{"/assets/messages-zh-BdqYCq7c.js":"/assets/'$ZCH'","/assets/messages-zh-BdqYCq7cn.js":"/assets/'$ZCH'","/assets/index-D19Hwa_R.js":"/assets/'$ZCH'","/assets/Layout-Be6x20k-n.js":"/assets/'$ZCH'"}}' ;;
+  esac
+  sed "s|@@IMPORTMAP@@|$MAP|" "$ZHP/snippet_a.html" > "$W/$1.snipA"; cp "$ZHP/files/assets/$ZCH" "$W/$1/fe-dist/assets/"
+  awk -v fa="$W/$1.snipA" -v fb="$ZHP/snippet_b.html" '{ if (!b && index($0,"<script type=\"module\"")>0) { while ((getline l < fb)>0) print l; close(fb); b=1 } print; if (!a && index($0,"<meta charset")>0) { while ((getline l < fa)>0) print l; close(fa); a=1 } }' "$ti" > "$ti.zh" && cat "$ti.zh" > "$ti"; rm -f "$ti.zh"
+  cp "$ti" "$W/$1.index.pre"; blk_of "$ti" astai-zh-tw > "$W/$1.blkA.pre"; blk_of "$ti" astai-zh-tw-b > "$W/$1.blkB.pre"; ( cd "$W/$1/fe-dist/assets" && sha256sum "$ZCH" ) > "$W/$1.chunk.pre"; inj_counts "$ti" > "$W/$1.inj.pre"; }
+mk_zh(){ FEB0="$FEBASE"; FEBASE="$FEZH"; mk_target "$1" live; FEBASE="$FEB0"; zh_install "$1" "${2:-both}"; }
+mk_zh Z1 both
+order_ok "$W/Z1/fe-dist/index.html" && grep -q 'astai-branding-cleanup:begin' "$W/Z1/fe-dist/index.html" && grep -q 'digital-mt-rename:begin' "$W/Z1/fe-dist/index.html" && [ "$(grep -c -F '<!-- astai-zh-tw:begin -->' "$W/Z1/fe-dist/index.html")" = 1 ] && ok "10: fixture = zh-TW v3 (real snippets, importmap first) + branding-cleanup + digital-mt-rename, M3/M4 v4 policy" || bad "10: fixture"
+echo "-- 10.1 apply on a site that already has zh-TW v3 (+ M3/M4 v4 + rename + branding-cleanup)"
+run Z1; Z="$W/Z1/fe-dist"
+[ "$(rcof Z1)" = 0 ] && ok "10.1: apply rc=0" || { bad "10.1: rc=$(rcof Z1)"; tail -8 "$W/Z1.log"; }
+grep -q 'zh-TW locale package: PRESENT' "$W/Z1.log" && ok "10.1: preflight reports the zh-TW package as PRESENT" || bad "10.1: no PRESENT line"
+grep -q 'widget assets: added [1-9][0-9]*, identical (skipped) [0-9]*, different content (NOT overwritten) 0' "$W/Z1.log" && ok "10.1: widget assets copied add-only (new files added, identical ones skipped, 0 conflicts)" || bad "10.1: add-only summary ($(grep 'widget assets:' "$W/Z1.log"))"
+blk_of "$Z/index.html" astai-zh-tw > "$W/Z1.blkA.post"; blk_of "$Z/index.html" astai-zh-tw-b > "$W/Z1.blkB.post"
+cmp -s "$W/Z1.blkA.pre" "$W/Z1.blkA.post" && cmp -s "$W/Z1.blkB.pre" "$W/Z1.blkB.post" && [ -s "$W/Z1.blkA.post" ] && [ -s "$W/Z1.blkB.post" ] && ok "10.1: both zh-TW blocks byte-identical (cmp) after apply" || bad "10.1: zh-TW block changed"
+[ "$(grep -c -F '<!-- astai-zh-tw:begin -->' "$Z/index.html")$(grep -c -F '<!-- astai-zh-tw:end -->' "$Z/index.html")$(grep -c -F '<!-- astai-zh-tw-b:begin -->' "$Z/index.html")$(grep -c -F '<!-- astai-zh-tw-b:end -->' "$Z/index.html")" = 1111 ] && ok "10.1: exactly one begin/end per block" || bad "10.1: marker counts"
+( cd "$Z/assets" && sha256sum -c "$W/Z1.chunk.pre" >/dev/null 2>&1 ) && ok "10.1: assets/$ZCH still there, sha256 unchanged" || bad "10.1: zh_TW chunk changed"
+[ "$(inj_counts "$Z/index.html")" = "$(cat "$W/Z1.inj.pre")" ] && ok "10.1: existing injections unchanged (google-login / hide-notice / SSE / locale=en / branding-cleanup / digital-mt-rename counts: $(inj_counts "$Z/index.html"))" || bad "10.1: injection counts $(inj_counts "$Z/index.html") vs $(cat "$W/Z1.inj.pre")"
+[ -z "$(refs_missing "$Z")" ] && ok "10.1: every file index.html fetches (and every importmap target) exists" || bad "10.1: missing: $(refs_missing "$Z")"
+keys_cover "$Z" && ok "10.1: importmap keys cover the zh chunks the new widget bundle imports" || bad "10.1: importmap keys do not cover the new bundle"
+order_ok "$Z/index.html" && ok "10.1: importmap still before the first module script and modulepreload" || bad "10.1: importmap order"
+grep -q 'Layout-lVZxEybG.js' "$Z/index.html" && ! grep -q 'Layout-Be6x20k-n.js' "$Z/index.html" && ok "10.1: rename applied (new widget file names referenced outside the blocks)" || bad "10.1: rename not applied"
+grep -q 'zh-TW locale preserved' "$W/Z1.log" && [ "$(resjson Z1 zh_tw)" = preserved ] && [ -z "$(resjson Z1 zh_tw_warn)" ] && [ "$(resjson Z1 status)" = ok ] && ok "10.1: zh-TW locale preserved (log line + result JSON zh_tw=preserved, no warn)" || bad "10.1: zh-TW verdict ($(cut -c1-400 "$W/Z1/logs/guardrails_result.json"))"
+echo "-- 10.2 rollback of that deployment"
+bash "$W/Z1/rollback-guardrails.sh" > "$W/Z1.rb.log" 2>&1; rrc=$?
+[ $rrc = 0 ] && ok "10.2: rollback rc=0" || { bad "10.2: rollback rc=$rrc"; tail -4 "$W/Z1.rb.log"; }
+blk_of "$Z/index.html" astai-zh-tw > "$W/Z1.blkA.rb"; blk_of "$Z/index.html" astai-zh-tw-b > "$W/Z1.blkB.rb"
+cmp -s "$W/Z1.blkA.pre" "$W/Z1.blkA.rb" && cmp -s "$W/Z1.blkB.pre" "$W/Z1.blkB.rb" && ( cd "$Z/assets" && sha256sum -c "$W/Z1.chunk.pre" >/dev/null 2>&1 ) && ok "10.2: zh-TW blocks byte-identical and zh_TW chunk (same sha256) still there after rollback" || bad "10.2: zh-TW lost by rollback"
+grep -q 'zh-TW locale preserved after rollback' "$W/Z1.rb.log" && ok "10.2: rollback printed its own zh-TW verification" || bad "10.2: no zh-TW line in the rollback log"
+cmp -s "$W/Z1.index.pre" "$Z/index.html" && ok "10.2: index.html byte-identical to the pre-apply file (only the package's file-name substitutions reversed)" || bad "10.2: index.html differs from pre-apply"
+same_tree "$W/Z1.sidecar.pre" "$W/Z1/acl/sidecar" && cmp -s "$W/Z1.env.pre" "$W/Z1/.env" && [ ! -e "$W/Z1/compose.guardrails.yml" ] && [ ! -e "$W/Z1/judge-switch.sh" ] && [ -f "$W/Z1/de-service/app/marker.py" ] && ok "10.2: other rollback checks hold (sidecar+policy, .env, overlay, tools, de-service)" || bad "10.2: other rollback state"
+echo "-- 10.3 the widget step damages the zh-TW package -> detected, automatic rollback, back to byte-identical (fake cp as the test hook)"
+mkdir -p "$W/binx"; cat > "$W/binx/cp" <<'C'
+#!/bin/sh
+/bin/cp "$@"; rc=$?
+if [ -n "${FAKE_CP_CORRUPT:-}" ] && [ ! -e "$FAKE_CP_FLAG" ]; then
+  for a in "$@"; do last="$a"; done
+  case "$last" in */fe-dist/assets/*)
+    : > "$FAKE_CP_FLAG"; ix="${last%%/fe-dist/*}/fe-dist/index.html"
+    case "$FAKE_CP_CORRUPT" in
+      blockB) sed 's/Storage.prototype.setItem = function/Storage.prototype.setItem = function \/*tampered*\//' "$ix" > "$ix.t" && cat "$ix.t" > "$ix"; rm -f "$ix.t" ;;
+      endmark) sed 's/<!-- astai-zh-tw:end -->//' "$ix" > "$ix.t" && cat "$ix.t" > "$ix"; rm -f "$ix.t" ;;
+      dupA) { cat "$ix"; echo '<!-- astai-zh-tw:begin -->x<!-- astai-zh-tw:end -->'; } > "$ix.t" && cat "$ix.t" > "$ix"; rm -f "$ix.t" ;;
+      chunk) echo "// tampered" >> "${last%%/fe-dist/*}/fe-dist/assets/messages-zh_TW-cddd58243b.js" ;;
+      order) { grep -v 'type="importmap"' "$ix"; } > "$ix.t" && cat "$ix.t" > "$ix"; rm -f "$ix.t" ;;
+    esac ;;
+  esac
+fi
+exit $rc
+C
+chmod +x "$W/binx/cp"
+for v in blockB endmark dupA order; do
+  mk_zh "ZN_$v" both; run "ZN_$v" PATH="$W/binx:$W/bin:$PATH" FAKE_CP_CORRUPT=$v FAKE_CP_FLAG="$W/ZN_$v.flag"
+  [ "$(rcof ZN_$v)" != 0 ] && grep -q 'zh-TW locale package damaged by the widget step' "$W/ZN_$v.log" && [ "$(resjson ZN_$v status)" = rolled_back ] && ok "10.3[$v]: damage detected -> automatic rollback (rolled_back)" || { bad "10.3[$v]: not rolled back (rc=$(rcof ZN_$v))"; tail -4 "$W/ZN_$v.log"; }
+  cmp -s "$W/ZN_$v.index.pre" "$W/ZN_$v/fe-dist/index.html" && same_tree "$W/ZN_$v.sidecar.pre" "$W/ZN_$v/acl/sidecar" && cmp -s "$W/ZN_$v.env.pre" "$W/ZN_$v/.env" && cmp -s "$W/ZN_$v.bridge.pre" "$W/ZN_$v/de_bridge.py" && ok "10.3[$v]: index.html (zh-TW blocks included), sidecar, .env, bridge byte-identical to before the apply" || bad "10.3[$v]: state after rollback differs"
+done
+mk_zh ZN_chunk both; run ZN_chunk PATH="$W/binx:$W/bin:$PATH" FAKE_CP_CORRUPT=chunk FAKE_CP_FLAG="$W/ZN_chunk.flag"
+[ "$(rcof ZN_chunk)" != 0 ] && grep -q 'chunk messages-zh_TW-cddd58243b.js sha256 changed' "$W/ZN_chunk.log" && [ "$(resjson ZN_chunk status)" = rolled_back ] && grep -q 'WARN zh-TW locale package differs after rollback' "$W/ZN_chunk.log" && ok "10.3[chunk]: a changed zh_TW chunk is detected -> rollback; the rollback itself warns that the chunk (not ours) cannot be restored" || bad "10.3[chunk]"
+cmp -s "$W/ZN_chunk.index.pre" "$W/ZN_chunk/fe-dist/index.html" && ok "10.3[chunk]: index.html byte-identical after rollback" || bad "10.3[chunk]: index.html"
+echo "-- 10.3b the check functions on their own (zhtw_lib.sh sourced; detects each kind of damage)"
+( . "$PK/zhtw_lib.sh"; U="$W/unit"; rm -rf "$U"; mkdir -p "$U"; ufail=0
+  fresh(){ rm -rf "$U/fe"; mkdir -p "$U/fe"; cp -R "$W/Z1.fe.unit/." "$U/fe/"; }
+  mkdir -p "$W/Z1.fe.unit/assets"; cp "$W/Z1.index.pre" "$W/Z1.fe.unit/index.html"; cp "$ZHP/files/assets/$ZCH" "$W/Z1.fe.unit/assets/"
+  fresh; zh_snapshot "$U/fe" "$U/snap"; zh_verify "$U/fe" "$U/snap" && [ "$ZH_STATE" = preserved-warn ] || [ "$ZH_STATE" = preserved ] || { echo "   unit: clean state not accepted ($ZH_STATE $ZH_ERR)"; ufail=1; }
+  chk(){ desc="$1"; shift; fresh; zh_snapshot "$U/fe" "$U/snap"; "$@"; if zh_verify "$U/fe" "$U/snap"; then echo "   unit: NOT detected: $desc"; ufail=1; else case "$ZH_ERR" in *"$EXPECT"*) ;; *) echo "   unit: $desc detected with unexpected reason: $ZH_ERR"; ufail=1;; esac; fi; }
+  mut_text(){ sed 's/Storage.prototype.setItem = function/Storage.prototype.setItem = function \/**\//' "$U/fe/index.html" > "$U/t" && cat "$U/t" > "$U/fe/index.html"; }
+  mut_dup(){ echo '<!-- astai-zh-tw-b:begin -->x<!-- astai-zh-tw-b:end -->' >> "$U/fe/index.html"; }
+  mut_noend(){ sed 's/<!-- astai-zh-tw-b:end -->//' "$U/fe/index.html" > "$U/t" && cat "$U/t" > "$U/fe/index.html"; }
+  mut_gone(){ rm -f "$U/fe/assets/$ZCH"; }
+  mut_sha(){ echo x >> "$U/fe/assets/$ZCH"; }
+  mut_order(){ grep -v 'type="importmap"' "$U/fe/index.html" > "$U/t" && cat "$U/t" > "$U/fe/index.html"; }
+  mut_rename_in_block(){ zh_subst "messages-zh-BdqYCq7c.js" "messages-zh-NEW.js" "$U/fe/index.html" > "$U/t" && cat "$U/t" > "$U/fe/index.html"; }
+  EXPECT="text changed"; chk "block text changed" mut_text
+  EXPECT="count changed"; chk "duplicate block" mut_dup
+  EXPECT="count changed"; chk "end marker removed" mut_noend
+  EXPECT="is gone"; chk "chunk deleted" mut_gone
+  EXPECT="sha256 changed"; chk "chunk modified" mut_sha
+  EXPECT="importmap"; chk "importmap removed" mut_order
+  # protection of the substitution helper: a rename whose OLD name sits inside the block must not touch the block
+  fresh; zh_snapshot "$U/fe" "$U/snap"; mut_rename_in_block; zh_verify "$U/fe" "$U/snap" || { echo "   unit: zh_subst altered a protected block ($ZH_ERR)"; ufail=1; }
+  # no zh-TW package at all
+  rm -rf "$U/fe2"; mkdir -p "$U/fe2/assets"; sed -e '/astai-zh-tw:begin/,/astai-zh-tw:end/d' -e '/astai-zh-tw-b:begin/,/astai-zh-tw-b:end/d' "$W/Z1.index.pre" > "$U/fe2/index.html"; zh_snapshot "$U/fe2" "$U/snap2"; zh_verify "$U/fe2" "$U/snap2" && [ "$ZH_STATE" = not-present ] || { echo "   unit: absent package not reported as not-present ($ZH_STATE)"; ufail=1; }
+  exit $ufail ) > "$W/10.3b.out" 2>&1 && ok "10.3b: zh_verify detects altered block text / duplicate block / missing end marker / deleted chunk / modified chunk / importmap removed; zh_subst leaves a block alone even when a rename 'old' name is inside it; absent package = not-present" || { bad "10.3b: check function unit tests"; cat "$W/10.3b.out"; }
+echo "-- 10.3c a rename_map OLD name inside the zh-TW importmap (extra keys index-D19Hwa_R.js / Layout-Be6x20k-n.js) is NOT substituted"
+mk_zh ZX extra; run ZX; Zx="$W/ZX/fe-dist"
+blk_of "$Zx/index.html" astai-zh-tw > "$W/ZX.blkA.post"
+[ "$(rcof ZX)" = 0 ] && cmp -s "$W/ZX.blkA.pre" "$W/ZX.blkA.post" && grep -q '"/assets/index-D19Hwa_R.js"' "$W/ZX.blkA.post" && grep -q 'Layout-lVZxEybG.js' "$Zx/index.html" && ! sed -e '/astai-zh-tw:begin/,/astai-zh-tw:end/d' "$Zx/index.html" | grep -q 'Layout-Be6x20k-n.js' && [ -z "$(refs_missing "$Zx")" ] && [ "$(resjson ZX zh_tw)" = preserved ] && ok "10.3c: old names inside the block kept verbatim, same names outside the block renamed, no false 'missing asset' from importmap keys" || { bad "10.3c: rc=$(rcof ZX)"; grep -E 'FAILED|STOP|references|legacy' "$W/ZX.log" | head -5; }
+bash "$W/ZX/rollback-guardrails.sh" > "$W/ZX.rb.log" 2>&1; cmp -s "$W/ZX.index.pre" "$Zx/index.html" && ok "10.3c: rollback also leaves the block alone (index.html byte-identical to the pre-apply file)" || bad "10.3c: rollback altered the block / index"
+echo "-- 10.4 importmap lacks a key the new widget bundle imports (only the older ...BdqYCq7cn.js is mapped) -> WARN, apply succeeds, recorded in the result JSON"
+mk_zh Z4 old; run Z4; Z4d="$W/Z4/fe-dist"
+blk_of "$Z4d/index.html" astai-zh-tw > "$W/Z4.blkA.post"
+[ "$(rcof Z4)" = 0 ] && [ "$(resjson Z4 status)" = ok ] && ok "10.4: apply rc=0, status ok (no rollback)" || { bad "10.4: rc=$(rcof Z4)"; tail -5 "$W/Z4.log"; }
+grep -q 'WARN zh-TW: .*importmap has no key for: messages-zh-BdqYCq7c.js' "$W/Z4.log" && grep -q 'run apply_zh_tw.sh' "$W/Z4.log" && ok "10.4: explicit WARN names the missing key and tells the operator to re-run apply_zh_tw.sh" || bad "10.4: WARN text"
+[ "$(resjson Z4 zh_tw)" = preserved-warn ] && [ "$(resjson Z4 zh_tw_missing_importmap_keys)" = messages-zh-BdqYCq7c.js ] && ok "10.4: result JSON zh_tw=preserved-warn, zh_tw_missing_importmap_keys=messages-zh-BdqYCq7c.js" || bad "10.4: result JSON ($(cut -c1-500 "$W/Z4/logs/guardrails_result.json"))"
+cmp -s "$W/Z4.blkA.pre" "$W/Z4.blkA.post" && ok "10.4: the package did not 'fix' (modify) the importmap" || bad "10.4: importmap modified"
+echo "-- 10.5 site without the zh-TW package -> normal pass"
+FEB0="$FEBASE"; FEBASE="$FEZH"; mk_target Z5 live; FEBASE="$FEB0"; run Z5
+[ "$(rcof Z5)" = 0 ] && grep -q 'zh-TW locale package: not present' "$W/Z5.log" && [ "$(resjson Z5 zh_tw)" = not-present ] && [ "$(resjson Z5 status)" = ok ] && ! grep -q 'WARN zh-TW' "$W/Z5.log" && ok "10.5: no zh-TW package -> rc=0, log 'zh-TW locale package: not present', result zh_tw=not-present, no WARN" || { bad "10.5: rc=$(rcof Z5)"; tail -5 "$W/Z5.log"; }
+echo "-- 10.6 add-only widget assets (same name + same content skipped; same name + different content = WARN, not overwritten)"
+mk_zh Z6 both; echo "different content that must survive" > "$W/Z6/fe-dist/assets/Layout-lVZxEybG.js"; cp "$PK/payload/frontend/files/assets/AnalyzersPage-DJn4H8_V.js" "$W/Z6/fe-dist/assets/"; cp "$W/Z6/fe-dist/assets/Layout-lVZxEybG.js" "$W/Z6.layout.pre"
+run Z6
+[ "$(rcof Z6)" = 0 ] && cmp -s "$W/Z6.layout.pre" "$W/Z6/fe-dist/assets/Layout-lVZxEybG.js" && grep -q 'WARN .*Layout-lVZxEybG.js exists with DIFFERENT content: left as is' "$W/Z6.log" && grep -q 'identical (skipped) [1-9][0-9]*, different content (NOT overwritten) 1' "$W/Z6.log" && [ "$(resjson Z6 fe_asset_conflicts)" = Layout-lVZxEybG.js ] && ok "10.6: different-content asset kept + WARN + result JSON fe_asset_conflicts; identical asset skipped" || { bad "10.6: rc=$(rcof Z6)"; grep -E 'widget assets|WARN' "$W/Z6.log" | head -5; }
+echo "-- 10.7 DRY_RUN plan lists the zh-TW check and changes nothing"
+mk_zh ZD both; ( cd "$W/ZD" && find . -type f | sort | xargs sha256sum ) > "$W/ZD.tree.pre"; run ZD DRY_RUN=1; ( cd "$W/ZD" && find . -type f | sort | xargs sha256sum ) > "$W/ZD.tree.post"
+[ "$(rcof ZD)" = 0 ] && cmp -s "$W/ZD.tree.pre" "$W/ZD.tree.post" && grep -q 'PLAN (v1.6.1, zh-TW coexistence)' "$W/ZD.log" && grep -q 'astai-zh-tw:begin' "$W/ZD.log" && grep -q 'zh-TW locale package: PRESENT' "$W/ZD.log" && ok "10.7: DRY_RUN lists the zh-TW preserve/verify plan + current state, nothing modified" || bad "10.7: DRY_RUN"
+mk_target ZE live; run ZE DRY_RUN=1; grep -q 'zh-TW locale package: not present' "$W/ZE.log" && [ "$(rcof ZE)" = 0 ] && ok "10.7: DRY_RUN without zh-TW package: 'not present', rc=0" || bad "10.7: DRY_RUN absent"
+fi
 
 echo "RESULT pass=$PASS fails=$FAIL"; [ $FAIL = 0 ]
