@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Roll back the guardrails deployment to the state captured in the backup dir (installed by apply.sh).  bash 3.2 compatible.
 # usage: rollback-guardrails.sh [backup_dir]      (default: the newest ~/astai-trial/backups/guardrails-*)
+# v1.6.1: the sidecar tree INCLUDING policy/ is restored byte-for-byte (verified with cmp); only the .env keys this run added are removed (a whole-file restore only when GUARD_LLM_JUDGE was overridden);
+# compose overlays / host tools that existed before the run are put back instead of deleted; judge-switch.sh and check_home_lang.py are removed (or restored).
 # Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (the guardrails file-name substitutions are reversed in place; later injections are kept), removes the guardrails/rating overlay (DE api falls back to its image code), removes guard-admin.sh, and removes the test accounts acl_guard_t1/t2 (+ their credential lines) that this deployment created.
 # DB tables agent_meta.guard_* and agent_meta.weekly_rating* are additive and are kept (harmless when the code is rolled back; ratings are not lost); drop them by hand only if wanted.
 set -u
@@ -30,14 +32,17 @@ fi
 say "restoring from $B"
 [ -f "$B/de_bridge.py" ] && cat "$B/de_bridge.py" > "$T/de_bridge.py"          # in place: keep the bind-mounted inode
 # acl/nginx is a bind-mounted DIRECTORY: restore the files IN PLACE (replacing the directory would leave the proxy container on a stale mount); sidecar is only a build context
-[ -d "$B/acl-sidecar" ] && { rm -rf "$T/acl/sidecar"; cp -R "$B/acl-sidecar" "$T/acl/sidecar"; }
+[ -d "$B/acl-sidecar" ] && { rm -rf "$T/acl/sidecar"; cp -R "$B/acl-sidecar" "$T/acl/sidecar"; if diff -r "$B/acl-sidecar" "$T/acl/sidecar" >/dev/null 2>&1; then say "sidecar tree incl. policy/ restored byte-identical to the backup"; else say "WARN restored sidecar tree differs from the backup"; fi; }
 [ -d "$B/acl-nginx" ] && cp -Rp "$B/acl-nginx/." "$T/acl/nginx/"
 # DE build tree (mac): restore IN PLACE from the backup tgz and delete files that were not in it
 if [ -f "$B/de-service.tgz" ]; then
   a="$(mktemp)"; b="$(mktemp)"; tar tzf "$B/de-service.tgz" | grep -v '/$' | sort > "$a"; [ -d de-service ] && find de-service -type f | sort > "$b" || : > "$b"
   comm -13 "$a" "$b" | while read -r f; do rm -f "$f"; done; tar xzf "$B/de-service.tgz" && { find de-service -type d -empty -delete 2>/dev/null; say "restored de-service/"; }; rm -f "$a" "$b"
 fi
-[ -f "$B/.env" ] && { cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; }
+if [ -f "$B/env-added.txt" ] && [ ! -s "$B/env-judge-old.txt" ] && [ -f "$T/.env" ]; then      # remove exactly the keys this run appended (later changes by other tools survive)
+  while read -r k; do [ -n "$k" ] || continue; grep -v "^$k=" "$T/.env" > "$T/.env.rb$$"; cat "$T/.env.rb$$" > "$T/.env"; rm -f "$T/.env.rb$$"; done < "$B/env-added.txt"
+  chmod 600 "$T/.env"; if [ -f "$B/.env" ] && cmp -s "$B/.env" "$T/.env"; then say ".env: keys added by the deployment removed (identical to the pre-deployment file)"; else say ".env: keys added by the deployment removed (other changes made since were kept)"; fi
+elif [ -f "$B/.env" ]; then cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; say ".env restored from the backup copy"; fi
 [ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
 # widget: reverse EXACTLY the file-name substitutions apply.sh made (fe-applied.tsv, new->old).  Anything else added to index.html since (e.g. the digital-mt-rename injection block, branding-cleanup)
 # is kept; added hashed assets stay on disk, unreferenced.  If nothing was recorded, or the result cannot be proven consistent, fall back to the saved whole-file copy only when index.html is otherwise unchanged.
@@ -50,7 +55,10 @@ if [ -d "$T/fe-dist" ] && [ -f "$T/fe-dist/index.html" ]; then
     if [ -f "$B/fe-index.html" ] && cmp -s "$B/fe-index.html" "$T/fe-dist/index.html"; then say "fe-dist/index.html is byte-identical to the pre-deployment copy"; else say "fe-dist/index.html: guardrails file names reverted; other changes made since the deployment were kept (expected when another package injected into it)"; fi
   elif [ -f "$B/fe-index.html" ]; then say "no widget substitutions recorded (front end was not changed by this deployment): index.html left as is"; fi
 fi
-rm -f "$T/compose.guardrails.yml" "$T/compose.guardrails.box.yml" "$T/guard-admin.sh"; rm -rf "$T/guardrails"
+rm -f "$T/compose.guardrails.yml" "$T/compose.guardrails.box.yml" "$T/guard-admin.sh" "$T/judge-switch.sh" "$T/check_home_lang.py"; rm -rf "$T/guardrails"
+for f in compose.guardrails.yml compose.guardrails.box.yml guard-admin.sh judge-switch.sh check_home_lang.py; do [ -f "$B/pre.$f" ] && { cp -p "$B/pre.$f" "$T/$f"; say "restored $f (existed before this run)"; }; done
+[ -f "$B/pre.guardrails-dir.tgz" ] && tar xzf "$B/pre.guardrails-dir.tgz" -C "$T"
+if [ -f "$B/pre.compose.guardrails.yml" ]; then PRE_FILES="$PRE_FILES -f compose.guardrails.yml"; [ -f "$B/pre.compose.guardrails.box.yml" ] && PRE_FILES="$PRE_FILES -f compose.guardrails.box.yml"; say "a guardrails overlay existed before this run: the previous stack definition includes it"; fi
 # test accounts acl_guard_t1/t2 created by THIS deployment (marker files in the backup dir) and the credential lines it appended.  ROLLBACK_GUARD_ACCOUNTS=all removes both accounts + lines regardless.
 CREDS="$T/secrets/acl_test_accounts.creds"; PSQLC="$DK exec -i $DB psql -X -q -t -A -v ON_ERROR_STOP=1 -U admin -d clinlims"
 MARK="$T/.guard_test_accounts"

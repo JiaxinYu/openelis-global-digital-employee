@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# Guardrails + weekly-rating deployment for the Mac mini trial site.   cd ~ && tar xzf deploy-guardrails.tgz && bash deploy-guardrails/apply.sh
+# Guardrails + weekly-rating + gray-zone LLM judge deployment (v1.6.1, FULL package) for the Mac mini trial site.   cd ~ && tar xzf deploy-guardrails-v1.6.1.tgz && /bin/bash deploy-guardrails/apply.sh
 # bash 3.2 / BSD userland compatible.  Never prints secrets.  Env: PROFILE=mac|box (default mac)  DRY_RUN=1 (plan + read-only preflight only)
 #   ASTAI_DIR (default ~/astai-trial)   GUARD_DEMO_MAX_SUSPEND_SECONDS (default 1800)  GUARD_FAIL_MODE=open|closed  RATING_ENABLED=true|false (default true)
+#   JUDGE=off|on  gray-zone LLM judge flag written to .env (default: ON when .env has no GUARD_LLM_JUDGE line; an existing line is kept unless JUDGE is given)
+# v1.6.1: (1) the gateway policy is MERGED, not overwritten: every rule line of the deployed policy that the package lacks is appended to the new file (+ WARN); GET /Home all is verified
+#   file-level and with a live non-admin login (check_home_lang.py).  (2) the sidecar / bridge HTTP clients keep no cookie jar (a login no longer logs everybody else out).  (3) meta-capability
+#   questions never strike.  (4) friendlier "free query unavailable" message.  (5) judge ON by default (judge-switch.sh on|off|status installed).
 # v1.2.0: login-endpoint suspension block (sidecar), host CLI guard-admin.sh, synthetic test accounts acl_guard_t1/t2, widget path for branding-cleanup deployed or not.
 # v1.1.0 adds the weekly rating: migration 005, DE api (app/rating), bridge (generic proxy, unchanged routing), widget (prebuilt assets + index.html rename map).
 set -u
-PROFILE="${PROFILE:-mac}"; DRY_RUN="${DRY_RUN:-0}"
+PROFILE="${PROFILE:-mac}"; DRY_RUN="${DRY_RUN:-0}"; JUDGE="${JUDGE:-}"
+JUDGE_WANT=""
+case "$(printf '%s' "$JUDGE" | tr 'A-Z' 'a-z')" in
+  "") JUDGE_WANT="" ;;
+  on|1|true|yes) JUDGE_WANT=1 ;;
+  off|0|false|no) JUDGE_WANT=0 ;;
+  *) echo "[guardrails] STOP: JUDGE must be on or off (got '$JUDGE')"; exit 2 ;;
+esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Profile variables mirror deploy-m3m4/deploy_all.sh (d127f79) so that both packages drive the SAME compose stack the same way.
 if [ "$PROFILE" = box ]; then
@@ -25,19 +36,49 @@ else
 fi
 NGX_CT="${NGX_CT:-oe-full-proxy-1}"; GW_CT="${GW_CT:-oe-full-access-gateway-1}"; API_CT="${API_CT:-oe-full-digital-employee-api-1}"; BR_CT="${BR_CT:-oe-full-de-bridge-1}"
 TS="$(date +%Y%m%d-%H%M%S)"; BK="$T/backups/guardrails-$TS"; LOCK="$T/.deploy.lock"; RES="$T/logs/guardrails_result.json"; LOG="$T/logs/guardrails_apply_$TS.log"
-STEPS=""; STATUS=running; HAVE_LOCK=0; CHANGED=0
+STEPS=""; STATUS=running; HAVE_LOCK=0; CHANGED=0; JUDGE_LIVE=""; JUDGE_WARN=""; HOME_CHECK="not-run"; PRESERVED_N=0; ENV_ADDED=""; HOME_FILE=""
 say(){ echo "[guardrails] $*"; }
 step(){ STEPS="$STEPS$1;"; say "$1"; }
 write_result(){   # $1 status $2 message
   [ "$DRY_RUN" = 1 ] && return 0
   mkdir -p "$T/logs"
-  printf '{"time":"%s","version":"%s","status":"%s","message":"%s","steps":"%s","backup":"%s","test_accounts":"%s"}\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$(cat "$HERE/VERSION" 2>/dev/null)" "$1" "$2" "$STEPS" "$BK" "${ACCT_STATE:-not-run}" > "$RES"
+  printf '{"time":"%s","version":"%s","status":"%s","message":"%s","steps":"%s","backup":"%s","test_accounts":"%s","judge_flag":"%s","judge_live":"%s","judge_warn":"%s","home_allowlist":"%s","home_check":"%s","preserved_rules":%s}\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$(cat "$HERE/VERSION" 2>/dev/null)" "$1" "$2" "$STEPS" "$BK" "${ACCT_STATE:-not-run}" "$(env_judge_flag)" "$JUDGE_LIVE" "$JUDGE_WARN" "$HOME_FILE" "$HOME_CHECK" "${PRESERVED_N:-0}" > "$RES"
 }
 rollback(){ say "FAILED ($1) -> automatic rollback"; if [ "$CHANGED" = 1 ] && [ -x "$T/rollback-guardrails.sh" ]; then GUARD_LOCK_HELD=1 bash "$T/rollback-guardrails.sh" "$BK" || say "rollback script reported errors"; write_result rolled_back "$1"; else write_result failed_nothing_changed "$1"; fi; exit 1; }
 release(){ [ "$HAVE_LOCK" = 1 ] && { rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; }; return 0; }
 trap release EXIT
 
 dc(){ ( cd "$T" && $COMPOSE_CMD $PROJECT_ARGS $ENV_ARGS -f "$BASE_FILE" $COMPOSE_FILES "$@" ); }
+
+# ---- gateway policy helpers (POSIX awk only).  A rule line is normalised (comment cut, runs of blanks -> one blank) and keyed with its [section]; section headers are not rules.
+env_judge_flag(){ v="$(sed -n 's/^GUARD_LLM_JUDGE=//p' "$T/.env" 2>/dev/null | tail -1 | tr -d '[:space:]')"; case "$v" in 1|true|on) echo 1;; "") echo unset;; *) echo 0;; esac; }
+home_state(){   # $1 rest_allowlist.conf -> ok (first GET /Home rule of [nonrest] has scope all) | scope:<tier> | missing | nofile
+  [ -f "$1" ] || { echo nofile; return; }
+  awk 'function norm(s){ sub(/#.*/,"",s); gsub(/[ \t\r]+/," ",s); sub(/^ /,"",s); sub(/ $/,"",s); return s }
+       { n=norm($0); if (n=="") next; if (substr(n,1,1)=="[") { sec=n; next } if (sec!="[nonrest]") next
+         split(n,a," "); if (a[2]=="/Home" && !done) { m="," a[1] ","; if (index(m,",GET,")>0 || a[1]=="*") { done=1; print (a[3]=="all" ? "ok" : "scope:" a[3]) } } }
+       END { if (!done) print "missing" }' "$1"
+}
+policy_missing(){   # $1 new file $2 deployed file -> the rule lines (original text, under their [section] header) that the deployed file has and the new one lacks
+  awk -v newf="$1" 'function norm(s){ sub(/#.*/,"",s); gsub(/[ \t\r]+/," ",s); sub(/^ /,"",s); sub(/ $/,"",s); return s }
+       FILENAME!=cur { cur=FILENAME; sec="" }
+       { n=norm($0); if (n=="") next; if (substr(n,1,1)=="[") { sec=n; next }
+         if (FILENAME==newf) { seen[sec "\t" n]=1; next }
+         if (!((sec "\t" n) in seen)) { seen[sec "\t" n]=1; raw=$0; sub(/\r$/,"",raw); if (sec!=last) { if (sec!="") print sec; last=sec } print raw } }' "$1" "$2"
+}
+merge_policy(){   # $1 deployed policy dir (backup copy) $2 staged policy dir: deployed-only rules are appended to the staged files, WARN per rule
+  PRESERVED_N=0; [ -d "$1" ] || return 0
+  for pf in "$1"/*; do
+    [ -f "$pf" ] || continue; bn="$(basename "$pf")"; nf="$2/$bn"
+    if [ ! -f "$nf" ]; then cp -p "$pf" "$nf"; say "WARN policy file $bn exists on the target but not in the package: kept unchanged"; PRESERVED_N=$((PRESERVED_N+1)); continue; fi
+    blk="$(policy_missing "$nf" "$pf")"
+    [ -n "$blk" ] || continue
+    { printf '\n# preserved from deployed policy by guardrails apply %s\n' "$TS"; printf '%s\n' "$blk"; } >> "$nf"
+    printf '%s\n' "$blk" | while IFS= read -r l; do case "$l" in "["*) ;; "") ;; *) echo "[guardrails] WARN preserved deployed policy rule ($bn): $l" ;; esac; done
+    PRESERVED_N=$((PRESERVED_N + $(printf '%s\n' "$blk" | grep -vc -e '^\[' -e '^$')))
+  done
+  return 0
+}
 
 # ---- 1. lock (mkdir is atomic; wait <= 10 min)
 if [ "$DRY_RUN" = 1 ]; then say "DRY_RUN=1 PROFILE=$PROFILE: no lock taken, no change will be made"
@@ -67,11 +108,15 @@ $D exec "$DB" psql -X -q -t -A -U admin -d postgres -c "select 1 from pg_databas
 # the RUNNING DE api must already carry the M3 code (checked inside the container: works for the baked image on the Mac and for the bind-mounted tree on the box)
 if [ "$DRY_RUN" != 1 ]; then $D exec "$API_CT" test -f /app/migrations/002_scoped_views.sql >/dev/null 2>&1 || { say "STOP: running DE api ($API_CT) has no migrations/002_scoped_views.sql - M3 code is not live"; exit 1; }; fi
 for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
-for f in guard-admin.sh.tpl accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
+for f in guard-admin.sh.tpl judge-switch.sh.tpl check_home_lang.py accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py payload/digital-employee-app/app/guardrails/meta_capability.py payload/sidecar/policy/rest_allowlist.conf payload/sidecar/policy/report_allowlist.conf; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 ( cd "$HERE" && [ -f MANIFEST.sha256 ] && { shasum -a 256 -c MANIFEST.sha256 >/dev/null 2>&1 || sha256sum -c MANIFEST.sha256 >/dev/null 2>&1; } ) || { say "STOP: MANIFEST.sha256 check failed"; exit 1; }
 if command -v python3 >/dev/null 2>&1 && [ -d "$HERE/payload/frontend/files" ]; then
   python3 "$HERE/check_widget_names.py" "$HERE/payload/frontend/files" >/dev/null || { say "STOP: widget payload contains a legacy assistant name or the removed header subtitle (python3 $HERE/check_widget_names.py $HERE/payload/frontend/files)"; exit 1; }
 fi
+# /Home allowlist: the locale switch of non-admin users needs `GET /Home all` (M3/M4 v4).  Show what is deployed and what the package carries; the apply MERGES the policy so the deployed line cannot get lost.
+HOME_FILE="$(home_state "$T/acl/sidecar/policy/rest_allowlist.conf")"
+say "/Home allowlist now (deployed $T/acl/sidecar/policy/rest_allowlist.conf): GET /Home -> $HOME_FILE ; package payload: $(home_state "$HERE/payload/sidecar/policy/rest_allowlist.conf")   (ok = scope all)"
+[ "$HOME_FILE" = ok ] || say "WARN deployed allowlist has no 'GET /Home all' (state: $HOME_FILE): M3/M4 v4 is expected to be live first; the package line will be installed and verified"
 say "preflight OK ($M3NOTE; compose.m3m4.yml + de_bridge.py + oe_audit database; payload integrity)"
 
 # ---- synthetic test accounts acl_guard_t1 / acl_guard_t2 (single lab unit = the unit of acl_mt_a, non-admin, idle 15 min, password expiry +90 days; same rules as gen_accounts.py)
@@ -151,6 +196,10 @@ if [ "$DRY_RUN" = 1 ]; then
   say "test accounts: acl_guard_t1/t2 would be ensured in the lab unit of acl_mt_a (looked up at apply time; DRY_RUN touches the database only for the oe_audit existence check)"
   say "PLAN: compose stack: $BASE_FILE $COMPOSE_FILES (DE image: $( [ "$BUILD_DE" = 1 ] && echo "rebuilt from ./de-service via digital-employee-migrate+api" || echo "bind-mounted staged copy, no build" ))"
   say "PLAN: backup (de-service.tgz, images tagged pre-guardrails-<ts>, incl. fe-dist/index.html) -> $BK ; migrate 004 + 005 (weekly rating) ; put DE app+migrations into the build tree ; replace de_bridge.py in place ; sidecar (policy/tools tree replaced) + nginx include update, build access-gateway ; token into .env (chmod 600) ; recreate access-gateway, nginx reload, then digital-employee-api + de-bridge ; widget assets into $FE (state: $FE_STATE; 'skip' = server side only, widget UI unchanged) ; health checks (incl. rating API) ; ensure test accounts acl_guard_t1/t2 + credential lines ($CREDS, chmod 600) ; install $T/rollback-guardrails.sh and $T/guard-admin.sh (host CLI)"
+  say "PLAN (v1.6.1): stage MERGES the gateway policy: the deployed rule lines (non-comment, blanks normalised) that the package lacks are appended to the new rest_allowlist.conf / report_allowlist.conf under '# preserved from deployed policy by guardrails apply <ts>' (WARN per rule); a policy file only on the target is kept"
+  say "PLAN (v1.6.1): after stage verify the DEPLOYED allowlist has 'GET /Home all' (else automatic rollback); after the health checks run check_home_lang.py: log in as acl_guard_t1 (password from $CREDS, not printed) and GET /Home?lang=zh-TW and ?lang=en on $PUB, not following redirects, must NOT be 403 not_in_allowlist (else rollback); account missing / login failed -> offline check inside $GW_CT (the sidecar rules must match GET /Home to scope all for a non-admin), cannot run -> WARN"
+  say "PLAN (v1.6.1): judge flag: .env GUARD_LLM_JUDGE=$( [ "$JUDGE_WANT" = 0 ] && echo 0 || echo 1 ) if the .env has no such line (an existing line is kept unless JUDGE=on|off is given; JUDGE=${JUDGE:-<unset>}); verify /internal/guard/status judge enabled (provider azure_openai but not active -> WARN in the result JSON, no rollback); install $T/judge-switch.sh (on|off|status), $T/check_home_lang.py"
+  say "PLAN (v1.6.1): rollback restores: de_bridge.py, sidecar tree incl. policy (byte-identical, verified with cmp), nginx includes, .env keys added by this run, compose overlays / host tools that existed before, widget index.html substitutions, test accounts created by this run"
   say "DRY_RUN complete: nothing modified"; exit 0
 fi
 exec > >(tee -a "$LOG") 2>&1
@@ -160,6 +209,9 @@ cd "$T" || exit 1
 step "backup"; mkdir -p "$BK" "$T/logs"
 cp -p de_bridge.py "$BK/de_bridge.py" 2>/dev/null; cp -R acl/sidecar "$BK/acl-sidecar"; cp -R acl/nginx "$BK/acl-nginx"; [ -f .env ] && { cp -p .env "$BK/.env"; chmod 600 "$BK/.env"; }; [ -f start.sh ] && cp -p start.sh "$BK/start.sh"
 [ -f "$FE/index.html" ] && cp -p "$FE/index.html" "$BK/fe-index.html"
+for f in compose.guardrails.yml compose.guardrails.box.yml guard-admin.sh judge-switch.sh check_home_lang.py; do [ -f "$f" ] && cp -p "$f" "$BK/pre.$f"; done      # present before this run (idempotent re-apply): the rollback puts them back instead of deleting
+[ -d guardrails ] && tar czf "$BK/pre.guardrails-dir.tgz" guardrails
+: > "$BK/env-added.txt"; HOME_PRE="$(home_state "$BK/acl-sidecar/policy/rest_allowlist.conf")"; say "deployed /Home allowlist before this run: GET /Home -> $HOME_PRE"
 [ -d de-service ] && tar czf "$BK/de-service.tgz" --exclude='__pycache__' de-service        # mac: the tree the DE image is built from (restored in place by the rollback)
 # remember + tag the running images so the rollback can put them back without a rebuild (same scheme as deploy-m3m4: tag pre-guardrails-<ts>)
 GW_IMG="$($D inspect -f '{{.Config.Image}}' "$GW_CT" 2>/dev/null)"; API_IMG="$($D inspect -f '{{.Config.Image}}' "$API_CT" 2>/dev/null)"
@@ -181,18 +233,31 @@ step "test-accounts"; ensure_accounts
 
 # ---- 5. secrets (token generated with openssl, stored chmod 600, never printed)
 step "token"
-if ! grep -q '^GUARD_STATUS_TOKEN=' .env 2>/dev/null; then ( umask 077; printf 'GUARD_STATUS_TOKEN=%s\n' "$(openssl rand -hex 24)" >> .env ); fi
+if ! grep -q '^GUARD_STATUS_TOKEN=' .env 2>/dev/null; then ( umask 077; printf 'GUARD_STATUS_TOKEN=%s\n' "$(openssl rand -hex 24)" >> .env ) && echo GUARD_STATUS_TOKEN >> "$BK/env-added.txt"; fi
 chmod 600 .env
-for kv in "GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}" "GUARD_FAIL_MODE=${GUARD_FAIL_MODE:-open}" "RATING_ENABLED=${RATING_ENABLED:-true}"; do k="${kv%%=*}"; grep -q "^$k=" .env || printf '%s\n' "$kv" >> .env; done
+JUDGE_DEFAULT=1; [ "$JUDGE_WANT" = 0 ] && JUDGE_DEFAULT=0
+for kv in "GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}" "GUARD_FAIL_MODE=${GUARD_FAIL_MODE:-open}" "RATING_ENABLED=${RATING_ENABLED:-true}" "GUARD_LLM_JUDGE=$JUDGE_DEFAULT"; do k="${kv%%=*}"; grep -q "^$k=" .env || { printf '%s\n' "$kv" >> .env; echo "$k" >> "$BK/env-added.txt"; }; done
+# an explicit JUDGE=on|off also overrides an EXISTING GUARD_LLM_JUDGE line (the old line is kept in the backup dir: the rollback then restores the whole .env copy)
+if [ -n "$JUDGE_WANT" ] && [ "$(env_judge_flag)" != "$JUDGE_WANT" ]; then
+  sed -n 's/^GUARD_LLM_JUDGE=.*$/&/p' .env > "$BK/env-judge-old.txt"
+  ( umask 077; grep -v '^GUARD_LLM_JUDGE=' .env > .env.gr$$; printf 'GUARD_LLM_JUDGE=%s\n' "$JUDGE_WANT" >> .env.gr$$; cat .env.gr$$ > .env; rm -f .env.gr$$ ); chmod 600 .env
+fi
+say "judge flag in .env: GUARD_LLM_JUDGE=$(env_judge_flag) (default ON; JUDGE=off or judge-switch.sh off turns it off)"
 
 # ---- 6. stage files
 step "stage"
 cat "$HERE/payload/de_bridge.py" > de_bridge.py                      # in place (the Mac bind-mounted single file keeps its inode; same as deploy-m3m4)
-rm -rf acl/sidecar/policy acl/sidecar/tools                           # same replace-the-tree step as deploy-m3m4 (sidecar payload = M3/M4 sidecar + guard_client/login block)
+rm -rf acl/sidecar/policy acl/sidecar/tools                           # same replace-the-tree step as deploy-m3m4 (sidecar payload = M3/M4 sidecar + guard_client/login block) ...
 cp -R "$HERE/payload/sidecar/." acl/sidecar/
+merge_policy "$BK/acl-sidecar/policy" acl/sidecar/policy              # ... but the deployed policy is MERGED back in (v1.6.1): rules of the live policy that the package lacks are never dropped
+HOME_FILE="$(home_state acl/sidecar/policy/rest_allowlist.conf)"
+[ "$HOME_FILE" = ok ] || rollback "staged allowlist has no 'GET /Home all' (state: $HOME_FILE)"
+say "policy merged ($PRESERVED_N deployed rule(s) preserved); staged allowlist: GET /Home -> $HOME_FILE"
 cp "$HERE/payload/nginx/server.inc" "$HERE/payload/nginx/auth_request.inc" acl/nginx/      # de_identity.inc (M3/M4) stays untouched
 cp "$HERE/compose.guardrails.yml" compose.guardrails.yml
 sed -e "s|@TARGET@|$T|" -e "s|@PROFILE@|$PROFILE|" "$HERE/guard-admin.sh.tpl" > "$T/guard-admin.sh"; chmod 755 "$T/guard-admin.sh"       # host emergency CLI
+sed -e "s|@TARGET@|$T|" -e "s|@PROFILE@|$PROFILE|" "$HERE/judge-switch.sh.tpl" > "$T/judge-switch.sh"; chmod 755 "$T/judge-switch.sh"       # judge on|off|status
+cp "$HERE/check_home_lang.py" "$T/check_home_lang.py"
 if [ "$BUILD_DE" = 1 ]; then
   # Mac: DE app + migrations go INTO the build tree (like deploy-m3m4 does) and the image is rebuilt below; no bind-mount overlay
   rm -rf de-service/app.gr de-service/migrations.gr
@@ -269,5 +334,33 @@ print(r.status if "weeks" in json.loads(r.read()) else "bad-body")
 PY
 )
 [ "$rs" = 200 ] || rollback "rating admin summary check ($rs)"
+# ---- 9. gateway allowlist: file level (deployed file) + LIVE non-admin check of GET /Home?lang=
+step "home-check"
+HOME_FILE="$(home_state "$T/acl/sidecar/policy/rest_allowlist.conf")"
+[ "$HOME_FILE" = ok ] || rollback "deployed allowlist lost 'GET /Home all' (state: $HOME_FILE)"
+python3 "$HERE/check_home_lang.py" --base "$PUB" --creds "$CREDS" --login acl_guard_t1 --insecure; hc=$?
+case "$hc" in
+  0) HOME_CHECK="live-pass" ;;
+  1) rollback "live check: non-admin GET /Home?lang= is blocked by the gateway (403 not_in_allowlist)" ;;
+  *) # no usable test account / login / network: offline check inside the gateway container (the REAL sidecar rule objects, non-admin role)
+     oc="$($D exec "$GW_CT" python -c "import sys;sys.path.insert(0,'/srv/acl');import app as a;h=next((r for r in a.NONREST_RULES if r.match('GET','/Home')),None);print('OK' if h is not None and h.tier=='all' and not h.roles else 'BAD')" 2>/dev/null | tail -1 | tr -d '[:space:]')"
+     case "$oc" in
+       OK) HOME_CHECK="offline-pass"; say "live Home check skipped (rc=$hc); offline check in $GW_CT: non-admin GET /Home matches an 'all' rule: OK" ;;
+       BAD) rollback "offline check: the gateway rules do not give non-admin users GET /Home" ;;
+       *) HOME_CHECK="unverified"; say "WARN GET /Home?lang= could not be verified live or offline (file level check passed)" ;;
+     esac ;;
+esac
+say "Home?lang= check: $HOME_CHECK"
+
+# ---- 10. judge status (never a rollback reason)
+step "judge-status"
+JUDGE_LIVE="$($D exec "$API_CT" python -c "import os,json,urllib.request as u;r=u.Request('http://127.0.0.1:8000/internal/guard/status?login=health_probe',headers={'X-Guard-Token':os.environ['GUARD_STATUS_TOKEN']});d=json.loads(u.urlopen(r,timeout=5).read())['judge'];print('enabled=%s active=%s provider=%s' % (str(d['enabled']).lower(), str(d['active']).lower(), os.environ.get('LLM_PROVIDER','')))" 2>/dev/null | tail -1)"
+case "$JUDGE_LIVE" in
+  *enabled=true*active=true*) say "judge: $JUDGE_LIVE" ;;
+  *enabled=true*provider=azure_openai*) JUDGE_WARN="judge enabled but NOT active with provider azure_openai"; say "WARN $JUDGE_WARN ($JUDGE_LIVE)" ;;
+  *enabled=true*) say "judge: $JUDGE_LIVE (enabled; inactive is expected unless LLM_PROVIDER=azure_openai)" ;;
+  *enabled=false*) if [ "$(env_judge_flag)" = 1 ]; then JUDGE_WARN=".env GUARD_LLM_JUDGE=1 but the running DE api reports the judge disabled"; say "WARN $JUDGE_WARN ($JUDGE_LIVE)"; else say "judge: $JUDGE_LIVE (switched off)"; fi ;;
+  *) JUDGE_WARN="judge status unreadable"; say "WARN $JUDGE_WARN" ;;
+esac
 step "done"; STATUS=ok; write_result ok "applied"
-say "OK. result: $RES ; rollback: bash $T/rollback-guardrails.sh"
+say "OK. result: $RES ; rollback: bash $T/rollback-guardrails.sh ; judge: /bin/bash $T/judge-switch.sh on|off|status"
