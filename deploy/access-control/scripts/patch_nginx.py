@@ -13,7 +13,8 @@ if mode == "apply":
         if not m: sys.exit(f"pattern not found: {pat}")
         return s[:m.end()] + "\n" + text + s[m.end():]
     blk = lambda inc: f"        # ACL-BEGIN\n        include {acl}/{inc};\n        # ACL-END"
-    src = ins_after(r"^\s*location /api/OpenELIS-Global/rest/digital-employee/ \{", blk("auth_request.inc"), src)
+    de_blk = f"        # ACL-BEGIN\n        include {acl}/auth_request.inc;\n        include {acl}/de_identity.inc;\n        # ACL-END"
+    src = ins_after(r"^\s*location /api/OpenELIS-Global/rest/digital-employee/ \{", de_blk, src)
     src = ins_after(r"^\s*location /api/ \{", blk("auth_request.inc"), src)
     m = re.search(r"^(\s*)location / \{", src, re.M)
     if not m: sys.exit("location / not found")

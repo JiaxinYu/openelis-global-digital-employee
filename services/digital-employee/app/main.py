@@ -11,6 +11,7 @@ from app.analytics.exporter import ExportArtifactStore
 from app.analytics.templates import AnalyticsEngine
 from app.api.orchestrator import AgentOrchestrator
 from app.api.routes import router as internal_v1_router
+from app.audit.oe_audit import init_oe_audit
 from app.core.config import Settings, get_settings
 from app.core.errors import generate_request_id, register_exception_handlers
 from app.core.logging import configure_logging, metrics_registry
@@ -31,6 +32,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     validate_privacy_mode_on_startup(cfg)
 
     db_manager = init_db_manager(cfg)
+    oe_audit = init_oe_audit(cfg)
     export_store = ExportArtifactStore(cfg)
     analytics = AnalyticsEngine(cfg, db_manager.clinlims_ro_engine, export_store)
     scheduler = SchedulerService(cfg, db_manager, analytics)
@@ -56,6 +58,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         finally:
             scheduler.shutdown()
             db_manager.dispose()
+            oe_audit.dispose()
 
     app = FastAPI(
         title="OpenELIS Global Digital Employee Service",
@@ -66,6 +69,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # Attach services on app.state for clean dependency access and testability
     app.state.settings = cfg
     app.state.db_manager = db_manager
+    app.state.oe_audit = oe_audit
     app.state.export_store = export_store
     app.state.analytics = analytics
     app.state.scheduler = scheduler

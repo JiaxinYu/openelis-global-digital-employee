@@ -79,3 +79,9 @@
 - **現象**：sidecar 原本把 nginx 轉來的標頭存成保留原大小寫的 `dict`，再用 `headers.get("Cookie")`、`headers.get("Authorization")`、`headers.get("X-Forwarded-For")` 等區分大小寫的鍵查找。公開網址路徑為 Cloudflare → `front_proxy.mjs`（Node 會把所有標頭名稱轉小寫）→ nginx → sidecar，到 sidecar 時只剩 `cookie`、`authorization`，查不到 → 被當成「未登入」→ 放行。結果：公開網址上 Basic 認證未被擋（可讀 B 科資料）、登入 cookie 找不到所以科別限制與搜尋上限／稽核都沒生效。直連 18443 用 curl／requests（首字大寫）時看起來正常，所以先前驗收沒發現。HTTP/2 也一律小寫，並非只有 Node 才會發生。
 - **修正**：`sidecar/app.py` 新增 `Headers(dict)`（key 一律 `.lower()` 儲存與查找）與 `hdrs_from()`（由 `self.headers` 建立；重複的 `Cookie` 欄位以 `; ` 合併，因 HTTP/2 會拆 cookie）；`decide()`、`audit_event()` 入口一律轉成 `Headers`，所以不論呼叫端傳什麼都不分大小寫；轉送上游的 `fwd` 也是 `Headers`（小寫名稱對上游無影響）。回應標頭轉送（`_send`、`_proxy`）原本就以 `k.lower()` 比對，Set-Cookie 等多值標頭走 `multi_items()`，不受影響。nginx `*.inc` 只使用 `$http_*`／`$upstream_http_*` 變數（nginx 本身不分大小寫），無相依。`self.headers`（`email.message.Message`）本來就不分大小寫。
 - **測試**：`tests/test_unit.py`（`Headers`、`decide()` 在 `Authorization`／`authorization`／`AUTHORIZATION` 下結果一致、`cookie` 小寫可取得 session、`X-Forwarded-For` 小寫可得 `client_ip`）；`tests/run_acl_tests.py` T130–T136（全小寫標頭名稱的原始請求，直連 18443 與經 `front_proxy.mjs` 兩條路徑，涵蓋 Basic 拒絕、跨科 403、本科 200、Reception 上限 20＋稽核、匿名不變）。
+
+## 9. M3／M4（DE 範圍化存取＋獨立稽核庫）
+
+M3／M4 的架構、部署與回滾見 [`../m3m4-package/README_zh.md`](../m3m4-package/README_zh.md)。重點：DE 只經 `de_scope` 視圖並以 `SET LOCAL ROLE` 套用使用者範圍；
+bridge 驗證 gateway 簽章身分並防重放；稽核寫入獨立資料庫 `oe_audit`（hash chain、僅新增、6 年保存、含真實 patient_id＝ePHI）。
+sidecar JSONL 仍保留為本機備援（只含假名 hash）。

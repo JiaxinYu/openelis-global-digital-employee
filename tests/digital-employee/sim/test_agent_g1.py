@@ -16,7 +16,7 @@ DEMO_MARKERS = ["OE-2026-00412", "OE-2026-00501", "NCE-2026-014", "HIV Viral Loa
 @pytest.mark.parametrize("tpl", TEMPLATES)
 def test_sim_agt_08_broken_ro_is_flagged_not_silent(tmp_path, tpl):
     broken = f"postgresql+psycopg://oe_agent_ro:oe_agent_ro_change_me@{SIM_PG_HOST}:{SIM_PG_PORT}/postgres"
-    eng, _ = make_engine(tmp_path, ro_dsn=broken)
+    eng, _ = make_engine(tmp_path, ro_dsn=broken, demo_fallback=True)
     res = eng.run_template(tpl, admin_ctx())
     assert res["data_source"] == "demo_fallback", "silent demo fallback must be explicitly marked"
     assert res["metrics"]["data_source"] == "demo_fallback"
@@ -41,3 +41,14 @@ def test_sim_agt_08_real_db_is_marked_db_and_has_no_demo_rows(tmp_path, tpl):
     flat = str(res["table_rows"])
     for m in DEMO_MARKERS[:4]:
         assert m not in flat
+
+
+@pytest.mark.parametrize("tpl", TEMPLATES)
+def test_m3_broken_ro_fails_closed_by_default(tmp_path, tpl):
+    """M3: a failing scoped query on a real engine must NOT fabricate demo rows unless DE_DEMO_FALLBACK=true."""
+    from app.core.errors import AgentError
+    broken = f"postgresql+psycopg://oe_agent_ro:oe_agent_ro_change_me@{SIM_PG_HOST}:{SIM_PG_PORT}/postgres"
+    eng, _ = make_engine(tmp_path, ro_dsn=broken)
+    with pytest.raises(AgentError) as ei:
+        eng.run_template(tpl, admin_ctx())
+    assert ei.value.code == "DATA_UNAVAILABLE"

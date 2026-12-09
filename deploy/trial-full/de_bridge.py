@@ -6,6 +6,9 @@
   * user_id / login_name / 姓名 / roles / lab_units 一律由 OE 伺服器端決定（/session 回應），不信任瀏覽器送來的 X-OE-Agent-*
   * 非 GET 請求須帶與 session 相同的 X-CSRF-Token
   * API 離線 → 503 JSON（AGENT_UNAVAILABLE）；SSE 串流直通
+  * M3：設定 ACL_GATEWAY_HMAC_KEY 時，必須帶 nginx 由 access-gateway auth_request 複製來的 X-ACL-Uid/User/Ts/Nonce/Sig（HMAC 簽章，
+    nonce 去重），且身分須與 OE /session 回傳的 userId／loginName 完全相同；否則 401 GATEWAY_IDENTITY_*（客戶端自己送的 X-ACL-* 會被 nginx 覆寫／清除）。
+    bridge → DE api 仍以 BRIDGE_SHARED_SECRET HMAC 簽章（含每請求 nonce，DE 端去重）。
 bridge secret 只從環境變數讀，不輸出。
 """
 import base64, hashlib, hmac, json, os, threading, time, uuid
@@ -13,6 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 
 SECRET = os.environ["BRIDGE_SHARED_SECRET"].encode()
+GW_KEY = os.environ.get("ACL_GATEWAY_HMAC_KEY", "").encode()
+GW_REQUIRED = bool(GW_KEY) and os.environ.get("ACL_REQUIRE_GATEWAY", "true").lower() != "false"
+GW_SKEW = int(os.environ.get("ACL_GATEWAY_SKEW_SECONDS", "60"))
+_gw_seen, _gw_lock = {}, threading.Lock()
 SESSION_URL = os.environ.get("OE_SESSION_URL", "https://oe.openelis.org:8443/api/OpenELIS-Global/session")
 API = os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/")
 PREFIXES = ("/api/OpenELIS-Global/rest/digital-employee", "/rest/digital-employee")
@@ -64,6 +71,33 @@ def _unmask(tok):
     except Exception:
         pass
     return tok.encode()
+
+
+def gateway_identity_ok(headers, sess, now=None):
+    """Return (ok, code).  headers: case-insensitive mapping (BaseHTTPRequestHandler.headers)."""
+    uid, login, ts, nonce, sig = (headers.get(k, "") or "" for k in ("X-ACL-Uid", "X-ACL-User", "X-ACL-Ts", "X-ACL-Nonce", "X-ACL-Sig"))
+    if not (uid and login and ts and nonce and sig):
+        return False, "GATEWAY_IDENTITY_MISSING"
+    now = time.time() if now is None else now
+    try:
+        if abs(now - int(ts)) > GW_SKEW:
+            return False, "GATEWAY_IDENTITY_EXPIRED"
+    except ValueError:
+        return False, "GATEWAY_IDENTITY_INVALID"
+    want = hmac.new(GW_KEY, f"{ts}.{nonce}.{uid}.{login}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig.strip().lower(), want):
+        return False, "GATEWAY_IDENTITY_INVALID"
+    if str(sess.get("userId") or "") != uid or (sess.get("loginName") or "") != login:
+        return False, "GATEWAY_IDENTITY_MISMATCH"
+    with _gw_lock:
+        for k in [k for k, v in _gw_seen.items() if v < now]:
+            _gw_seen.pop(k, None)
+        if nonce in _gw_seen:
+            return False, "GATEWAY_IDENTITY_REPLAY"
+        if len(_gw_seen) > 100000:
+            return False, "GATEWAY_IDENTITY_BUSY"
+        _gw_seen[nonce] = now + 2 * GW_SKEW
+    return True, ""
 
 
 def csrf_ok(expected, got):
@@ -120,6 +154,10 @@ class H(BaseHTTPRequestHandler):
         if not sess:
             return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital Employee endpoints.",
                              "需要登入 OpenELIS 才能使用數位員工服務。", rid)
+        if GW_REQUIRED:
+            ok, code = gateway_identity_ok(self.headers, sess)
+            if not ok:
+                return self._err(401, code, "Gateway identity verification failed.", "閘道身分驗證失敗。", rid)
         if self.command not in ("GET", "HEAD"):
             csrf = sess.get("csrf") or sess.get("CSRF") or ""
             if not csrf_ok(csrf, self.headers.get("X-CSRF-Token", "")):

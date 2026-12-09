@@ -91,7 +91,7 @@ def test_sim_c2_staged_tat_includes_micro_prelim_final(loaded_db, tmp_path):
 
 def test_sim_c2_staged_tat_broken_db_is_flagged(tmp_path):
     broken = f"postgresql+psycopg://oe_agent_ro:oe_agent_ro_change_me@{SIM_PG_HOST}:{SIM_PG_PORT}/postgres"
-    eng, _ = make_engine(tmp_path, ro_dsn=broken)
+    eng, _ = make_engine(tmp_path, ro_dsn=broken, demo_fallback=True)
     res = eng.run_template("REPORT_TAT_SUMMARY", admin_ctx(), params={"mode": "staged"})
     assert res["data_source"] == "demo_fallback" and "DEMO" in res["summary_text"].upper()
 

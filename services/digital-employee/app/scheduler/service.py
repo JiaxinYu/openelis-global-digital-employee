@@ -137,6 +137,7 @@ class SchedulerService:
         self.db_manager = db_manager
         self.analytics = analytics
         self.principal_verifier = principal_verifier
+        self._owner_login_cache: Dict[str, str] = {}
         self._scheduler: Optional[BackgroundScheduler] = None
 
     def start(self) -> None:
@@ -238,32 +239,20 @@ class SchedulerService:
             except Exception as exc:
                 logger.warning("Bridge principal verify call failed, falling back: %s", exc)
 
-        # Strategy 2: Verify live against clinlims.system_user / system_user_role / role via oe_agent_ro
+        # Strategy 2 (M3): live check through de_scope.principal_status() (SECURITY DEFINER; oe_agent_ro has no table access any more)
         if self.db_manager.clinlims_ro_engine is not None:
             try:
                 with self.db_manager.clinlims_ro_engine.connect() as conn:
-                    user_row = conn.execute(
-                        text("SELECT is_active FROM clinlims.system_user WHERE CAST(id AS TEXT) = :uid"),
+                    row = conn.execute(
+                        text("SELECT active, roles FROM de_scope.principal_status(:uid)"),
                         {"uid": str(schedule.owner_user_id)},
                     ).fetchone()
-                    if user_row is None:
+                    if row is None:
                         return False, [], "Owner account no longer exists in OpenELIS."
-                    is_active = str(user_row[0] or "").strip().upper()
-                    if is_active not in ("Y", "TRUE", "1"):
+                    if not bool(row[0]):
                         return False, [], "Owner account is inactive in OpenELIS."
-
-                    role_rows = conn.execute(
-                        text(
-                            """
-                            SELECT r.name
-                            FROM clinlims.system_user_role sur
-                            JOIN clinlims.role r ON r.id = sur.role_id
-                            WHERE CAST(sur.system_user_id AS TEXT) = :uid
-                            """
-                        ),
-                        {"uid": str(schedule.owner_user_id)},
-                    ).fetchall()
-                    live_roles = [str(r[0]).strip() for r in role_rows if r[0]]
+                    live_roles = [str(r).strip() for r in (row[1] or []) if r]
+                    self._owner_login_cache[str(schedule.owner_user_id)] = str(row[2] or "")
                     ctx = AgentUserContext(
                         user_id=schedule.owner_user_id,
                         login_name=schedule.owner_user_id,
@@ -273,7 +262,7 @@ class SchedulerService:
                         return False, live_roles, f"Owner roles revoked for template {schedule.template_code}."
                     return True, live_roles, ""
             except Exception as exc:
-                logger.warning("Live clinlims principal lookup failed: %s", exc)
+                logger.warning("Live principal lookup failed: %s", type(exc).__name__)
 
         # Strategy 3: Validate stored owner_roles snapshot
         roles = [str(r) for r in (schedule.owner_roles or [])]
@@ -357,11 +346,16 @@ class SchedulerService:
                 db.commit()
                 return serialize_schedule_run(run_row)
 
+            owner_login = self._owner_login_cache.pop(str(schedule.owner_user_id), "") or (caller_ctx.login_name if caller_ctx else "")
+            is_demo_owner = owner_login in set(self.settings.demo_logins)
+            if is_demo_owner and not self.settings.acl_allow_demo:
+                raise AgentError(code="DEMO_DISABLED", status_code=403, message="DEMO account disabled.", localized_message="DEMO 帳號已停用。")
             exec_ctx = AgentUserContext(
                 user_id=schedule.owner_user_id,
-                login_name=caller_ctx.login_name if caller_ctx else schedule.owner_user_id,
+                login_name=owner_login or schedule.owner_user_id,
                 roles=live_roles or (schedule.owner_roles or []),
                 locale=caller_ctx.locale if caller_ctx else "en",
+                is_demo=is_demo_owner,
             )
 
             run_row = ScheduleRun(

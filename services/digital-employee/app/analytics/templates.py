@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
@@ -9,14 +10,20 @@ from sqlalchemy.exc import DBAPIError
 
 from app.analytics.exporter import ExportArtifactStore
 from app.analytics.sql_guard import SQLGuard
+from app.audit.oe_audit import PURPOSE_BY_TEMPLATE, get_oe_audit
 from app.core.auth import AgentUserContext, require_template_permission
 from app.core.config import Settings
 from app.core.errors import AgentError
+from app.db.scoped import scoped_connection
 
 logger = logging.getLogger(__name__)
 
 # G1：記錄本次模板執行的資料來源。"db"＝真實 clinlims 查詢成功；"demo_fallback"＝查詢失敗／無引擎而改用寫死示範資料。
 _DATA_SOURCE: ContextVar[str] = ContextVar("de_data_source", default="db")
+# M3: the user whose scope every query in this run uses (set by run_template / execute_guarded_sql; there is no "anonymous" DB access).
+_CURRENT_CTX: ContextVar[Optional[AgentUserContext]] = ContextVar("de_current_user_ctx", default=None)
+# M4: patient ids touched by the current run (looked up through the scoped view, only for the audit trail; never returned to the user)
+_AUDIT_PATIENTS: ContextVar[Optional[List[int]]] = ContextVar("de_audit_patients", default=None)
 DEMO_BANNER_EN = "[DEMO DATA - live database query unavailable] "
 DEMO_BANNER_ZH = "[示範資料 - 資料庫查詢失敗，非真實資料] "
 
@@ -108,7 +115,16 @@ class AnalyticsEngine:
         chart_type: str = "bar",
         params: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Validate SQL via AST SQLGuard and execute in READ ONLY tx with statement_timeout."""
+        """Validate SQL via AST SQLGuard and execute in READ ONLY tx with statement_timeout (as the user, over de_scope views only).
+        Disabled unless DE_ALLOW_FREE_SQL=true (plan section 2.3)."""
+        if not self.settings.de_allow_free_sql:
+            self._audit(user_ctx, action="DE_FREE_SQL", resource="run_guarded_sql", result="DENY", reason_code="FREE_SQL_DISABLED")
+            raise AgentError(
+                code="FREE_SQL_DISABLED",
+                status_code=403,
+                message="Free-form SQL is disabled on this deployment (DE_ALLOW_FREE_SQL=false). Use the built-in analytics templates.",
+                localized_message="此環境已停用自由 SQL 查詢，請改用內建分析模板。",
+            )
         if not user_ctx.can_run_analytics():
             raise AgentError(
                 code="RBAC_FORBIDDEN",
@@ -117,8 +133,16 @@ class AnalyticsEngine:
                 localized_message="您的角色權限不足，無法執行資料分析查詢。",
             )
 
-        safe_sql = self.sql_guard.validate_and_rewrite(sql, user_ctx=user_ctx)
-        columns, rows = self._run_ro_query(safe_sql, params or {})
+        _CURRENT_CTX.set(user_ctx)
+        try:
+            safe_sql = self.sql_guard.validate_and_rewrite(sql, user_ctx=user_ctx)
+        except AgentError as exc:
+            self._audit(user_ctx, action="DE_FREE_SQL", resource="run_guarded_sql", result="DENY", reason_code=exc.code,
+                        detail={"sql_sha256": hashlib.sha256((sql or "").encode()).hexdigest()})
+            raise
+        columns, rows = self._run_ro_query(safe_sql, params or {}, user_ctx)
+        self._audit(user_ctx, action="DE_FREE_SQL", resource="run_guarded_sql", rows=len(rows),
+                    detail={"sql_sha256": hashlib.sha256(safe_sql.encode()).hexdigest()})
 
         export_token = self.export_store.save_artifact(
             owner_user_id=user_ctx.user_id,
@@ -157,7 +181,52 @@ class AnalyticsEngine:
         *,
         skip_rbac: bool = False,
     ) -> Dict[str, Any]:
-        """Run one of the 6 built-in semantic analytics/monitoring templates."""
+        """Run one of the 6 built-in templates as `user_ctx` (DB-enforced lab-unit scope) and write the PHI-read audit events."""
+        _CURRENT_CTX.set(user_ctx)
+        _AUDIT_PATIENTS.set([])
+        purpose = PURPOSE_BY_TEMPLATE.get(template_code, "UNSPECIFIED")
+        try:
+            result = self._run_template_impl(template_code, user_ctx, params, skip_rbac=skip_rbac)
+        except AgentError as exc:
+            self._audit(user_ctx, action="DE_TEMPLATE", resource=template_code, result="DENY", reason_code=exc.code, purpose=purpose)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._audit(user_ctx, action="DE_TEMPLATE", resource=template_code, result="ERROR", reason_code=type(exc).__name__, purpose=purpose)
+            raise
+        self._audit(user_ctx, action="DE_TEMPLATE", resource=template_code, rows=len(result.get("table_rows") or []),
+                    patient_ids=_AUDIT_PATIENTS.get() or [], purpose=purpose,
+                    detail={"data_source": result.get("data_source"), "skip_rbac": bool(skip_rbac)})
+        return result
+
+    def _audit(self, user_ctx: AgentUserContext, **kw: Any) -> None:
+        w = get_oe_audit()
+        if w is None or not w.enabled:
+            return
+        w.record(user_ctx, **kw)
+
+    def _patients_for_accessions(self, accessions: List[str], user_ctx: AgentUserContext) -> None:
+        """Audit only: which patients own the (already scope-filtered) samples in the answer.  Same scoped transaction rules."""
+        accs = sorted({str(a) for a in accessions if a})
+        if not accs or self.clinlims_ro_engine is None or self.clinlims_ro_engine.dialect.name != "postgresql":
+            return
+        try:
+            _, rows = self._run_ro_query(
+                "SELECT DISTINCT patient_id FROM de_scope.sample_patient WHERE accession_number = ANY(CAST(:accs AS text[]))",
+                {"accs": accs}, user_ctx)
+            cur = _AUDIT_PATIENTS.get() or []
+            cur.extend(int(r[0]) for r in rows if r and r[0] is not None)
+            _AUDIT_PATIENTS.set(cur)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("audit patient lookup failed (%s)", type(exc).__name__)
+
+    def _run_template_impl(
+        self,
+        template_code: str,
+        user_ctx: AgentUserContext,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        skip_rbac: bool = False,
+    ) -> Dict[str, Any]:
         if not skip_rbac:
             require_template_permission(user_ctx, template_code)
 
@@ -218,24 +287,24 @@ class AnalyticsEngine:
         return result
 
     def _run_ro_query(
-        self, sql: str, params: Dict[str, Any]
+        self, sql: str, params: Dict[str, Any], user_ctx: Optional[AgentUserContext] = None
     ) -> tuple[List[str], List[List[Any]]]:
         if self.clinlims_ro_engine is None:
             return [], []
+        user_ctx = user_ctx or _CURRENT_CTX.get()
+        if user_ctx is None:  # fail closed: there is no unscoped database access
+            raise AgentError(code="UNAUTHORIZED", status_code=401, message="No user context for a database query.",
+                             localized_message="資料庫查詢缺少使用者身分。")
 
         timeout_ms = max(1000, min(int(self.settings.sql_statement_timeout_ms), 10000))
         try:
-            with self.clinlims_ro_engine.connect() as conn:
-                with conn.begin():
-                    if self.clinlims_ro_engine.dialect.name == "postgresql":
-                        conn.execute(text("SET TRANSACTION READ ONLY"))
-                        conn.execute(text(f"SET LOCAL statement_timeout = '{timeout_ms}ms'"))
-                    res = conn.execute(text(sql), params)
-                    columns = list(res.keys())
-                    rows = [
-                        [self._jsonify_val(v) for v in row]
-                        for row in res.fetchmany(self.settings.sql_max_rows)
-                    ]
+            with scoped_connection(self.clinlims_ro_engine, user_ctx, self.settings, timeout_ms) as conn:
+                res = conn.execute(text(sql), params)
+                columns = list(res.keys())
+                rows = [
+                    [self._jsonify_val(v) for v in row]
+                    for row in res.fetchmany(self.settings.sql_max_rows)
+                ]
             return columns, rows
         except DBAPIError as exc:
             orig = getattr(exc, "orig", None)
@@ -267,7 +336,14 @@ class AnalyticsEngine:
         except AgentError:
             raise
         except Exception as exc:
-            logger.warning("Clinlims RO query fallback triggered (%s)", type(exc).__name__)
+            logger.warning("Clinlims RO query failed (%s)", type(exc).__name__)
+            if not self.settings.de_demo_fallback:   # M3: never fabricate rows for a real engine (plan: demo data fail-closed)
+                raise AgentError(
+                    code="DATA_UNAVAILABLE",
+                    status_code=503,
+                    message="The scoped database query failed; no data is shown.",
+                    localized_message="受限資料庫查詢失敗，不顯示任何資料。",
+                ) from exc
             _DATA_SOURCE.set("demo_fallback")
             return None
 
@@ -304,10 +380,10 @@ class AnalyticsEngine:
             SELECT COALESCE(ts.name, 'General') AS lab_unit,
                    COUNT(DISTINCT s.id) AS sample_count,
                    COUNT(a.id) AS test_count
-            FROM clinlims.sample s
-            LEFT JOIN clinlims.sample_item si ON si.samp_id = s.id
-            LEFT JOIN clinlims.analysis a ON a.sampitem_id = si.id
-            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            FROM de_scope.sample s
+            LEFT JOIN de_scope.sample_item si ON si.samp_id = s.id
+            LEFT JOIN de_scope.analysis a ON a.sampitem_id = si.id
+            LEFT JOIN de_scope.test_section ts ON ts.id = a.test_sect_id
             WHERE s.entered_date >= CURRENT_DATE - (:days * INTERVAL '1 day')
             GROUP BY COALESCE(ts.name, 'General')
             ORDER BY test_count DESC
@@ -364,10 +440,10 @@ class AnalyticsEngine:
                        ORDER BY EXTRACT(EPOCH FROM (a.released_date - s.received_date)) / 3600.0
                    )::numeric, 2) AS p90_tat_hours,
                    COUNT(a.id) AS completed_count
-            FROM clinlims.analysis a
-            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
-            JOIN clinlims.sample s ON s.id = si.samp_id
-            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            FROM de_scope.analysis a
+            JOIN de_scope.sample_item si ON si.id = a.sampitem_id
+            JOIN de_scope.sample s ON s.id = si.samp_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
             WHERE a.released_date IS NOT NULL
               AND s.received_date IS NOT NULL
               AND a.released_date >= NOW() - (:days * INTERVAL '1 day')
@@ -434,11 +510,11 @@ class AnalyticsEngine:
                    {pc(s2rep, 0.5)} AS s2rep_median_min, {pc(s2rep, 0.9)} AS s2rep_p90_min,
                    {pc(tot, 0.5)} AS total_median_min, {pc(tot, 0.9)} AS total_p90_min,
                    {pc(s2p, 0.5)} AS started_to_prelim_median_min, {pc(p2f, 0.5)} AS prelim_to_final_median_min
-            FROM clinlims.analysis a
-            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
-            JOIN clinlims.sample s ON s.id = si.samp_id
-            LEFT JOIN clinlims.test t ON t.id = a.test_id
-            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            FROM de_scope.analysis a
+            JOIN de_scope.sample_item si ON si.id = a.sampitem_id
+            JOIN de_scope.sample s ON s.id = si.samp_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
+            LEFT JOIN de_scope.test_section ts ON ts.id = a.test_sect_id
             WHERE a.released_date IS NOT NULL AND a.started_date IS NOT NULL AND a.completed_date IS NOT NULL
               AND s.received_date IS NOT NULL AND s.collection_date IS NOT NULL
               AND a.released_date >= NOW() - (:days * INTERVAL '1 day')
@@ -488,8 +564,8 @@ class AnalyticsEngine:
             SELECT COALESCE(ts.name, 'General') AS lab_unit,
                    COUNT(a.id) AS pending_count,
                    ROUND(MAX(EXTRACT(EPOCH FROM (NOW() - COALESCE(a.completed_date, a.lastupdated))) / 3600.0)::numeric, 1) AS max_wait_hours
-            FROM clinlims.analysis a
-            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            FROM de_scope.analysis a
+            LEFT JOIN de_scope.test_section ts ON ts.id = a.test_sect_id
             WHERE a.released_date IS NULL
               AND a.completed_date IS NOT NULL
             GROUP BY COALESCE(ts.name, 'General')
@@ -544,11 +620,11 @@ class AnalyticsEngine:
                    COALESCE(t.description, 'Unknown Test') AS test_name,
                    COALESCE(ts.name, 'General') AS lab_unit,
                    ROUND(EXTRACT(EPOCH FROM (NOW() - COALESCE(s.received_date, a.started_date, a.lastupdated))) / 3600.0::numeric, 1) AS delay_hours
-            FROM clinlims.analysis a
-            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
-            JOIN clinlims.sample s ON s.id = si.samp_id
-            LEFT JOIN clinlims.test t ON t.id = a.test_id
-            LEFT JOIN clinlims.test_section ts ON ts.id = a.test_sect_id
+            FROM de_scope.analysis a
+            JOIN de_scope.sample_item si ON si.id = a.sampitem_id
+            JOIN de_scope.sample s ON s.id = si.samp_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
+            LEFT JOIN de_scope.test_section ts ON ts.id = a.test_sect_id
             WHERE a.released_date IS NULL
               AND COALESCE(s.received_date, a.started_date, a.lastupdated) < NOW() - (:threshold_minutes * INTERVAL '1 minute')
             ORDER BY delay_hours DESC
@@ -565,6 +641,8 @@ class AnalyticsEngine:
                 ["OE-2026-00431", "Complete Blood Count", "Hematology", 25.4],
             ]
 
+        if queried is not None:
+            self._patients_for_accessions([r[0] for r in rows], _CURRENT_CTX.get())
         overdue_count = len(rows)
         max_delay = round(max((float(r[3] or 0) for r in rows), default=0.0), 1)
         severity = "CRITICAL" if overdue_count >= 10 or max_delay >= 48 else ("WARNING" if overdue_count > 0 else "INFO")
@@ -606,11 +684,11 @@ class AnalyticsEngine:
                    r.value AS result_value,
                    r.min_normal,
                    r.max_normal
-            FROM clinlims.result r
-            JOIN clinlims.analysis a ON a.id = r.analysis_id
-            JOIN clinlims.sample_item si ON si.id = a.sampitem_id
-            JOIN clinlims.sample s ON s.id = si.samp_id
-            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            FROM de_scope.result r
+            JOIN de_scope.analysis a ON a.id = r.analysis_id
+            JOIN de_scope.sample_item si ON si.id = a.sampitem_id
+            JOIN de_scope.sample s ON s.id = si.samp_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
             WHERE r.lastupdated >= NOW() - (:days * INTERVAL '1 day')
               AND r.result_type = 'N'
               AND r.value ~ '^-?[0-9]+(\\.[0-9]+)?$'
@@ -631,6 +709,8 @@ class AnalyticsEngine:
                 ["OE-2026-00514", "Fasting Glucose", "285", 70.0, 100.0],
             ]
 
+        if queried is not None:
+            self._patients_for_accessions([r[0] for r in rows], _CURRENT_CTX.get())
         abnormal_count = len(rows)
         severity = "CRITICAL" if abnormal_count > 0 else "INFO"
         # G2：另以聚合查詢（不受 limit 100 影響）計算危急值筆數；失敗時不回報分級而非猜測
@@ -639,9 +719,9 @@ class AnalyticsEngine:
             SELECT COUNT(*) AS total,
                    COUNT(*) FILTER (WHERE cl.name IS NOT NULL AND
                        (r.value::double precision < cl.lo OR r.value::double precision > cl.hi)) AS critical
-            FROM clinlims.result r
-            JOIN clinlims.analysis a ON a.id = r.analysis_id
-            LEFT JOIN clinlims.test t ON t.id = a.test_id
+            FROM de_scope.result r
+            JOIN de_scope.analysis a ON a.id = r.analysis_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
             LEFT JOIN (VALUES {_CRIT_VALUES}) AS cl(name, lo, hi) ON cl.name = t.description
             WHERE r.lastupdated >= NOW() - (:days * INTERVAL '1 day')
               AND r.result_type = 'N'
@@ -700,7 +780,7 @@ class AnalyticsEngine:
                    COALESCE(nce.status, 'OPEN') AS status,
                    COALESCE(nce.severity, 'MEDIUM') AS severity,
                    GREATEST(0, (CURRENT_DATE - COALESCE(nce.report_date, CURRENT_DATE))) AS open_days
-            FROM clinlims.nc_event nce
+            FROM de_scope.nc_event nce
             WHERE nce.date_completed IS NULL
               AND COALESCE(UPPER(nce.status), 'OPEN') NOT IN ('CLOSED', 'COMPLETED')
               AND COALESCE(nce.report_date, CURRENT_DATE) <= CURRENT_DATE - (:threshold_days * INTERVAL '1 day')

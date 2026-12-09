@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
@@ -121,6 +122,24 @@ async def chat(
 
         return EventSourceResponse(_event_gen())
 
+    return result
+
+
+class AnalyticsRunRequest(BaseModel):
+    template_code: str
+    params: Dict[str, Any] = {}
+
+
+@router.post("/analytics/run")
+async def run_analytics_template(
+    body: AnalyticsRunRequest,
+    request: Request,
+    user_ctx: AgentUserContext = Depends(get_current_user),
+):
+    """Tool/data endpoint (no LLM): run one built-in template as the caller.  Same RBAC, DB scope and audit as the chat tool call."""
+    require_template_permission(user_ctx, body.template_code)
+    result = _services(request).analytics.run_template(body.template_code, user_ctx, params=dict(body.params or {}))
+    result.pop("export_token", None)
     return result
 
 
@@ -515,6 +534,11 @@ async def download_export(
         client_ip=user_ctx.client_ip,
         commit=True,
     )
+    w = getattr(request.app.state, "oe_audit", None)
+    if w is not None and w.enabled:   # M4: an export file carries the (scope-filtered) rows out of the system -> its own PHI-read event
+        w.record(user_ctx, action="DE_EXPORT", resource=f"export_{format}", rows=len(artifact.get("rows") or []),
+                 detail={"export_token_sha256": __import__("hashlib").sha256(export_token.encode()).hexdigest()},
+                 request_id=getattr(request.state, "request_id", ""))
 
     if format == "csv":
         content = render_csv_bytes(artifact["columns"], artifact["rows"])
