@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
+from app.analytics.entity_check import extract_entities, resolve_message
 from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
 from app.core.auth import AgentUserContext, require_template_permission
@@ -156,6 +157,8 @@ class AgentOrchestrator:
         pending_action: Optional[Dict[str, Any]] = None
         form_fill_plan: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
+        entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
+        entity_checked = False
 
         try:
             for tc in llm_resp.tool_calls:
@@ -165,6 +168,13 @@ class AgentOrchestrator:
                 if tc.name == "run_analytics_template":
                     template_code = str(args.get("template_code", ""))
                     require_template_permission(user_ctx, template_code)
+                    if not entity_checked:
+                        entity_checked = True
+                        entity_check = self._entity_not_found(message_text, user_ctx, eff_locale)
+                    if entity_check:
+                        # the aggregate result would not answer the named entity -> do not run it, do not show it
+                        final_content, analytics_result = entity_check["content"], None
+                        continue
                     analytics_result = self.analytics.run_template(
                         template_code, user_ctx, params=dict(args.get("params") or {})
                     )
@@ -172,6 +182,12 @@ class AgentOrchestrator:
 
                 elif tc.name == "run_guarded_sql":
                     sql_str = str(args.get("sql", ""))
+                    if not entity_checked:
+                        entity_checked = True
+                        entity_check = self._entity_not_found(message_text, user_ctx, eff_locale)
+                    if entity_check:
+                        final_content, analytics_result = entity_check["content"], None
+                        continue
                     analytics_result = self.analytics.execute_guarded_sql(
                         sql_str,
                         user_ctx,
@@ -287,6 +303,8 @@ class AgentOrchestrator:
             "provider": llm_resp.provider,
             "model": llm_resp.model,
         }
+        if entity_check:
+            structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
 
         assistant_msg = Message(
             id=new_uuid(),
@@ -334,6 +352,16 @@ class AgentOrchestrator:
             "model": llm_resp.model,
             "created_at": assistant_msg.created_at.isoformat(),
         }
+
+    def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:
+        """v1.6.2: None = leave the answer alone.  Else the user named an entity the scoped DB cannot show them -> {"content": 查無…/無法確認…}."""
+        lookup = getattr(self.analytics, "entity_exists", None)
+        if lookup is None:
+            return None
+        ents = extract_entities(message_text)
+        if not ents:
+            return None
+        return resolve_message(ents, lambda kind, value: lookup(kind, value, user_ctx), zh=(eff_locale == "zh-TW"))
 
     def _guard_refusal(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, verdict, eff_locale: str, t0: float) -> Dict[str, Any]:
         """Refuse without calling the LLM.  violation -> strike + suspension + audit + admin alert; off_topic / boundary -> audited only."""
