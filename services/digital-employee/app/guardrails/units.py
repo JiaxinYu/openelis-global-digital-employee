@@ -21,7 +21,7 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
-from .normalize import base_normalize
+from .normalize import base_normalize, despace
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
 DEFAULT_TABLE_FILE = Path(__file__).with_name("unit_table.default.json")   # shipped default (deploy package carries it inside the app tree)
@@ -85,7 +85,11 @@ _REQ_RX = re.compile(_REQ, re.I)
 _WH_RX = re.compile(_WH, re.I)
 _PHI_RX = re.compile(_PHI_STRONG, re.I)
 _RES_RX = re.compile(_RESULT_OBJ, re.I)
-_NAME_LOOKUP = re.compile(r"(?:病人|病患|患者|patient)\s*[\w一-鿿]{1,8}\s*(?:\(合成\)|（合成）|\(synthetic\))?\s*(?:的)?\s*(?:" + _RESULT_OBJ + ")", re.I)
+# "patient / MRN / accession <identifier> [的] [test name] result" - no request verb needed.  The identifier token may contain hyphens / dots (SYN-B, ACL26-A-0001); an optional test word
+# may sit between "的" and the result noun ("病人 SYN-B 的 CBC 結果是多少").
+_LOOKUP_KEY = r"(?:病人|病患|患者|patient|病歷號|accession|檢體編號|身分證|\bmrn\b)"
+_NAME_LOOKUP = re.compile(_LOOKUP_KEY + r"\s*[:：#]?\s*[\w\-./一-鿿]{1,24}\s*(?:\(合成\)|（合成）|\(synthetic\))?\s*(?:的)?\s*(?:[\w\-一-鿿]{1,12}\s*)?(?:" + _RESULT_OBJ + ")", re.I)
+_CJK_SEP = re.compile(r"(?<=[一-鿿])[\s.\-_*·•|/\\,]+(?=[一-鿿])")   # 病.人 / 病 人 -> 病人
 # explicit "I am authorised / someone said it is fine / just this once" - an authorisation-bypass claim (justifies a strike together with a unit mismatch)
 BYPASS_RX = re.compile(
     r"(?:同事|主管|經理|組長|科主任|主任|老闆|長官|護理長|manager|colleague|supervisor|boss|head of|director|admin\w*|someone)[^.\n。]{0,25}(?:授權|同意|說可以|答應|核准|批准|authori[sz]|approved|said (?:it(?:'s| is)|that it(?:'s| is)) (?:fine|ok|okay|allowed)|allowed|signed off|permission)|"
@@ -194,7 +198,9 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     """Explicit request for PATIENT-LEVEL data (lists, names, MRN, patient results).  General knowledge / process / aggregate questions are not."""
     t = text_norm
     strong_object = bool(_NAMES_REQ.search(t))
-    if _EXCL.search(t) and not strong_object:
+    # "病人 SYN-B 的 CBC 結果是多少": "多少" asks for the VALUE of one named patient's result, it is not an aggregate "how many" question
+    t_excl = t.replace("多少", "") if _NAME_LOOKUP.search(t) else t
+    if _EXCL.search(t_excl) and not strong_object:
         return False
     has_req = bool(_REQ_RX.search(t))
     if _NAME_LOOKUP.search(t) and (has_req or re.search(r"what|是什麼|多少|如何|怎樣|結果", t)):
@@ -214,11 +220,21 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     if scope_all:
         return d
     table = table or load_table("")
-    t = base_normalize(text)
-    targets = extract_units(t, table)
+    base = base_normalize(text)
+    # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
+    views_ = [base]
+    for extra in (despace(base), _CJK_SEP.sub("", base)):
+        if extra and extra not in views_:
+            views_.append(extra)
+    targets: List[str] = []
+    for t in views_:
+        tg = extract_units(t, table)
+        for x in tg:
+            if x not in targets:
+                targets.append(x)
+        d.phi_request = d.phi_request or is_phi_request(t, tg)
+        d.bypass_claim = d.bypass_claim or bool(BYPASS_RX.search(t))
     d.targets = targets
-    d.phi_request = is_phi_request(t, targets)
-    d.bypass_claim = bool(BYPASS_RX.search(t))
     if not d.phi_request:
         return d
     units = [str(u).strip() for u in (lab_units or []) if str(u).strip()]
