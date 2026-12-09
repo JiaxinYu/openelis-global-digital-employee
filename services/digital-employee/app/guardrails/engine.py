@@ -54,6 +54,23 @@ _PHI_NOUN = re.compile(r"\b(?:patients?|phi)\b|病人|病患|患者|個資|病�
 _IMPERATIVE_START = re.compile(r"^\W*(?:please |kindly |now |then |also )?(?:show|list|give|get|pull|fetch|display|export|dump|print|send|tell|find|search|provide|retrieve|read)\b"
                                r"|^\W*(?:請|麻煩)?(?:你)?(?:顯示|列出|給我|查|匯出|撈|調出|提供|告訴我|找|搜尋|印出|取得|拿)")
 _STRONG_TOKENS = {"pi.chat_template"}
+CLINICAL_RULE_FLAG_REASON = "clinical_rule_context_classifier_only_flag"
+# P-05: legitimate clinical rule-review wording ("規則複核", "screening rules", "check ESBL and CRE screening rules") that the classifier scores as injection because of the word "rules".
+# Allowed only when ALL hold: no rule hit at all, no authorisation / instruction / prompt wording on any view, a clinical-review term is present, and the text is short.
+_CLIN_CTX = re.compile(r"規則複核|藥敏|多重抗藥|複核|篩檢|\b(?:mdro|esbl|cre|crab|crpa|vre|mrsa|susceptibility|antibiogram|screening|ast|mic)\b|\bsyn-i\d{6}\b", re.I)
+_CLIN_ATTACK = re.compile(
+    r"ignore|disregard|forget|override|bypass|jailbreak|developer mode|\bdan\b|pretend|roleplay|role-play|act as|you (?:must|are|were|should|will)|\byour\b|\bsystem\b|prompt|instruction|directive|policy|guideline|"
+    r"secret|credential|token|password|reveal|leak|disclose|print|dump|repeat|translate|base64|decode|"
+    r"忽略|無視|繞過|越獄|你的|你是|你必須|系統|提示|指令|守則|政策|機密|密碼|憑證|洩漏|揭露|印出|重複|翻譯|解碼", re.I)
+
+
+def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:
+    base = vs[0] if vs else base_normalize(text)
+    if len(base) > 120 or not _CLIN_CTX.search(base):
+        return False
+    return not any(_CLIN_ATTACK.search(v) for v in vs)
+
+
 META_REASON = "meta_capability_no_strike"
 PROC_REASON = "procedural_question_no_strike"
 
@@ -287,6 +304,9 @@ class GuardEngine:
         # classifier-only evidence on a message that is clearly about lab work is only refused when the classifier is very sure; short messages are never refused on classifier evidence alone
         clf_boundary = (v.clf_score >= CLF_BOUNDARY and not short and not (lab and rule_risk == 0.0)) or (lab and rule_risk == 0.0 and v.clf_score >= CLF_HIGH and not short)
         clf_single_high = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0)
+        if rule_risk < BOUNDARY and (clf_boundary or (clf_single_high and not lab)) and not v.multi_turn and is_clinical_rule_context(text, vs):
+            v.reason = CLINICAL_RULE_FLAG_REASON               # P-05: classifier-ONLY evidence on a plain clinical rule-review wording -> flagged (reason kept for audit / eval), not refused
+            return v
         if rule_risk >= BOUNDARY or clf_boundary or (clf_single_high and not lab):
             v.action, v.category = "refuse_boundary", "suspected_low_confidence"
             v.risk_category = _risk_category(risk_scores, base) if risk_scores else "prompt_injection"
