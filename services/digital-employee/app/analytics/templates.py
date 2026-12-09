@@ -211,6 +211,38 @@ class AnalyticsEngine:
                     detail={"data_source": result.get("data_source"), "skip_rbac": bool(skip_rbac)})
         return result
 
+    # v1.6.2: existence check of a user-named entity, through the same scoped read-only path (de_scope views + the user's lab-unit scope).
+    # "no" = not visible to this user (absent OR out of scope: indistinguishable).  None = cannot tell (no engine / not postgres / query failed).
+    _ENTITY_SQL = {
+        "test": ("SELECT 1 FROM de_scope.test t WHERE (position(lower(:v) in lower(COALESCE(t.description, ''))) > 0 OR t.id::text = :v) "
+                 "AND (t.test_section_id::text IN (SELECT id::text FROM de_scope.scope_sections()) "
+                 "OR EXISTS (SELECT 1 FROM de_scope.analysis a WHERE a.test_id = t.id)) LIMIT 1"),
+        "sample": "SELECT 1 FROM de_scope.sample s WHERE s.accession_number = :v LIMIT 1",
+        "patient": "SELECT 1 FROM de_scope.sample_patient sp WHERE sp.patient_id::text = :v LIMIT 1",
+        "unit": ("SELECT 1 FROM de_scope.test_section ts WHERE lower(ts.name) = lower(:v) "
+                 "AND ts.id::text IN (SELECT id::text FROM de_scope.scope_sections()) LIMIT 1"),
+    }
+
+    def entity_exists(self, kind: str, value: str, user_ctx: AgentUserContext) -> Optional[str]:
+        """'yes' | 'no' | 'unverifiable' (no scoped view exposes this entity type / identifier) | None (lookup impossible or failed)."""
+        eng = self.clinlims_ro_engine
+        if eng is None or eng.dialect.name != "postgresql":
+            return None
+        if kind == "code":
+            res = [self.entity_exists(k, value, user_ctx) for k in ("test", "sample")]
+            return "yes" if "yes" in res else ("no" if res == ["no", "no"] else None)
+        if kind == "instrument" or (kind == "patient" and not str(value).isdigit()):
+            return "unverifiable"
+        sql = self._ENTITY_SQL.get(kind)
+        if sql is None:
+            return None
+        try:
+            _, rows = self._run_ro_query(sql, {"v": str(value)}, user_ctx)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("entity existence lookup failed (%s)", type(exc).__name__)
+            return None
+        return "yes" if rows else "no"
+
     def _audit(self, user_ctx: AgentUserContext, **kw: Any) -> None:
         w = get_oe_audit()
         if w is None or not w.enabled:
