@@ -24,7 +24,7 @@ location = /_acl_auth {
 location @acl_403 {
     default_type application/json;
     add_header X-ACL-Reason $acl_reason always;
-    return 403 '{"error":"forbidden","reason":"$acl_reason","message":"Access denied by the access gateway.","suspended_until":"$acl_until","detail":"$acl_detail","detail_zh":"\u5e33\u865f\u56e0\u6feb\u7528\u63d0\u793a\u8a5e\u505c\u6b0a\u4e2d\uff0c\u9810\u8a08\u6062\u5fa9\u6642\u9593\uff1a$acl_until"}';
+    return 403 '{"error":"forbidden","reason":"$acl_reason","message":"Access denied by the access gateway.","suspended_until":"$acl_until","detail":"$acl_detail"}';
 }
 location @acl_401 {
     default_type application/json;
