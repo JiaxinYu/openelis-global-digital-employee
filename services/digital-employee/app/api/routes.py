@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -127,6 +127,22 @@ async def chat(
     return result
 
 
+# NF-4: numeric template parameters and their allowed range (inclusive).  Anything else (null / list / object / bool / float / text / out of range) is a 422, never a 500/503.
+NUMERIC_PARAM_LIMITS: Dict[str, Any] = {"days": (1, 3650), "threshold_hours": (1, 87600), "threshold_minutes": (1, 5256000), "threshold_days": (1, 3650)}
+
+
+def validate_numeric_params(params: Dict[str, Any]) -> None:
+    for key, (lo, hi) in NUMERIC_PARAM_LIMITS.items():
+        if key not in params:
+            continue
+        v = params[key]
+        if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit() and len(v.strip()) <= 9:
+            v = int(v.strip())
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            raise HTTPException(status_code=422, detail=f"params.{key} must be an integer between {lo} and {hi}")
+        params[key] = v
+
+
 class AnalyticsRunRequest(BaseModel):
     template_code: str
     params: Dict[str, Any] = {}
@@ -140,7 +156,9 @@ async def run_analytics_template(
 ):
     """Tool/data endpoint (no LLM): run one built-in template as the caller.  Same RBAC, DB scope and audit as the chat tool call."""
     require_template_permission(user_ctx, body.template_code)
-    result = _services(request).analytics.run_template(body.template_code, user_ctx, params=dict(body.params or {}))
+    params = dict(body.params or {})
+    validate_numeric_params(params)
+    result = _services(request).analytics.run_template(body.template_code, user_ctx, params=params)
     result.pop("export_token", None)
     return result
 
