@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """patch_app.py - idempotent, anchor-based hooks for files the login-audit package does not own (stdlib only, python 3.6+; the Mac ships 3.9).
 
-  patch_app.py apply|remove|check <kind> <file>        kind = sidecar-app | audit-tool | de-main | nginx-server
+  patch_app.py apply|remove|check|lint <kind> <file>      (lint: nginx-server only - offline brace / semicolon / quote balance check, NOT a replacement for nginx -t)
+         kind = sidecar-app | audit-tool | de-main | nginx-server | dockerfile
   apply   inserts each hook ONCE, wrapped in  `# [login-audit:begin <id>]` ... `# [login-audit:end <id>]`  lines right before/after an EXACT anchor text
           (the anchor must occur exactly once, otherwise the run fails and the file is left untouched).  Already present -> skipped (idempotent).
   remove  deletes exactly the marker blocks (insert-only patches => the original bytes come back).  check prints  <id>=present|absent|anchor-missing  and exits 0 when
@@ -55,7 +56,23 @@ NGINX_SERVER = [
         "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"session_superseded\",\"message\":\"%s / %s\",\"message_zh\":\"%s\",\"message_en\":\"%s\"}';" % (_ZH, _EN, _ZH, _EN),
         "}"]),
 ]
-KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN, "nginx-server": NGINX_SERVER}
+# sidecar Dockerfile (v1.0.2): the image COPYs an explicit file list, so login_audit.py never reached the image (ModuleNotFoundError at start).  The hook is ONE extra COPY line (a Dockerfile comment is the marker).
+# A Dockerfile that already copies login_audit.py (plain line, or a wildcard COPY . / *.py) counts as present: apply/remove leave it alone.
+DOCKERFILE = [
+    ("copy", "after", "COPY app.py audit.py audit_db.py guard_client.py ./\n", "", ["COPY login_audit.py ./"]),
+]
+KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN, "nginx-server": NGINX_SERVER, "dockerfile": DOCKERFILE}
+
+
+def copies_login_audit(src):
+    """True when some COPY/ADD line already brings login_audit.py into the image (explicit name, `.`, or *.py as a source)."""
+    for ln in src.splitlines():
+        t = ln.split()
+        if len(t) >= 3 and t[0].upper() in ("COPY", "ADD"):
+            srcs = [x for x in t[1:-1] if not x.startswith("--")]
+            if any(x in (".", "./", "*.py", "login_audit.py") or x.endswith("/login_audit.py") for x in srcs):
+                return True
+    return False
 
 
 def block(pid, indent, lines):
@@ -64,6 +81,8 @@ def block(pid, indent, lines):
 
 def state(src, pid, anchor):
     if (B % pid) in src:
+        return "present"
+    if pid == "copy" and copies_login_audit(src):
         return "present"
     return "absent" if src.count(anchor) == 1 else "anchor-missing"
 
@@ -97,10 +116,61 @@ def remove(src, patches):
     return "".join(out)
 
 
+def lint_nginx(src):
+    """Offline syntax sanity for an nginx include when nginx itself is not available: quotes closed, braces balanced, every statement ends with ; { or }.
+    Strings are masked first (a ; or } inside '...' is not syntax), # comments dropped.  Returns a list of problems (empty = looks fine)."""
+    probs, out, i, n = [], [], 0, len(src)
+    line = 1
+    while i < n:
+        c = src[i]
+        if c == "\n":
+            line += 1
+        if c == "#":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c in "'\"":
+            q, j, start = c, i + 1, line
+            while j < n and src[j] != q:
+                if src[j] == "\\":
+                    j += 1
+                if j < n and src[j] == "\n":
+                    line += 1
+                j += 1
+            if j >= n:
+                probs.append("unterminated quote opened at line %d" % start); break
+            out.append("S"); i = j + 1; continue
+        out.append(c); i += 1
+    flat, depth = "".join(out), 0
+    for ch in flat:
+        depth += (ch == "{") - (ch == "}")
+        if depth < 0:
+            probs.append("unmatched }"); break
+    if depth > 0:
+        probs.append("%d unclosed {" % depth)
+    tail = flat.rstrip()
+    if tail and tail[-1] not in ";}":
+        probs.append("last statement lacks ; or }")
+    for k, ch in enumerate(flat):
+        if ch == "}":
+            prev = flat[:k].rstrip()[-1:]
+            if prev and prev not in ";{}":
+                probs.append("statement before a } lacks the closing ;"); break
+    return probs
+
+
 def main(argv):
-    if len(argv) != 4 or argv[1] not in ("apply", "remove", "check") or argv[2] not in KINDS:
+    if len(argv) != 4 or argv[1] not in ("apply", "remove", "check", "lint") or argv[2] not in KINDS:
         print(__doc__); return 2
     mode, kind, path = argv[1:]
+    if mode == "lint":
+        if kind != "nginx-server":
+            print("lint: nginx-server only"); return 2
+        pr = lint_nginx(open(path, encoding="utf-8", newline="").read())
+        for x in pr:
+            print("lint: " + x, file=sys.stderr)
+        print("lint nginx-server: %s (offline check only; nginx -t inside the proxy container is the real one)" % ("FAIL" if pr else "ok"))
+        return 1 if pr else 0
     patches = KINDS[kind]
     src = open(path, encoding="utf-8", newline="").read()
     if mode == "check":

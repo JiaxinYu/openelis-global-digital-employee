@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll back the login-audit deployment to the state captured in the backup dir (installed by apply.sh as $T/rollback-login-audit.sh).  bash 3.2 compatible.
 # usage: rollback-login-audit.sh [backup_dir]      (default: the newest $T/backups/login-audit-*)
-# Removes ONLY what this package added (v1.0.1, surgical: marker hooks in app.py / audit_tool.py / server.inc / DE main.py, login_audit.py, session_alert_routes.py unless they existed before) - never copies old files over live ones, so a guardrails
+# Removes ONLY what this package added (v1.0.2, surgical: marker hooks in app.py / audit_tool.py / server.inc / Dockerfile / DE main.py, login_audit.py, session_alert_routes.py unless they existed before) - never copies old files over live ones, so a guardrails
 # apply/rollback done in between can not be mixed with stale files; compared with the backup afterwards (identical = bit-for-bit, printed).  Also: images re-tagged only if still the ones this run produced;
 # compose.loginaudit.yml / check_login_audit.py / check_home_lang.py (restored or removed), start.sh, and removes exactly the .env keys this run added.
 # fe-dist/index.html: manual rollback removes ONLY the <!-- astai-session-notice:begin/end --> block (everything injected by other packages stays); the automatic rollback inside apply.sh (lock held,
@@ -44,6 +44,7 @@ unhook(){   # $1 kind $2 file
   o="$("$PA" "$PAPY" remove "$1" "$2" 2>&1)" && say "hook $1: $o" || { say "WARN hook $1: remove failed ($o) - file left unchanged"; RBFAIL=1; }
 }
 unhook sidecar-app "$T/acl/sidecar/app.py"; unhook audit-tool "$T/acl/sidecar/tools/audit_tool.py"; unhook nginx-server "$T/acl/nginx/server.inc"
+unhook dockerfile "$T/acl/sidecar/Dockerfile"        # the marker COPY line (v1.0.2); a Dockerfile that copied login_audit.py before this run is kept (pre.hooks)
 if [ -f "$B/acl-sidecar/login_audit.py" ]; then cat "$B/acl-sidecar/login_audit.py" > "$T/acl/sidecar/login_audit.py"; say "login_audit.py existed before this run: restored"; else rm -f "$T/acl/sidecar/login_audit.py"; fi
 [ -d "$B/acl-sidecar/__pycache__" ] || rm -rf "$T/acl/sidecar/__pycache__"      # bytecode written by an import of our module / helper scripts
 if [ -d "$B/acl-sidecar" ]; then

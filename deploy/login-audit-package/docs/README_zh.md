@@ -1,4 +1,4 @@
-# deploy-login-audit v1.0.1：登入稽核 + 單一有效 session（新登入勝出）
+# deploy-login-audit v1.0.2：登入稽核 + 單一有效 session（新登入勝出）
 
 適用：Mac mini 正式站（PROFILE=mac，預設）與 box 測試站（PROFILE=box）。前提：guardrails v1.6.1（含）以上已部署（sidecar 的 `guard_client.py`、`.env` 的 `GUARD_STATUS_TOKEN`、DE api 的 guardrails）。
 本包是**增量**：不帶任何 guardrails 判斷檔、不帶 `de_bridge.py`、不覆蓋 `policy/*`（`GET /Home all` 原封不動）。
@@ -6,7 +6,7 @@
 ## 一行指令
 
 ```bash
-cd ~ && tar xzf deploy-login-audit-v1.0.1.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
+cd ~ && tar xzf deploy-login-audit-v1.0.2.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
 DRY_RUN=1 /bin/bash deploy-login-audit/apply.sh                                                  # 只做唯讀 preflight 並印計畫（不取鎖、不改任何檔）
 PROFILE=box /bin/bash deploy-login-audit/apply.sh                                                # box：T=/workspace/trial-site-full、sudo docker、PUB=https://127.0.0.1:18443、與 guardrails 同一組 compose／env 檔
 MODE=check /bin/bash deploy-login-audit/apply.sh                                                 # 唯讀檢查鉤子是否在位（rc 0＝在位；1＝要重跑 apply；不取鎖、不寫檔、不重啟）
@@ -83,18 +83,18 @@ Mac `/bin/bash` 3.2 + BSD 相容（無 associative array／mapfile／`${x,,}`／
 
 ### `MODE=check`（或 `CHECK_ONLY=1`）
 
-唯讀：不取鎖、不備份、不寫結果檔、不重啟、不改任何檔（sim 以整棵樹 cksum 前後比對證明）。逐項回報：4 個鉤子（sidecar-app／audit-tool／nginx-server／de-main）、`login_audit.py` 與 `session_alert_routes.py`（是否與本包相同）、
+唯讀：不取鎖、不備份、不寫結果檔、不重啟、不改任何檔（sim 以整棵樹 cksum 前後比對證明）。逐項回報：5 個鉤子（sidecar-app／audit-tool／nginx-server／de-main／**dockerfile**）、`login_audit.py` 與 `session_alert_routes.py`（是否與本包相同）、
 `index.html` 區塊、兩個旗標、overlay 與 `start.sh`、以及（容器在跑時）gateway 內 `login_audit` 是否可匯入。結尾 `CHECK RESULT: in place`（rc 0）或 `NOT in place: …`（rc 1，附重跑指令）；目錄不存在等無法檢查回 rc 2。
 注意：check 只看檔案與容器內模組；guardrails apply 之後若尚未重建容器，要以 apply 重建，check 的 `runtime-gateway` 項目會提示。
 
 ## apply 流程與自動 rollback
 
 鎖 → preflight（唯讀；補丁先在暫存副本上試，錨點不符就 STOP）→ 備份（sidecar 樹、nginx、`.env`、`start.sh`、DE `main.py`、`index.html`、映像打 `pre-loginaudit-<ts>` tag；**先安裝 rollback 腳本**）→ stage →
-建置／重建（gateway → nginx `-t`＋reload → DE api；de-bridge 不動）→ 驗證：容器 healthy、sidecar `/_acl/health`、`login_audit` 可匯入、`nginx -t`、DE `session-alert` 路由（空 body 回 422＝存在且未寫入任何資料）、
-非管理者登入（`check_login_audit.py`：寫出含 UA／IP／session 雜湊的登入列、無密碼／cookie）、JSONL hash chain（`audit.py verify`）、oe_audit hash chain（`audit_admin.sh verify`，前後比對：原本就斷的只 WARN）、
+建置／重建（gateway → nginx `-t`＋reload → DE api；de-bridge 不動）→ 驗證：容器 healthy、sidecar `/_acl/health`、`login_audit` 可匯入、`nginx -t`、容器內 overlay env（`ACL_SINGLE_SESSION`／`ACL_LOGIN_AUDIT` 與 `.env` 一致、`ACL_TRUSTED_PROXIES`／`ACL_ALERT_URL` 有值）、sidecar（uid 10001、唯讀 rootfs）對 `/audit` 的寫入探測（不可寫＝WARN＋chown 提示，結果 JSON `state_persist`）、`session_alert_routes.py` 在 DE 容器內可見（box：bind mount `$T/guardrails/de-app`）、DE `session-alert` 路由（空 body 回 422＝存在且未寫入任何資料）、
+非管理者登入（`check_login_audit.py`：寫出含 UA／IP／session 雜湊的登入列、無密碼／cookie）、JSONL hash chain（`audit.py verify`）、oe_audit hash chain（v1.0.2 起直接 `$D exec <db> psql -X -t -A -U admin -d oe_audit -c "select ok, checked, broken_at, message from audit.verify_chain()"`，第一欄 `t`＝ok、`f`＝broken、其餘／連不上＝`unverifiable`（不當成 broken）；前 ok 後非 ok → rollback；前 broken 或 unverifiable → 只 WARN）、
 `/Home?lang=` 仍可用且 allowlist 仍有 `GET /Home all`、zh-TW 兩區塊逐位元不變。**任一失敗 → 自動 rollback**，結果 JSON `status=rolled_back`。
 
-rollback（`rollback-login-audit.sh`，v1.0.1 起為**外科式**）：只移除本包加的東西——4 個 marker 鉤子（`patch_app.py remove`，已被洗掉就是 no-op；本次之前就存在的鉤子，依備份的 `pre.hooks` 保留）、`login_audit.py`、`session_alert_routes.py`（除非原本就有）、
+rollback（`rollback-login-audit.sh`，v1.0.1 起為**外科式**）：只移除本包加的東西——5 個 marker 鉤子（含 Dockerfile 的 `COPY login_audit.py` 行）（`patch_app.py remove`，已被洗掉就是 no-op；本次之前就存在的鉤子，依備份的 `pre.hooks` 保留）、`login_audit.py`、`session_alert_routes.py`（除非原本就有）、
 `compose.loginaudit.yml`／`check_login_audit.py`、`start.sh` 的 overlay 項目、只移除本包新增的 `.env` key；**不會把備份裡的舊檔複製回去**，所以中間若有 guardrails apply／rollback，也不會造成版本混搭。
 事後與備份比對：相同＝逐位元還原（印出）；不同＝訊息說明是別的包改過（自動 rollback 則視為錯誤）。`index.html`：自動 rollback（持鎖）整份還原，手動只移除本包區塊。
 映像：只有「目前執行中的映像仍是本次 apply 產生的那個」（`post-images.txt`）才還原 `pre-loginaudit` tag，否則保留現有映像（避免把舊映像蓋回被別的包換掉的堆疊）；之後重建 gateway／DE api、nginx reload；自我驗證並印結果。
@@ -127,3 +127,16 @@ node ui_superseded.mjs --insecure --creds /workspace/trial-site-full/secrets/acl
 * widget 是預建資產：本區塊攔截的是 `window.fetch`／`XMLHttpRequest`，widget 的請求同樣會觸發導向登入頁並顯示提示；widget 自己不另外顯示一個訊息框（API body 已含 `message`／`message_zh`／`message_en`，若 widget 日後要自行顯示可直接取用）。
 * 被取代 session 的「被擋請求」稽核列每個舊 session 每 5 分鐘最多一列（避免開著的舊分頁每幾秒寫一列）。
 * guard-live 工具：只有 `diagnose_dead`（失敗後的診斷）會用新 client 登入同帳號；該診斷動作本身會把原 client 取代（只影響診斷，不影響判定）。
+
+## v1.0.2 變更（box 真實套用 v1.0.0 失敗後的修正）
+
+1. **sidecar Dockerfile 只 COPY 指定檔**（`COPY app.py audit.py audit_db.py guard_client.py ./`），`login_audit.py` 沒進映像 → 容器啟動 `ModuleNotFoundError: No module named 'login_audit'`。
+   現在 apply 以 marker 在該 COPY 行之後補一行 `COPY login_audit.py ./`（`patch_app.py` kind=`dockerfile`；冪等；錨點不符就 STOP；Dockerfile 已有 `COPY … login_audit.py`／`COPY . `／`COPY *.py` 視為已在位，不動）。
+   `MODE=check` 回報 `hook  dockerfile`；rollback 只移除 marker 區塊。repo 的 `deploy/access-control/sidecar/Dockerfile` 已同步。
+   **guardrails 包（v1.6.1／v1.6.2 都帶 `payload/sidecar/Dockerfile`）apply 時會整棵覆蓋 sidecar 樹，Dockerfile 的這一行會被洗掉**；套完 guardrails 後 `MODE=check` 會列出 `dockerfile`（連同其他 4 個鉤子）NOT in place → 重跑 apply。
+2. **「oe_audit hash chain before: broken」誤報**：`audit_admin.sh verify` 在 box 連不到 DB（沒有 reviewer DSN）被當成 broken。改為直接問 DB（見上）；連不到＝`unverifiable`，只有 `verify_chain()` 回 `f` 才是 broken。
+3. **健康檢查失敗**：先把不健康容器 `docker logs --tail 60`（濾掉含 password／passwd／token／secret／dsn／`postgres://`／api key／authorization／cookie／bearer 的行）存到 `$BK/health-<container>.log`（chmod 600）並印出最後 8 行，再 rollback；等待上限 60×3 s ＝ 約 180 秒（`HEALTH_MAX` 可覆寫）。
+4. **其他「真 docker 才會出事」的檢查**：容器內 overlay env 是否真的進去；sidecar 對 `/audit` 狀態檔的寫入（uid 10001、唯讀 rootfs，只有 `/audit` bind mount 可寫）；DE 容器內可見 `app/api/session_alert_routes.py`；
+   nginx 補丁後做**離線語法平衡檢查**（`patch_app.py lint nginx-server`：引號、大括號、分號；**不是 nginx 本身**，此環境沒有 nginx／docker 可跑 `nginx -t`；真正的 `nginx -t` 仍由 apply 在 proxy 容器內執行，**未於本環境驗證**）。
+5. sim 的 fake docker build 改為**依 Dockerfile 的 COPY 行決定映像內容**，並檢查 `app.py` 所有本地 import 都在映像內（不在＝容器 unhealthy、`docker logs` 出現 ModuleNotFoundError）；
+   第 12 節含回歸測試：把 apply 的 Dockerfile 補丁拿掉（v1.0.1 行為）時 sim 必須偵測到失敗並自動 rollback。

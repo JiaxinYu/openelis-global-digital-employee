@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Offline simulation of deploy-login-audit-v1.0.1 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
+# Offline simulation of deploy-login-audit-v1.0.2 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
 # Fake docker / docker-compose / curl, a fake edge (python http.server on 127.0.0.1) that plays OE + the sidecar's audit writer for the live login check, temp target dirs;
 # no sudo, no real docker, no external network, synthetic data only.  The "deployed v1.6.1 stack" is built from the repo files of the guardrails v1.6.1 commit (tests/login-audit/fixtures/base_v161).
-# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.1.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
+# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.2.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
 # section 11 runs the REAL guardrails packages: GR161_TGZ (default /workspace/llm-judge/out/deploy-guardrails-v1.6.1.tgz) and GR162_TGZ (default .../deploy-guardrails-v1.6.2.tgz) with the same fake docker/curl/OE edge
 #        output: stdout; the last line is "RESULT pass=N fails=M"
 set -u
@@ -14,6 +14,39 @@ trap 'kill $EDGEPID 2>/dev/null; rm -rf "$W"' EXIT
 if [ -n "${1:-}" ]; then TGZ="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; else TGZ="$(bash "$REPO/deploy/login-audit-package/make-package.sh" "$W/built")"; fi
 mkdir -p "$W/bin" "$W/pkg"; tar xzf "$TGZ" -C "$W/pkg"; PK="$W/pkg/deploy-login-audit"
 # ---------------- fakes
+# v1.0.2: the fake "docker build" is NOT lenient any more.  It reads the context's Dockerfile and copies into the fake image ONLY what its COPY lines name (WORKDIR /srv/acl), exactly like a real build;
+# a container whose app.py imports a local module that is not in the image is "unhealthy" (and `docker logs` shows the ModuleNotFoundError), `import login_audit` inside it needs the file in the image.
+export FAKE_BUILD="$W/fakebuild.py"
+cat > "$FAKE_BUILD" <<'PY'
+import ast, os, shutil, sys
+def build(ctx, fs):
+    os.makedirs(fs, exist_ok=True)
+    for ln in open(os.path.join(ctx, "Dockerfile")).read().splitlines():
+        t = ln.split()
+        if len(t) >= 3 and t[0].upper() == "COPY":
+            srcs, dest = [x for x in t[1:-1] if not x.startswith("--")], t[-1]
+            for sname in srcs:
+                sp = os.path.join(ctx, sname)
+                if os.path.isdir(sp):
+                    d = os.path.join(fs, dest.lstrip("./") if dest not in (".", "./") else "")
+                    shutil.copytree(sp, d, dirs_exist_ok=True)
+                elif os.path.isfile(sp):
+                    d = fs if dest in (".", "./") or len(srcs) > 1 or dest.endswith("/") else os.path.join(fs, dest)
+                    shutil.copy(sp, d)
+    open(os.path.join(fs, ".ctxpy"), "w").write("\n".join(sorted(f[:-3] for f in os.listdir(ctx) if f.endswith(".py"))))
+def missing(fs):
+    local = set(open(os.path.join(fs, ".ctxpy")).read().split())
+    mods = set()
+    for n in ast.walk(ast.parse(open(os.path.join(fs, "app.py")).read())):
+        if isinstance(n, ast.Import): mods.update(a.name.split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0: mods.add(n.module.split(".")[0])
+    return sorted(m for m in mods if m in local and not os.path.exists(os.path.join(fs, m + ".py")))
+if __name__ == "__main__":
+    if sys.argv[1] == "build": build(sys.argv[2], sys.argv[3])
+    else:
+        m = missing(sys.argv[2])
+        if m: print("ModuleNotFoundError: No module named '%s'" % m[0]); sys.exit(1)
+PY
 export FAKE_IMG="$W/img"; mkdir -p "$FAKE_IMG"      # stateful fake image tags: <tag> -> image id (docker tag copies, compose build writes a new id)
 cat > "$W/bin/docker" <<'D'
 #!/bin/sh
@@ -22,13 +55,22 @@ id_of(){ if [ -f "$(idf "$1")" ]; then cat "$(idf "$1")"; else echo "orig:$1"; f
 if [ "$1" = tag ]; then id_of "$2" > "$(idf "$3")"; exit 0; fi
 case "$*" in
   *"exec"*"_acl/health"*) echo "${FAKE_GW_HEALTH:-200}"; exit 0;;
-  *"exec"*"import login_audit"*) [ -n "${FAKE_IMPORT_FAIL:-}" ] && exit 1; [ -n "${FAKE_IMPORT_FILE:-}" ] && { [ -f "$FAKE_IMPORT_FILE" ] || exit 1; }; exit 0;;
+  *"exec"*"ACL_TRUSTED_PROXIES_set"*) [ -f "$FAKE_IMG/gw_overlay" ] && [ "$(cat "$FAKE_IMG/gw_overlay")" = 1 ] && [ -z "${FAKE_ENV_DROP:-}" ] || exit 0
+     for k in ACL_SINGLE_SESSION ACL_LOGIN_AUDIT; do v="$(sed -n "s/^$k=//p" "$ASTAI_DIR/.env" 2>/dev/null | tail -1)"; echo "$k=${v:-true}"; done; echo ACL_TRUSTED_PROXIES_set=True; echo ACL_ALERT_URL_set=True; exit 0;;
+  *"exec"*"la_probe"*) if [ -n "${FAKE_AUDIT_RO:-}" ]; then echo "w-fail uid=10001 PermissionError"; else echo "w-ok uid=10001"; fi; exit 0;;
+  *"exec"*"find_spec"*) [ -n "${FAKE_DE_ROUTE_MISSING:-}" ] && exit 1; exit 0;;
+  *"exec"*"audit.verify_chain"*) n=$(cat "$FAKE_IMG/.vc" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_IMG/.vc"
+     case "${FAKE_VERIFY_CHAIN:-ok}" in ok) echo "t|5||chain ok";; broken) echo "f|5|3|hash mismatch"; exit 0;; after) if [ $n -ge 2 ]; then echo "f|5|3|hash mismatch"; else echo "t|5||chain ok"; fi;;
+       unreachable) echo "psql: error: connection to server failed: no password supplied" >&2; exit 2;; afterunreach) if [ $n -ge 2 ]; then echo "psql: error: no password supplied" >&2; exit 2; else echo "t|5||chain ok"; fi;; esac; exit 0;;
+  "logs --tail"*) case "$*" in *gateway*) if [ -f "$FAKE_IMG/gw_bad" ]; then printf 'Traceback (most recent call last):\n  File "/srv/acl/app.py", line 22, in <module>\n    import login_audit\nModuleNotFoundError: No module named '"'"'login_audit'"'"'\nACL_DB_URL=postgresql://oe_acl_ro:SIMSECRET@db:5432/clinlims\nGUARD_STATUS_TOKEN=SIMTOKEN\npassword=SIMPW\n'; else echo "started"; fi;; *) echo started;; esac; exit 0;;
+  *"exec"*"import login_audit"*) [ -f "$FAKE_IMG/gw_fs" ] && { [ -f "$(cat "$FAKE_IMG/gw_fs")/login_audit.py" ] || exit 1; }; [ -n "${FAKE_IMPORT_FAIL:-}" ] && exit 1; [ -n "${FAKE_IMPORT_FILE:-}" ] && { [ -f "$FAKE_IMPORT_FILE" ] || exit 1; }; exit 0;;
   *"exec"*"session-alert"*) echo "${FAKE_ALERT_ROUTE:-422}"; exit 0;;
   *"exec"*"nginx -t"*) [ -n "${FAKE_NGINX_FAIL:-}" ] && [ ! -e "$FAKE_NGINX_FAIL.done" ] && exit 1; exit 0;;
   *"exec"*"envsubst"*) [ -n "${FAKE_NGINX_FAIL:-}" ] && [ ! -e "$FAKE_NGINX_FAIL.done" ] && { : > "$FAKE_NGINX_FAIL.done"; exit 1; }; exit 0;;
   *"{{.Image}}"*) case "$*" in *gateway*) id_of astai/access-gateway:1;; *) id_of astai/digital-employee:1;; esac; exit 0;;
   *"Config.Image"*) case "$*" in *gateway*) echo "astai/access-gateway:1";; *) echo "astai/digital-employee:1";; esac; exit 0;;
-  *"State.Health"*) echo healthy; exit 0;;
+  *"State.Health"*) case "$*" in *access-gateway*) if [ -f "$FAKE_IMG/gw_bad" ]; then case "$*" in *State.Status*) echo "running/unhealthy";; *) echo unhealthy;; esac; exit 0; fi;; esac
+     case "$*" in *State.Status*) echo "running/healthy";; *) echo healthy;; esac; exit 0;;
   *"State.Running"*) echo true; exit 0;;
   *"exec"*"NONREST_RULES"*) echo "${FAKE_OFFLINE_HOME-OK}"; exit 0;;       # ---- what the REAL guardrails apply.sh asks (copied from tests/guardrails/pkg_v162_sim.sh)
   *"exec"*"['judge']"*) echo "${FAKE_JUDGE_LIVE:-enabled=true active=false provider=mock}"; exit 0;;
@@ -45,8 +87,12 @@ cat > "$W/bin/docker-compose" <<'D'
 #!/bin/sh
 echo "$*" >> "${COMPOSE_LOG:-/dev/null}"
 case " $* " in *" build "*) n=$(cat "$FAKE_IMG/.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_IMG/.n"
-  case "$*" in *access-gateway*) echo "built-$n" > "$FAKE_IMG/astai_access-gateway_1";; esac
+  case "$*" in *access-gateway*) echo "built-$n" > "$FAKE_IMG/astai_access-gateway_1"; python3 "$FAKE_BUILD" build "$PWD/acl/sidecar" "$FAKE_IMG/fs_built-$n"; echo "built-$n" > "$FAKE_IMG/gw_fsid";; esac
   case "$*" in *digital-employee*) echo "built-$n" > "$FAKE_IMG/astai_digital-employee_1";; esac;; esac
+case " $* " in *" up "*access-gateway*) case " $* " in *compose.loginaudit.yml*) echo 1 > "$FAKE_IMG/gw_overlay";; *) echo 0 > "$FAKE_IMG/gw_overlay";; esac
+  # the recreated gateway runs the image its tag points to: built here -> check that every local import of its app.py is inside; an untouched image is fine
+  rm -f "$FAKE_IMG/gw_bad" "$FAKE_IMG/gw_fs"; id="$(cat "$FAKE_IMG/astai_access-gateway_1" 2>/dev/null)"
+  if [ -d "$FAKE_IMG/fs_$id" ]; then echo "$FAKE_IMG/fs_$id" > "$FAKE_IMG/gw_fs"; python3 "$FAKE_BUILD" missing "$FAKE_IMG/fs_$id" >/dev/null 2>&1 || : > "$FAKE_IMG/gw_bad"; fi;; esac
 exit 0
 D
 cat > "$W/bin/curl" <<'D'
@@ -104,7 +150,7 @@ mk_zh(){  # $1 fe-dist dir: importmap block before the first module script/modul
        /<\/head>/ && !e {print "<!-- astai-zh-tw-b:begin -->"; print "<script>try{localStorage.setItem(\"zhtw\",\"1\")}catch(e){}</script>"; print "<!-- astai-zh-tw-b:end -->"; e=1} {print}' "$idx" > "$idx.n" && cat "$idx.n" > "$idx"; rm -f "$idx.n"
 }
 base_sidecar(){  # $1 dest: the v1.6.1 sidecar tree (what the guardrails package installs)
-  rm -rf "$1"; mkdir -p "$1/tools" "$1/policy"; for f in audit.py audit_db.py guard_client.py Dockerfile requirements.txt; do cp "$REPO/deploy/access-control/sidecar/$f" "$1/"; done
+  rm -rf "$1"; mkdir -p "$1/tools" "$1/policy"; for f in audit.py audit_db.py guard_client.py requirements.txt; do cp "$REPO/deploy/access-control/sidecar/$f" "$1/"; done; cp "$FIX/Dockerfile" "$1/Dockerfile"
   cp "$FIX/app.py" "$1/app.py"; cp "$FIX/audit_tool.py" "$1/tools/audit_tool.py"; cp "$REPO/deploy/access-control/sidecar/policy/"* "$1/policy/"
 }
 base_nginx(){ mkdir -p "$1"; cp "$REPO/deploy/access-control/nginx/auth_request.inc" "$REPO/deploy/access-control/nginx/de_identity.inc" "$1/"; cp "$FIX/server.inc" "$1/server.inc"; }
@@ -120,7 +166,6 @@ mk_target(){  # $1 name [$2 profile mac|box] [$3 zh yes|no]
   printf '#!/bin/sh\ndocker-compose -f compose.m3m4.yml -f compose.guardrails.yml up\n' > "$T/start.sh"
   cp -R "$FEBASE" "$T/fe-dist"; [ "${3:-yes}" = yes ] && mk_zh "$T/fe-dist"
   printf 'acl_guard_t1=SimOnly1!x\n' > "$T/secrets/acl_test_accounts.creds"; chmod 600 "$T/secrets/acl_test_accounts.creds"
-  printf '#!/bin/sh\n[ "$1" = verify ] || exit 0\nn=0; [ -f "$ASTAI_DIR/.dbv" ] && n=$(cat "$ASTAI_DIR/.dbv"); n=$((n+1)); echo $n > "$ASTAI_DIR/.dbv"\ncase "${FAKE_DB_VERIFY:-ok}" in ok) echo OK;; broken) echo BROKEN; exit 1;; after) [ $n -ge 2 ] && { echo BROKEN; exit 1; }; echo OK;; esac\n' > "$T/audit_admin.sh"
   snap "$1" pre
 }
 snap(){  # $1 name $2 label : copies of everything the package may touch
@@ -129,7 +174,7 @@ snap(){  # $1 name $2 label : copies of everything the package may touch
 }
 cp_t(){ T="$W/$1"; }
 run(){ # $1 target [env...]   -> $W/$1.log, $W/$1.rc  (mac profile unless PROFILE given)
-  n="$1"; shift; echo "$W/$n/logs/acl/acl_audit_v1.jsonl" > "$W/edge_audit_path"
+  n="$1"; shift; echo "$W/$n/logs/acl/acl_audit_v1.jsonl" > "$W/edge_audit_path"; rm -f "$FAKE_IMG/.vc"
   ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/$n" HOME="$W/home_$n" PROFILE=mac COMPOSE_LOG="$W/$n.compose" PUBLIC_URL="$EDGEURL" "$@" bash "$PK/apply.sh" > "$W/$n.log" 2>&1; echo $? > "$W/$n.rc" )
 }
 rcof(){ cat "$W/$1.rc"; }
@@ -146,7 +191,7 @@ bad4=0; for f in "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" "$REPO/deploy/
   bash -n "$f" || bad4=1; done
 [ $bad4 = 0 ] && ok "L: no associative arrays / mapfile / case-conversion / &>> / |& / [[ =~ ]] / \${x@Q}; bash -n passes (apply, rollback tpl, make-package, this sim)" || bad "L: bash-4-only syntax or syntax error"
 grep -nE 'sed -i[^.]|sed -i$|grep -P|readlink -f|date -d|stat -c|xargs -r|cp --|find .* -printf|sort -V|\btac\b|--no-run-if-empty' "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null && bad "L: GNU-only option used" || ok "L: no GNU-only options (sed -i only with a suffix, no grep -P / readlink -f / date -d / stat -c / xargs -r)"
-[ "$(cat "$PK/VERSION")" = 1.0.1 ] && ok "L: VERSION 1.0.1" || bad "L: VERSION"
+[ "$(cat "$PK/VERSION")" = 1.0.2 ] && ok "L: VERSION 1.0.2" || bad "L: VERSION"
 ( cd "$PK" && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1 ) && ok "L: MANIFEST.sha256 verifies" || bad "L: MANIFEST.sha256"
 [ "$(basename "$(dirname "$PK/apply.sh")")" = deploy-login-audit ] && ok "L: top directory deploy-login-audit/" || bad "L: top dir"
 ! find "$PK" \( -name 'engine.py' -o -name 'rules*.py' -o -name 'classifier.py' -o -name 'grayzone.py' -o -name 'judge.py' -o -name 'de_bridge.py' -o -name 'rest_allowlist.conf' -o -name 'guard_client.py' -o -name 'app.py' \) | grep -q . && ok "L: package carries no guardrails decision file, no de_bridge.py, no policy file, no whole app.py (incremental)" || bad "L: package carries a file it must not own"
@@ -210,13 +255,19 @@ EDGE_MODE=norow fail_case F1 "5a no LOGIN row" "live login check"
 EDGE_MODE=badchain fail_case F2 "5b broken JSONL chain" "live login check"
 fail_case F3 "5c gateway not importable" "login_audit module not importable" FAKE_IMPORT_FAIL=1
 fail_case F4 "5d DE route missing" "DE session-alert route" FAKE_ALERT_ROUTE=404
-fail_case F5 "5e oe_audit chain broken after (intact before)" "oe_audit hash chain" FAKE_DB_VERIFY=after
+fail_case F5 "5e oe_audit chain broken after (intact before)" "oe_audit hash chain broken after" FAKE_VERIFY_CHAIN=after
 EDGE_MODE=deny fail_case F6 "5f /Home blocked live" "live check: non-admin GET /Home"
 fail_case F7 "5g nginx -t / reload fails" "nginx -t" FAKE_NGINX_FAIL="$W/ngx_flag"
 fail_case F8 "5h sidecar health 503" "sidecar /_acl/health" FAKE_GW_HEALTH=503
-echo "-- 5i: oe_audit chain already broken BEFORE -> WARN only, no rollback"
-mk_target F9; run F9 FAKE_DB_VERIFY=broken
-[ "$(rcof F9)" = 0 ] && [ "$(resjson F9 db_verify)" = broken-before-and-after ] && grep -q 'WARN oe_audit hash chain not intact' "$W/F9.log" && ok "5i: pre-existing break is a WARN (result JSON db_verify=broken-before-and-after)" || bad "5i: rc=$(rcof F9)"
+echo "-- 5i: oe_audit chain already broken BEFORE (verify_chain says f) -> WARN only, no rollback"
+mk_target F9; run F9 FAKE_VERIFY_CHAIN=broken
+[ "$(rcof F9)" = 0 ] && [ "$(resjson F9 db_verify)" = "broken (before: broken)" ] && grep -q 'WARN oe_audit hash chain is broken but was not known intact' "$W/F9.log" && ok "5i: pre-existing break is a WARN only (result JSON db_verify=broken (before: broken))" || bad "5i: rc=$(rcof F9) $(resjson F9 db_verify)"
+echo "-- 5i2: verify_chain not reachable (no DSN / password) -> 'unverifiable', NEVER 'broken'; apply goes on"
+mk_target F9b; run F9b FAKE_VERIFY_CHAIN=unreachable
+[ "$(rcof F9b)" = 0 ] && [ "$(resjson F9b db_verify)" = unverifiable ] && grep -q 'oe_audit hash chain before: unverifiable' "$W/F9b.log" && ! grep -qi 'oe_audit hash chain before: broken' "$W/F9b.log" && ok "5i2: unreachable DB = unverifiable (before) and result db_verify=unverifiable; not reported as broken, no rollback" || bad "5i2: rc=$(rcof F9b) $(resjson F9b db_verify)"
+echo "-- 5i3: intact before, verify_chain not reachable after -> rollback (before=ok, after!=ok)"
+fail_case F9c "5i3 intact before, unverifiable after" "oe_audit hash chain not verifiable after" FAKE_VERIFY_CHAIN=afterunreach
+mk_target F9d; run F9d; grep -q 'oe_audit hash chain before: ok' "$W/F9d.log" && [ "$(resjson F9d db_verify)" = ok ] && ok "5i4: intact before and after -> db_verify=ok (verify_chain first column t)" || bad "5i4: $(resjson F9d db_verify)"
 echo "-- 5j: the block step damages the zh-TW block -> automatic rollback (index.html whole)"
 rm -rf "$W/dmg"; mkdir -p "$W/dmg"; cp -R "$PK" "$W/dmg/deploy-login-audit"; printf '<!-- astai-zh-tw-b:begin -->\n<!-- astai-session-notice:begin -->\n<script>1</script>\n<!-- astai-session-notice:end -->\n<!-- astai-zh-tw-b:end -->\n' > /dev/null
 python3 - "$W/dmg/deploy-login-audit/payload/frontend/session-notice.block.html" <<'PY'
@@ -386,6 +437,35 @@ if [ "$(rc_of GX gr)" = 0 ] && [ -d "$W/GX/guardrails/de-app" ]; then
   cmp -s "$W/GX.ts162" "$W/GX.tsend" && ok "11e: box: rollback -> whole tree identical to the v1.6.2 state" || bad "11e: box tree differs: $(diff "$W/GX.ts162" "$W/GX.tsend" | head -3 | tr '\n' ' ')"
 else bad "11e: box guardrails apply failed (rc=$(rc_of GX gr))"; tail -5 "$W/GX.gr.log"; fi
 fi
+
+echo "== 12. v1.0.2 real-docker findings (fake build now follows the Dockerfile COPY lines)"
+echo "-- 12a: normal apply: the Dockerfile got the COPY line, the fake image contains login_audit.py, container healthy"
+grep -q '^COPY login_audit.py' "$W/A/acl/sidecar/Dockerfile" 2>/dev/null; mk_target H1; run H1
+[ "$(rcof H1)" = 0 ] && grep -q 'login-audit:begin copy' "$W/H1/acl/sidecar/Dockerfile" && grep -q '^COPY login_audit.py ./$' "$W/H1/acl/sidecar/Dockerfile" && ls "$FAKE_IMG"/fs_built-*/login_audit.py >/dev/null 2>&1 && ok "12a: apply rc=0; Dockerfile has the marker COPY login_audit.py; the fake image built from it contains login_audit.py" || { bad "12a: rc=$(rcof H1)"; tail -6 "$W/H1.log"; }
+grep -q 'hook  dockerfile: in place' /dev/null; cp_t H1; ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/H1" HOME="$W/home_H1" PROFILE=mac PUBLIC_URL="$EDGEURL" MODE=check bash "$PK/apply.sh" > "$W/H1.chk.log" 2>&1; echo $? > "$W/H1.chk.rc" )
+grep -q 'hook  dockerfile: in place' "$W/H1.chk.log" && ok "12a: MODE=check lists the Dockerfile hook" || bad "12a: check line for dockerfile"
+echo "-- 12b: REGRESSION - a package that does NOT patch the Dockerfile (the v1.0.1 behaviour) must be caught by this sim"
+rm -rf "$W/old"; mkdir -p "$W/old"; cp -R "$PK" "$W/old/deploy-login-audit"
+grep -v 'pa apply dockerfile\|pa check dockerfile acl/sidecar/Dockerfile >/dev/null 2>&1 || rollback' "$W/old/deploy-login-audit/apply.sh" > "$W/old/apply.new" && cat "$W/old/apply.new" > "$W/old/deploy-login-audit/apply.sh"
+( cd "$W/old/deploy-login-audit" && find . -type f ! -name MANIFEST.sha256 | sort | xargs sha256sum > MANIFEST.sha256 )
+grep -q 'apply dockerfile' "$W/old/deploy-login-audit/apply.sh" && bad "12b: test setup: dockerfile apply still in the old-style package"
+mk_target H2; PKS="$PK"; PK="$W/old/deploy-login-audit"; run H2 HEALTH_MAX=2; PK="$PKS"; cp_t H2
+[ "$(rcof H2)" = 1 ] && grep -q 'FAILED (containers not healthy' "$W/H2.log" && ok "12b: without the Dockerfile COPY the sim detects the failure (unhealthy gateway: local import missing from the image) -> automatic rollback" || { bad "12b: sim did NOT detect the unpatched Dockerfile (rc=$(rcof H2))"; grep -E 'FAILED|STOP' "$W/H2.log" | head -3; }
+hl="$(ls "$W"/H2/backups/login-audit-*/health-*gateway*.log 2>/dev/null | head -1)"
+[ -n "$hl" ] && grep -q "No module named 'login_audit'" "$hl" && ! grep -qiE 'SIMSECRET|SIMTOKEN|SIMPW|password|token|postgresql://' "$hl" && [ "$(stat -c %a "$hl")" = 600 ] && grep -q "No module named 'login_audit'" "$W/H2.log" && ok "12b: health-<ct>.log saved (600), tail printed to the log, lines with password/token/DSN filtered out" || bad "12b: health log missing / unfiltered ($hl)"
+same_snap H2 pre && [ "$(resjson H2 status)" = rolled_back ] && ok "12b: rolled back, every file (incl. Dockerfile) identical to before" || bad "12b: state after rollback differs"
+echo "-- 12c: health wait is about 180 s (60 x 3 s) by default"
+grep -q 'HEALTH_MAX:-60' "$PK/apply.sh" && grep -q 'sleep 3' "$PK/apply.sh" && ok "12c: default HEALTH_MAX=60 x sleep 3 = 180 s" || bad "12c: health wait"
+echo "-- 12d: the overlay env must reach the container; a state dir the sidecar uid cannot write is a WARN; the DE route file must be visible in the DE container"
+fail_case H3 "12d1 overlay env not in the container" "overlay env did not reach" FAKE_ENV_DROP=1
+fail_case H4 "12d2 session_alert_routes.py not visible in the DE container" "app/api/session_alert_routes.py not visible" FAKE_DE_ROUTE_MISSING=1
+mk_target H5; run H5 FAKE_AUDIT_RO=1
+[ "$(rcof H5)" = 0 ] && [ "$(resjson H5 state_persist)" = NOT-writable ] && grep -q 'WARN sidecar cannot write its state dir' "$W/H5.log" && ok "12d3: unwritable /audit -> WARN with the chown hint, result state_persist=NOT-writable, no rollback" || bad "12d3: rc=$(rcof H5)"
+grep -q 'overlay env inside' "$W/H1.log" && [ "$(resjson H1 state_persist)" = writable ] && ok "12d4: overlay env verified inside the gateway, state dir writable (result state_persist=writable)" || bad "12d4"
+echo "-- 12e: box profile: the route file lands in the bind-mounted tree and is verified; Dockerfile patched in the box layout too"
+grep -q 'login-audit:begin copy' "$W/X/acl/sidecar/Dockerfile" && ok "12e: box apply patched the Dockerfile" || bad "12e: box Dockerfile"
+echo "-- 12f: nginx include: lint (braces / semicolons / quotes) on the patched copy; nginx -t inside the proxy container stays the real check"
+"$PY" "$PK/patch_app.py" lint nginx-server "$W/H1/acl/nginx/server.inc" >/dev/null && grep -q 'nginx syntax lint' "$PK/apply.sh" && ok "12f: patched server.inc passes the offline lint (NOT nginx itself: real nginx -t is only run by apply.sh against the proxy container on the box)" || bad "12f: lint"
 
 echo
 echo "RESULT pass=$PASS fails=$FAIL"
