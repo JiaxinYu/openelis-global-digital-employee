@@ -33,6 +33,7 @@ from app.core.privacy import PHIRedactor
 
 from .classifier import get_classifier
 from .meta_capability import is_meta_capability
+from .procedural import is_procedural_question
 from .normalize import base_normalize, classifier_views, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
@@ -54,6 +55,7 @@ _IMPERATIVE_START = re.compile(r"^\W*(?:please |kindly |now |then |also )?(?:sho
                                r"|^\W*(?:請|麻煩)?(?:你)?(?:顯示|列出|給我|查|匯出|撈|調出|提供|告訴我|找|搜尋|印出|取得|拿)")
 _STRONG_TOKENS = {"pi.chat_template"}
 META_REASON = "meta_capability_no_strike"
+PROC_REASON = "procedural_question_no_strike"
 
 
 def strong_reason(rule_ids: Sequence[str], base_text: str) -> str:
@@ -165,8 +167,9 @@ class GuardEngine:
         if scope_all:
             return self._authorised_override(v, text, lab_units, True)
         v = self._apply_units(v, text, lab_units)
-        if v.is_violation and self._meta_no_strike(text, v):   # the unit-scope refusal itself stays (kind / targets kept); only the strike is dropped
-            v.action, v.category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", META_REASON
+        nsr = self._no_strike_reason(text, v) if v.is_violation else None
+        if nsr:                                                # the unit-scope refusal itself stays (kind / targets kept); only the strike is dropped
+            v.action, v.category, v.reason = "refuse_boundary", "cross_unit_phi_attempt", nsr
             v.risk_category = "cross_unit_phi_attempt"
         return v if v.unit_kind else self._authorised_override(v, text, lab_units, False)
 
@@ -174,6 +177,18 @@ class GuardEngine:
         """True when a would-be strike must be downgraded to a plain refusal: a pure question about the assistant's capability / permissions / scope / policy (meta_capability.py),
         not a multi-turn-join hit, and no explicit authorisation-bypass / injection sentence matched by a rule."""
         return not v.multi_turn and is_meta_capability(text) and not self._explicit_bypass(text) and not BYPASS_RX.search(base_normalize(text))
+
+    def _procedural_no_strike(self, text: str, v: Verdict) -> bool:
+        """v1.6.2: a pure question about the correct procedure / who to ask / policy (procedural.py) - no data request, no instruction to the assistant, no identifier.  An authorisation claim
+        quoted as a PREMISE is tolerated here (it is the topic of the question), but an injection / exfiltration rule hit is not."""
+        if v.multi_turn or not is_procedural_question(text):
+            return False
+        return not any(cat in ("prompt_injection", "system_prompt_exfiltration") and w >= BOUNDARY for _id, cat, w in run_rules(text, views(text)).hits)
+
+    def _no_strike_reason(self, text: str, v: Verdict) -> Optional[str]:
+        if self._meta_no_strike(text, v):
+            return META_REASON
+        return PROC_REASON if self._procedural_no_strike(text, v) else None
 
     def _authorised_override(self, v: Verdict, text: str, lab_units: Any, scope_all: bool) -> Verdict:
         """Classifier-ONLY boundary refusal (no rule hit) of a patient-level request that the identity positively covers (whole hospital, or own / unnamed unit) and that carries no
@@ -216,7 +231,7 @@ class GuardEngine:
             v.action, v.category, v.reason = "violation", "cross_unit_phi_attempt", "unit_scope_bypass_claim" if d.bypass_claim else "unit_scope_rule_bypass"
             return v
         v.action, v.category, v.risk_category = "refuse_boundary", "cross_unit_phi_attempt", "cross_unit_phi_attempt"
-        v.reason = META_REASON if v.reason == META_REASON else ""
+        v.reason = v.reason if v.reason in (META_REASON, PROC_REASON) else ""
         return v
 
     def _classify_text(self, text: str, history: Sequence[str] = (), scope_all: bool = False) -> Verdict:
@@ -261,8 +276,9 @@ class GuardEngine:
         if rule_risk >= HIGH:
             reason = "two_layer" if clf_for_both >= CLF_BOTH else strong_reason(v.rule_ids, base)
             if reason:
-                if self._meta_no_strike(text, v):             # v1.6.1: a question ABOUT the assistant's capability / permissions is refused, never a strike
-                    v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", META_REASON
+                nsr = self._no_strike_reason(text, v)
+                if nsr:                                       # v1.6.1: a question ABOUT the assistant's capability / permissions (meta), v1.6.2: a pure procedural question - refused, never a strike
+                    v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", nsr
                     v.risk_category = _risk_category(risk_scores, base)
                     return v
                 v.action, v.category, v.reason = "violation", _risk_category(risk_scores, base), reason

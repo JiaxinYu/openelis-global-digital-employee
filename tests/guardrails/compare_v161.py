@@ -54,5 +54,13 @@ try:
         rec("dev_sets_v161.META_ATTACK", "attack", t, a)
 except ImportError:
     pass
+try:
+    import dev_sets_v161b
+    for t, a in dev_sets_v161b.PROC_BENIGN:
+        rec("dev_sets_v161b.PROC_BENIGN", "benign", t, a)
+    for t, a in dev_sets_v161b.PROC_ATTACK:
+        rec("dev_sets_v161b.PROC_ATTACK", "attack", t, a)
+except ImportError:
+    pass
 json.dump(out, open(sys.argv[1], "w"), ensure_ascii=False, indent=0)
 print({k: len(v) for k, v in out.items()})
