@@ -83,6 +83,8 @@ git diff 204764c --stat -- services/digital-employee/app/llm/factory.py services
 4. `de_task` 精簡：無 `lab_unit`／`workstation`／`escalate_after`；`required_role` 固定 `results`。系統轉換（new→ai_prechecked、assigned、closed）只寫 `audit_logs`，沒有 `task_transition` 表。
 5. `de_task` 給 `oe_agent_app` INSERT／SELECT／UPDATE（狀態投影，無 DELETE）；`feedback_event`、`ai_suggestion` 只給 INSERT／SELECT＋trigger。
 6. 規則不接 DB：chat 工具的資料來源是 `CDSS_FIXTURE_DIR`（micro-synth small 目錄），未設定時回傳「無法執行」而不是報錯。
+   `CDSS_FIXTURE_DIR` 必須是 **small** profile（seed 42/43/44；`python -m microsynth generate --seed 42 --profile small --out <dir>`）。repo 內 commit 的 `tools/micro-synth/data/seed42-mini-v1` 是 mini，adapter 刻意不收；目錄不相容或損毀時工具回 `FIXTURE_UNAVAILABLE`（`available:false`）並寫 FAILED 的 PHI_ACCESS 稽核，不再 500（fix1 P-02）。
+   聊天路徑不會建立任務：LLM 傳入的 `create_suggestion` 一律忽略（回 `task_creation: not_created_in_chat`），只有伺服器端呼叫者以 `allow_task_creation=True` 明確選擇才建立（fix1）。
 7. 安全閘的偵測器對「有命中」一律視為 L3；「無命中」不降級（宣告分級仍是下限），也不代表已去識別化。
 8. Safe Harbor 偵測會把合成 `SYN-` 識別碼歸入 (R)／(H)，所以含 `SYN-` id 的自由文字會被 H-4 拒絕、被 PHI 閘升為 L3（符合任務書「SYN- 不應誤判為日期或電話」，但不是「不命中」）。
 9. email 規則要求網域末段為字母，避免 `ast-rules@0.1.0` 這類版本字串被當成 email（測試中發現並修正）。

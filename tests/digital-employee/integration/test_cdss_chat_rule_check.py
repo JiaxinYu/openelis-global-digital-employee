@@ -188,7 +188,9 @@ def test_tool_can_create_suggestion_via_p2_function_only_when_asked(clean_agent_
     with Session(pg_app_engine) as db:
         plain = run_clinical_rule_check(db, s, ctx, {"mode": "ast_validate", "isolate_ref": iso})
         assert "task" not in plain
-        made = run_clinical_rule_check(db, s, ctx, {"mode": "ast_validate", "isolate_ref": iso, "create_suggestion": True})
+        chat_like = run_clinical_rule_check(db, s, ctx, {"mode": "ast_validate", "isolate_ref": iso, "create_suggestion": True})
+        assert "task" not in chat_like and chat_like["task_creation"] == "not_created_in_chat"   # chat path never creates a task (fix1)
+        made = run_clinical_rule_check(db, s, ctx, {"mode": "ast_validate", "isolate_ref": iso, "create_suggestion": True}, allow_task_creation=True)
         db.commit()
     assert made["task"]["status"] == "ai_prechecked"
 
