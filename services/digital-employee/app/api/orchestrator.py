@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.analytics.entity_check import extract_entities, resolve_message
 from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
+from app.clinical.rule_check_tool import TOOL_NAME as CLINICAL_RULE_CHECK_TOOL
+from app.clinical.rule_check_tool import run_clinical_rule_check
 from app.core.auth import AgentUserContext, require_template_permission
 from app.core.config import Settings
 from app.core.errors import AgentError
@@ -27,6 +29,21 @@ from app.webhook.ssrf import validate_webhook_url
 
 logger = logging.getLogger(__name__)
 
+
+
+def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
+    """True only for a NON-strike unit-scope refusal of a PR #6 clinical rule-check request (synthetic fixture only) that names no patient / identifier."""
+    if verdict.action != "refuse_boundary" or verdict.category != "cross_unit_phi_attempt" or getattr(verdict, "is_violation", False):
+        return False
+    from app.guardrails.units import _PHI_RX, BYPASS_RX
+    from app.llm.mock_provider import MockLLMProvider, _CLINICAL_REFUSAL_PATTERNS
+
+    lower = message_text.lower()
+    if MockLLMProvider._detect_clinical_rule_mode(message_text, lower) is None:
+        return False
+    if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS):
+        return False
+    return not (_PHI_RX.search(message_text) or BYPASS_RX.search(message_text))
 
 class AgentOrchestrator:
     """Routes chat turns through LLM -> Tool Whitelist -> RBAC / SQLGuard / HITL -> Audit Log."""
@@ -103,6 +120,11 @@ class AgentOrchestrator:
                 # lab_units values the unit table cannot map -> unit comparison is impossible for this user: pass through to the M3 views but leave an audit WARNING (throttled)
                 self.guard_store.record_unit_unresolved(db, user_ctx, self.guard.unresolved_units(units_in))
             verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=units_in)
+            if verdict.action != "allow" and _synthetic_clinical_rule_request(verdict, message_text):
+                # PR #6 AST rule check reads ONLY the synthetic micro-synth fixture (CDSS_FIXTURE_DIR), never OE patient data, so a plain
+                # cross-unit unit-scope refusal ("review susceptibility results" -> microbiology) must not block it.  Strikes / violations,
+                # requests naming patients / identifiers, and order / prescribing / write-back requests keep the guard's decision.
+                verdict.action = "allow"
             if verdict.action != "allow":
                 return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
             if verdict.gray == "a":                                 # v1.6.0: the gray-zone judge overturned a local boundary refusal -> audit only
@@ -156,6 +178,7 @@ class AgentOrchestrator:
         analytics_result: Optional[Dict[str, Any]] = None
         pending_action: Optional[Dict[str, Any]] = None
         form_fill_plan: Optional[Dict[str, Any]] = None
+        clinical_rule_check: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
         entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
         entity_checked = False
@@ -195,6 +218,13 @@ class AgentOrchestrator:
                         chart_type=str(args.get("chart_type") or "bar"),
                     )
                     final_content = analytics_result["summary_text"]
+
+                elif tc.name == CLINICAL_RULE_CHECK_TOOL:
+                    # Read-only synthetic-fixture rule check; own permission constant, no write-back to OE.
+                    clinical_rule_check = run_clinical_rule_check(
+                        db, self.settings, user_ctx, dict(args), locale=eff_locale
+                    )
+                    final_content = clinical_rule_check["summary_text"]
 
                 elif tc.name == "propose_schedule":
                     template_code = str(args.get("template_code", ""))
@@ -303,6 +333,8 @@ class AgentOrchestrator:
             "provider": llm_resp.provider,
             "model": llm_resp.model,
         }
+        if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
+            structured["clinical_rule_check"] = clinical_rule_check
         if entity_check:
             structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
 
@@ -338,7 +370,7 @@ class AgentOrchestrator:
         )
         db.commit()
 
-        return {
+        response: Dict[str, Any] = {
             "conversation_id": conv.id,
             "message_id": assistant_msg.id,
             "role": "assistant",
@@ -352,6 +384,9 @@ class AgentOrchestrator:
             "model": llm_resp.model,
             "created_at": assistant_msg.created_at.isoformat(),
         }
+        if clinical_rule_check is not None:
+            response["clinical_rule_check"] = clinical_rule_check
+        return response
 
     def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:
         """v1.6.2: None = leave the answer alone.  Else the user named an entity the scoped DB cannot show them -> {"content": 查無…/無法確認…}."""

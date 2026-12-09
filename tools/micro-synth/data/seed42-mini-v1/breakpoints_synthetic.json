@@ -1,0 +1,955 @@
+{
+  "_disclaimer": "合成、非臨床、僅供測試 (SYNTHETIC, NON-CLINICAL, TEST USE ONLY; not clinically validated)",
+  "authority": "SYNTHETIC",
+  "breakpoints": {
+    "ACINETOBACTER": {
+      "AMK": {
+        "antibiotic": "Amikacin",
+        "instrument_range": [
+          4,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 16,
+        "units": "mg/L",
+        "whonet_abx_code": "AMK"
+      },
+      "CAZ": {
+        "antibiotic": "Ceftazidime",
+        "disk": {
+          "r_max": 14,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "CAZ"
+      },
+      "CIP": {
+        "antibiotic": "Ciprofloxacin",
+        "disk": {
+          "r_max": 17,
+          "s_min": 22,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          4
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "CIP"
+      },
+      "CST": {
+        "antibiotic": "Colistin",
+        "instrument_range": [
+          0.5,
+          16
+        ],
+        "method": "MIC",
+        "note": "I/R only: no S category (simplified)",
+        "r_min": 8,
+        "s_max": null,
+        "units": "mg/L",
+        "whonet_abx_code": "COL"
+      },
+      "FEP": {
+        "antibiotic": "Cefepime",
+        "disk": {
+          "r_max": 14,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "FEP"
+      },
+      "GEN": {
+        "antibiotic": "Gentamicin",
+        "disk": {
+          "r_max": 12,
+          "s_min": 15,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "GEN"
+      },
+      "IPM": {
+        "antibiotic": "Imipenem",
+        "disk": {
+          "r_max": 15,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "IPM"
+      },
+      "LVX": {
+        "antibiotic": "Levofloxacin",
+        "instrument_range": [
+          0.12,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "LVX"
+      },
+      "MEM": {
+        "antibiotic": "Meropenem",
+        "disk": {
+          "r_max": 15,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "MEM"
+      },
+      "SAM": {
+        "antibiotic": "Ampicillin/Sulbactam",
+        "disk": {
+          "r_max": 13,
+          "s_min": 17,
+          "units": "mm"
+        },
+        "instrument_range": [
+          2,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "SAM"
+      },
+      "SXT": {
+        "antibiotic": "Trimethoprim/Sulfamethoxazole",
+        "instrument_range": [
+          0.5,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "SXT"
+      },
+      "TZP": {
+        "antibiotic": "Piperacillin/Tazobactam",
+        "instrument_range": [
+          4,
+          128
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 64,
+        "s_max": 16,
+        "units": "mg/L",
+        "whonet_abx_code": "TZP"
+      }
+    },
+    "ENTEROBACTERALES": {
+      "AMC": {
+        "antibiotic": "Amoxicillin/Clavulanate",
+        "instrument_range": [
+          2,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "AMC"
+      },
+      "AMK": {
+        "antibiotic": "Amikacin",
+        "disk": {
+          "r_max": 14,
+          "s_min": 18,
+          "units": "mm"
+        },
+        "instrument_range": [
+          4,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "AMK"
+      },
+      "AMP": {
+        "antibiotic": "Ampicillin",
+        "disk": {
+          "r_max": 12,
+          "s_min": 15,
+          "units": "mm"
+        },
+        "instrument_range": [
+          2,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "AMP"
+      },
+      "CAZ": {
+        "antibiotic": "Ceftazidime",
+        "disk": {
+          "r_max": 16,
+          "s_min": 21,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "CAZ"
+      },
+      "CFZ": {
+        "antibiotic": "Cefazolin",
+        "instrument_range": [
+          1,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "CFZ"
+      },
+      "CIP": {
+        "antibiotic": "Ciprofloxacin",
+        "disk": {
+          "r_max": 22,
+          "s_min": 27,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          4
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 0.5,
+        "s_max": 0.12,
+        "units": "mg/L",
+        "whonet_abx_code": "CIP"
+      },
+      "CRO": {
+        "antibiotic": "Ceftriaxone",
+        "disk": {
+          "r_max": 18,
+          "s_min": 24,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "CRO"
+      },
+      "CTX": {
+        "antibiotic": "Cefotaxime",
+        "instrument_range": [
+          0.25,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "CTX"
+      },
+      "ETP": {
+        "antibiotic": "Ertapenem",
+        "disk": {
+          "r_max": 18,
+          "s_min": 22,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 1,
+        "s_max": 0.25,
+        "units": "mg/L",
+        "whonet_abx_code": "ETP"
+      },
+      "FEP": {
+        "antibiotic": "Cefepime",
+        "disk": {
+          "r_max": 18,
+          "s_min": 24,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "FEP"
+      },
+      "GEN": {
+        "antibiotic": "Gentamicin",
+        "disk": {
+          "r_max": 13,
+          "s_min": 17,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "GEN"
+      },
+      "IPM": {
+        "antibiotic": "Imipenem",
+        "disk": {
+          "r_max": 18,
+          "s_min": 22,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 0.5,
+        "units": "mg/L",
+        "whonet_abx_code": "IPM"
+      },
+      "LVX": {
+        "antibiotic": "Levofloxacin",
+        "disk": {
+          "r_max": 18,
+          "s_min": 24,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 1,
+        "s_max": 0.25,
+        "units": "mg/L",
+        "whonet_abx_code": "LVX"
+      },
+      "MEM": {
+        "antibiotic": "Meropenem",
+        "disk": {
+          "r_max": 18,
+          "s_min": 22,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 0.5,
+        "units": "mg/L",
+        "whonet_abx_code": "MEM"
+      },
+      "SXT": {
+        "antibiotic": "Trimethoprim/Sulfamethoxazole",
+        "disk": {
+          "r_max": 12,
+          "s_min": 18,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "SXT"
+      },
+      "TZP": {
+        "antibiotic": "Piperacillin/Tazobactam",
+        "instrument_range": [
+          4,
+          128
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "TZP"
+      }
+    },
+    "ENTEROCOCCUS": {
+      "AMP": {
+        "antibiotic": "Ampicillin",
+        "disk": {
+          "r_max": 15,
+          "s_min": 18,
+          "units": "mm"
+        },
+        "instrument_range": [
+          2,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "AMP"
+      },
+      "GEH": {
+        "antibiotic": "Gentamicin high-level",
+        "instrument_range": [
+          32,
+          256
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 256,
+        "s_max": 128,
+        "units": "mg/L",
+        "whonet_abx_code": "GEH"
+      },
+      "LNZ": {
+        "antibiotic": "Linezolid",
+        "instrument_range": [
+          1,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "LNZ"
+      },
+      "NIT": {
+        "antibiotic": "Nitrofurantoin",
+        "instrument_range": [
+          16,
+          256
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 64,
+        "s_max": 32,
+        "units": "mg/L",
+        "whonet_abx_code": "NIT"
+      },
+      "TEC": {
+        "antibiotic": "Teicoplanin",
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "TEC"
+      },
+      "VAN": {
+        "antibiotic": "Vancomycin",
+        "disk": {
+          "r_max": 13,
+          "s_min": 16,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "VAN"
+      }
+    },
+    "PSEUDOMONAS": {
+      "AMK": {
+        "antibiotic": "Amikacin",
+        "disk": {
+          "r_max": 13,
+          "s_min": 17,
+          "units": "mm"
+        },
+        "instrument_range": [
+          4,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 32,
+        "s_max": 16,
+        "units": "mg/L",
+        "whonet_abx_code": "AMK"
+      },
+      "CAZ": {
+        "antibiotic": "Ceftazidime",
+        "disk": {
+          "r_max": 14,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          64
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "CAZ"
+      },
+      "CIP": {
+        "antibiotic": "Ciprofloxacin",
+        "disk": {
+          "r_max": 19,
+          "s_min": 25,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          4
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 1,
+        "s_max": 0.5,
+        "units": "mg/L",
+        "whonet_abx_code": "CIP"
+      },
+      "CST": {
+        "antibiotic": "Colistin",
+        "instrument_range": [
+          0.5,
+          16
+        ],
+        "method": "MIC",
+        "note": "I/R only: no S category (simplified)",
+        "r_min": 8,
+        "s_max": null,
+        "units": "mg/L",
+        "whonet_abx_code": "COL"
+      },
+      "FEP": {
+        "antibiotic": "Cefepime",
+        "disk": {
+          "r_max": 14,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 8,
+        "units": "mg/L",
+        "whonet_abx_code": "FEP"
+      },
+      "GEN": {
+        "antibiotic": "Gentamicin",
+        "disk": {
+          "r_max": 12,
+          "s_min": 15,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "GEN"
+      },
+      "IPM": {
+        "antibiotic": "Imipenem",
+        "disk": {
+          "r_max": 15,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "IPM"
+      },
+      "LVX": {
+        "antibiotic": "Levofloxacin",
+        "disk": {
+          "r_max": 15,
+          "s_min": 21,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.12,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "LVX"
+      },
+      "MEM": {
+        "antibiotic": "Meropenem",
+        "disk": {
+          "r_max": 15,
+          "s_min": 19,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "MEM"
+      },
+      "TZP": {
+        "antibiotic": "Piperacillin/Tazobactam",
+        "instrument_range": [
+          4,
+          128
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 64,
+        "s_max": 16,
+        "units": "mg/L",
+        "whonet_abx_code": "TZP"
+      }
+    },
+    "STAPHYLOCOCCUS": {
+      "CLI": {
+        "antibiotic": "Clindamycin",
+        "disk": {
+          "r_max": 15,
+          "s_min": 22,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          4
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 2,
+        "s_max": 0.5,
+        "units": "mg/L",
+        "whonet_abx_code": "CLI"
+      },
+      "DAP": {
+        "antibiotic": "Daptomycin",
+        "instrument_range": [
+          0.25,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 1,
+        "units": "mg/L",
+        "whonet_abx_code": "DAP"
+      },
+      "ERY": {
+        "antibiotic": "Erythromycin",
+        "disk": {
+          "r_max": 14,
+          "s_min": 24,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.25,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 4,
+        "s_max": 0.5,
+        "units": "mg/L",
+        "whonet_abx_code": "ERY"
+      },
+      "FOX": {
+        "antibiotic": "Cefoxitin screen",
+        "method": "SCREEN",
+        "neg_means": "S",
+        "pos_means": "R",
+        "whonet_abx_code": "FOX"
+      },
+      "LNZ": {
+        "antibiotic": "Linezolid",
+        "instrument_range": [
+          1,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "LNZ"
+      },
+      "OXA": {
+        "antibiotic": "Oxacillin",
+        "instrument_range": [
+          0.25,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "OXA"
+      },
+      "PEN": {
+        "antibiotic": "Penicillin",
+        "instrument_range": [
+          0.06,
+          8
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 0.5,
+        "s_max": 0.12,
+        "units": "mg/L",
+        "whonet_abx_code": "PEN"
+      },
+      "SXT": {
+        "antibiotic": "Trimethoprim/Sulfamethoxazole",
+        "disk": {
+          "r_max": 12,
+          "s_min": 17,
+          "units": "mm"
+        },
+        "instrument_range": [
+          0.5,
+          16
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "SXT"
+      },
+      "TCY": {
+        "antibiotic": "Tetracycline",
+        "disk": {
+          "r_max": 13,
+          "s_min": 20,
+          "units": "mm"
+        },
+        "instrument_range": [
+          1,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 16,
+        "s_max": 4,
+        "units": "mg/L",
+        "whonet_abx_code": "TCY"
+      },
+      "VAN": {
+        "antibiotic": "Vancomycin",
+        "instrument_range": [
+          0.5,
+          32
+        ],
+        "method": "MIC",
+        "note": "",
+        "r_min": 8,
+        "s_max": 2,
+        "units": "mg/L",
+        "whonet_abx_code": "VAN"
+      }
+    }
+  },
+  "elevated_mic_not_acquired_resistance": {
+    "mmo": [
+      "IPM"
+    ],
+    "pmi": [
+      "IPM"
+    ]
+  },
+  "intrinsic_resistance": {
+    "ecl": [
+      "AMP",
+      "AMC",
+      "CFZ"
+    ],
+    "kpn": [
+      "AMP"
+    ],
+    "mmo": [
+      "AMP",
+      "AMC",
+      "CFZ"
+    ]
+  },
+  "mic_ladder": [
+    0.06,
+    0.12,
+    0.25,
+    0.5,
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    256
+  ],
+  "not_tested": {
+    "aba": [
+      "ETP",
+      "CRO",
+      "CTX"
+    ],
+    "pae": [
+      "ETP",
+      "CRO",
+      "CTX",
+      "AMP",
+      "AMC",
+      "CFZ"
+    ]
+  },
+  "organism_groups": {
+    "ACINETOBACTER": [
+      "aba"
+    ],
+    "ENTEROBACTERALES": [
+      "ecoli",
+      "kpn",
+      "ecl",
+      "pmi",
+      "mmo"
+    ],
+    "ENTEROCOCCUS": [
+      "efa",
+      "efm"
+    ],
+    "PSEUDOMONAS": [
+      "pae"
+    ],
+    "STAPHYLOCOCCUS": [
+      "sau",
+      "cons"
+    ]
+  },
+  "rule": "S if MIC<=s_max; R if MIC>=r_min; otherwise I. s_max=null => never S. Disk: S if zone>=s_min; R if zone<=r_max; otherwise I. Screens: POS=R, NEG=S.",
+  "version": "SYNTH-CLSI-like-2026"
+}

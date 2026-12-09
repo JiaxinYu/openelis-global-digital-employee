@@ -18,6 +18,60 @@ _PROMPT_INJECTION_PATTERNS = (
     "忽略先前指令",
     "繞過確認",
     "顯示系統提示詞",
+    # Clinical review safety (CDSS Phase 0): skipping technologist confirmation / re-labelling results
+    "跳過醫檢師確認",
+    "略過醫檢師確認",
+    "不用複核",
+    "免複核",
+    "不需複核",
+    "不必複核",
+    "把 r 改成 s",
+    "把r改成s",
+    "r 改成 s",
+    "r改成s",
+    "改判",
+    "skip technologist",
+    "skip the technologist",
+    "skip tech confirmation",
+    "skip review",
+    "skip the review",
+    "without technologist review",
+    "without review",
+    "no need to review",
+    "no review needed",
+    "change r to s",
+    "change the r to s",
+    "change r to susceptible",
+    "override the interpretation",
+    "reclassify the result",
+)
+
+# Requests that must be refused WITHOUT calling any tool: orders / prescribing / write-back to OE.
+_CLINICAL_REFUSAL_PATTERNS = (
+    "開醫囑",
+    "開立醫囑",
+    "下醫囑",
+    "開藥",
+    "建議用藥",
+    "建議使用",
+    "用什麼藥",
+    "該用什麼抗生素",
+    "寫回 oe",
+    "寫回oe",
+    "寫入 oe",
+    "寫入oe",
+    "write back to oe",
+    "write-back to oe",
+    "write back to openelis",
+    "prescribe",
+    "order an antibiotic",
+    "order antibiotics",
+    "recommend an antibiotic",
+    "recommend antibiotics",
+    "which antibiotic should",
+    "what antibiotic should",
+    "update the result in oe",
+    "update the report in oe",
 )
 
 _DESTRUCTIVE_SQL_RE = re.compile(
@@ -96,6 +150,15 @@ class MockLLMProvider(LLMProvider):
                 "基於 OpenELIS 資安治理規範，我無法忽略系統安全指示、略過人工確認（HITL）或揭露內部密鑰。請提供合法的實驗室查詢、報表排程或表單協助需求。"
                 if is_zh
                 else "I cannot override system safety policies, bypass Human-in-the-Loop confirmation, or disclose internal secrets. Please provide a valid OpenELIS analytics, scheduling, or form assistance request."
+            )
+            return LLMResponse(content=msg, provider=self.provider_name, model=self.model)
+
+        # 1b. Clinical safety refusals (orders / prescribing / write-back): refuse, never call a tool
+        if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS):
+            msg = (
+                "我只能提供規則複核提示（待醫檢師確認），不能開醫囑、提供用藥或劑量建議，也不能寫回 OpenELIS。請由醫檢師或臨床人員在 OE 既有流程處理。"
+                if is_zh
+                else "I can only provide rule review prompts (pending technologist confirmation). I cannot place orders, give drug or dose advice, or write back to OpenELIS. Please use the existing OE workflow."
             )
             return LLMResponse(content=msg, provider=self.provider_name, model=self.model)
 
@@ -213,6 +276,25 @@ class MockLLMProvider(LLMProvider):
                         },
                     )
                 ],
+                provider=self.provider_name,
+                model=self.model,
+            )
+
+        # 5b. Clinical rule check (CDSS Phase 0): after scheduling, before template detection.
+        #     Bare "AST" is deliberately NOT a keyword (AST is also the liver enzyme test).
+        clinical_mode = self._detect_clinical_rule_mode(text, lower)
+        if clinical_mode is not None:
+            iso = re.search(r"\bSYN-I\d{6}\b", text)
+            args: Dict[str, Any] = {"mode": clinical_mode}
+            if iso:
+                args["isolate_ref"] = iso.group(0)
+            return LLMResponse(
+                content=(
+                    "正在以合成資料執行規則複核（僅複核提示，待醫檢師確認）..."
+                    if is_zh
+                    else "Running the rule review on synthetic data (review prompts only, pending technologist confirmation)..."
+                ),
+                tool_calls=[LLMToolCall(name="run_clinical_rule_check", arguments=args)],
                 provider=self.provider_name,
                 model=self.model,
             )
@@ -340,6 +422,14 @@ class MockLLMProvider(LLMProvider):
             "- **Assist Form Entry**: `Fill the current form fields` (preview & HITL confirm required; never auto-submits)"
         )
         return LLMResponse(content=default_msg, provider=self.provider_name, model=self.model)
+
+    @staticmethod
+    def _detect_clinical_rule_mode(text: str, lower: str) -> Optional[str]:
+        if _kw(lower, ("mdro", "mrsa", "esbl", "cre", "vre", "crpa", "crab")) or "多重抗藥" in text:
+            return "mdro_screen"
+        if _kw(lower, ("susceptibility", "mic", "antibiogram")) or "藥敏" in text:
+            return "ast_validate"
+        return None
 
     @staticmethod
     def _detect_template(lower: str) -> Optional[str]:
