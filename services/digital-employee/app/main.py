@@ -11,6 +11,9 @@ from app.analytics.exporter import ExportArtifactStore
 from app.analytics.templates import AnalyticsEngine
 from app.api.orchestrator import AgentOrchestrator
 from app.api.guard_routes import machine_router as guard_machine_router, router as guard_router
+# [login-audit:begin import]
+from app.api.session_alert_routes import router as session_alert_router
+# [login-audit:end import]
 from app.api.rating_routes import router as rating_admin_router, user_router as rating_user_router
 from app.api.routes import router as internal_v1_router
 from app.audit.oe_audit import init_oe_audit
@@ -134,6 +137,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(internal_v1_router)
     app.include_router(guard_router)
     app.include_router(guard_machine_router)
+    # [login-audit:begin include]
+    app.include_router(session_alert_router)
+    # [login-audit:end include]
     app.include_router(rating_user_router)
     app.include_router(rating_admin_router)
     return app

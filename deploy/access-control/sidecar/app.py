@@ -18,6 +18,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit
 import audit_db
 import guard_client
+# [login-audit:begin import]
+import login_audit
+login_audit.bind(sys.modules[__name__])
+# [login-audit:end import]
 
 E = os.environ.get
 OE = E("OE_BASE_URL", "https://oe.openelis.org:8443").rstrip("/")
@@ -379,6 +383,11 @@ def decide(method, raw_uri, headers, body=None):
     cookie = headers.get("Cookie", "")
     if headers.get("Authorization") and not any(rel.startswith(x) or npath.startswith(x) for x in BASIC_EXCEPTIONS):
         return Decision(False, 403, "http_basic_disabled")
+    # [login-audit:begin superseded]
+    _sup = login_audit.check_superseded(rel, cookie)
+    if _sup is not None:
+        return Decision(False, 401, "session_superseded", ident=dict(login=_sup.get("login", "")), roles=set())
+    # [login-audit:end superseded]
     sess = get_session(cookie)
     if not sess:
         return Decision(True, 200, "anonymous")              # not logged in: OE's own behaviour
@@ -409,6 +418,9 @@ def decide(method, raw_uri, headers, body=None):
         with _lock: _last_active.pop(sid, None)
         kill_session(cookie, sess)
         return Decision(False, 401, "session_idle_timeout", ident=ident, roles=roles)
+    # [login-audit:begin touch]
+    login_audit.touch(cookie, login, rel, interactive)
+    # [login-audit:end touch]
     is_logout = rel in ("/Logout", "/session")
     is_demo = login in DEMO_LOGINS
     if is_demo and not ALLOW_DEMO and rel != "/Logout":
@@ -464,6 +476,10 @@ def mask(v):
 
 
 def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None, to_jsonl=False):
+    # [login-audit:begin audit-skip]
+    if reason == "session_superseded" and not login_audit.superseded_audit_due(headers):
+        return None
+    # [login-audit:end audit-skip]
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
@@ -473,6 +489,9 @@ def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=No
           "purpose": ("REGISTRATION" if d.ctx.get("is_rec") else "UNSPECIFIED"),
           "client_ip": (headers.get("X-Forwarded-For") or headers.get("X-Real-IP") or "").split(",")[0].strip(), "peer_ip": headers.get("X-Real-IP", ""),
           "request_id": headers.get("X-Request-Id") or uuid.uuid4().hex[:16]}
+    # [login-audit:begin client-ip]
+    ev["client_ip"] = login_audit.audit_client_ip(headers) or ev["client_ip"]
+    # [login-audit:end client-ip]
     if query:
         ev["query_keys"] = sorted(qs.keys()); ev["query_masked"] = {k: [mask(x) for x in v][:3] for k, v in qs.items()}
         ev["query_hmac"] = audit.qhash(hkey(), "&".join(f"{k}={','.join(v)}" for k, v in sorted(qs.items())))
@@ -631,6 +650,9 @@ class H(BaseHTTPRequestHandler):
             until = str(d.ctx.get("until") or ""); n = d.ctx.get("strike_count")
             extra = {"suspended_until": until, "strike_count": n, "message": f"Account suspended for prompt abuse (strike {n}); access returns at {until}."}
             hdrs_out += [("X-ACL-Until", until), ("X-ACL-Detail", extra["message"])]
+        # [login-audit:begin deny-body]
+        extra.update(login_audit.superseded_fields(d))
+        # [login-audit:end deny-body]
         body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway.", **extra}).encode()
         return self._send(d.status, body, hdrs_out)
 
@@ -658,6 +680,12 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:   # fail closed
             print("decide error:", type(e).__name__, str(e)[:200], file=sys.stderr)
             return self._send(503, b'{"error":"gateway_unavailable"}', [("X-ACL-Reason", "gateway_error")])
+        # [login-audit:begin handle]
+        self._la = login_audit.begin(method, raw_uri or "", hdrs, login_name_from_body(self.headers.get("Content-Type"), body_bytes), self.client_address) if (not auth_mode and method == "POST") else None
+        if self._la is not None and not d.allow:
+            login_audit.record_denied(self._la, d)
+            self._la = None
+        # [login-audit:end handle]
         if not d.allow:
             r = self._deny(d, method, raw_uri, hdrs, not auth_mode)
             if r is not None or MODE != "report":
@@ -676,6 +704,10 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(502, b'{"error":"upstream_unreachable"}')
         content, rh = r.content, r.headers.multi_items()
+        # [login-audit:begin proxy]
+        if getattr(self, "_la", None) is not None:
+            login_audit.after_login(self._la, r.status_code, rh)
+        # [login-audit:end proxy]
         if d.filt == "search" and r.status_code == 200:
             qs = urllib.parse.parse_qs(uri.partition("?")[2])
             try:
@@ -700,6 +732,9 @@ def main():
     if not DB_URL: sys.exit("ACL_DB_URL missing")
     os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
     audit_db.start()
+    # [login-audit:begin start]
+    login_audit.start()
+    # [login-audit:end start]
     srv = Quiet(("0.0.0.0", int(E("ACL_PORT", "8080"))), H); srv.daemon_threads = True
     print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
     srv.serve_forever()
