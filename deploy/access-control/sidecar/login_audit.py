@@ -129,8 +129,14 @@ def _set_cookie_sid(rh):
     return ""
 
 
+# control characters (C0 / DEL / C1), Unicode format characters (zero-width, bidi overrides such as U+202E, BOM) and line / paragraph separators are removed from every client-supplied
+# audit field (login name, User-Agent, request id): they can forge log lines or flip the visual order in a viewer.  HTML-special characters (<script>) are kept on purpose
+# (the audit record is the original text, capped by UA_MAX) - any viewer / report MUST escape on output.
+_UNSAFE_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]")
+
+
 def _clean(s, n):
-    return re.sub(r"[\x00-\x1f\x7f]", "", str(s or ""))[:n]
+    return _UNSAFE_CHARS.sub("", str(s or ""))[:n]
 
 
 # ───────────── state (hashes only) ─────────────
