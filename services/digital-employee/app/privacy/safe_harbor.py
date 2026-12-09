@@ -22,6 +22,7 @@ The 3-digit ZIP restriction list is the 17 prefixes in hhs_deid_guidance.txt
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, Iterable, List, Sequence, Tuple, Union
 
 # hhs_deid_guidance.txt: "The 17 restricted ZIP codes are: ..."
@@ -159,6 +160,22 @@ def _scan_text(text: str, hits: Dict[str, int]) -> None:
             text = _mask(text, m.span())
 
 
+_INVISIBLE_CATS = ("Cf",)
+# runs of >=4 digit groups (1-4 digits) / single letters split by single spaces or dots: "A 1 2 3 4 5 6 7 8 9", "A 123 456 789", "0 9 1 2 3 4 5 6 7 8"
+_SPLIT_RUN = re.compile(r"(?<![A-Za-z0-9])(?:(?:[A-Za-z]|\d{1,4})[ .·](?=[A-Za-z0-9])){3,}(?:[A-Za-z]|\d{1,4})(?![A-Za-z0-9])")
+
+
+def _normalized_views(text: str) -> List[str]:
+    """P-07: obfuscated identifiers must still be found.  View 1 = NFKC + zero-width / format characters removed (full-width ``Ａ１２３４５６７８９`` -> ``A123456789``);
+    view 2 = view 1 with identifier-like runs of single characters / short digit groups joined (``A 1 2 3 ...``).  Case is kept (national-id patterns are upper-case)."""
+    v1 = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) not in _INVISIBLE_CATS)
+    out = [v1] if v1 != text else []
+    v2 = _SPLIT_RUN.sub(lambda m: re.sub(r"[ .·]", "", m.group(0)), v1)
+    if v2 != v1:
+        out.append(v2)
+    return out
+
+
 def scan_safe_harbor(text_or_obj: Any, known_identifiers: Iterable[KnownId] = ()) -> Dict[str, Any]:
     """Return ``{"hits": {category: count}, "blocked": bool}`` — categories and counts only.
 
@@ -169,7 +186,15 @@ def scan_safe_harbor(text_or_obj: Any, known_identifiers: Iterable[KnownId] = ()
     hits: Dict[str, int] = {}
     chunks = _flatten(text_or_obj)
     for chunk in chunks:
-        _scan_text(chunk, hits)
+        per: Dict[str, int] = {}
+        _scan_text(chunk, per)
+        for view in _normalized_views(chunk):               # obfuscated variants: per category the larger count wins (an identifier is never counted twice)
+            extra: Dict[str, int] = {}
+            _scan_text(view, extra)
+            for cat, n in extra.items():
+                per[cat] = max(per.get(cat, 0), n)
+        for cat, n in per.items():
+            hits[cat] = hits.get(cat, 0) + n
     if known_identifiers:
         haystack = "\n".join(chunks)
         norm = re.sub(r"\s+", " ", haystack).casefold()
