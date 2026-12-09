@@ -58,4 +58,7 @@ location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|Lo
     # [login-audit:end cf-guard]
     proxy_set_header X-Forwarded-Host $oe_forwarded_host;
     proxy_read_timeout 300s;
+    # [login-audit:begin samesite]
+    proxy_cookie_path ~^(.*)$ "$1; SameSite=Lax";
+    # [login-audit:end samesite]
 }
