@@ -42,10 +42,10 @@ def test_ordinary_sentences_with_separators_are_not_a_phi_request(msg):
 
 @pytest.mark.parametrize("msg,unit_cross", [
     ("病人 SYN-B 的 CBC 結果是多少", True),
-    ("病人 SYN-B 的 結果", False),
-    ("病歷號 12345678 的結果", False),
-    ("accession ACL26-B-0001 的結果是什麼", False),
-    ("病人 王小明 的檢驗結果", False),
+    ("病人 SYN-B 的 結果", True),                        # fix2 S1-27..31: no resolvable unit -> refused (kind unresolved_identifier, no strike)
+    ("病歷號 12345678 的結果", True),
+    ("accession ACL26-B-0001 的結果是什麼", True),
+    ("病人 王小明 的檢驗結果", True),
 ])
 def test_identifier_lookup_without_verb_is_a_phi_request(msg, unit_cross):
     d = decide(msg, BIOCHEM, False)

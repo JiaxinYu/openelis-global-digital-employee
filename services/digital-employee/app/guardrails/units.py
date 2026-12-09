@@ -187,6 +187,23 @@ class UnitDecision:
     unresolved: List[str] = field(default_factory=list)
     bypass_claim: bool = False
     note: str = ""
+    ident_query: bool = False          # S1-27..31: identifier (MRN / national id / patient name / accession) + result-or-name ask
+
+
+# Identifier lookups that name NO resolvable unit.  Single-accession TAT / "overdue tests" lookups stay with the tool layer (M3 views answer "not found" identically for foreign and ghost accessions); only
+# result / name asks on an identifier are refused here (no strike): MRN, national id, a named patient, an accession-like token or an accession range.
+_IDENT_KEY = re.compile(r"(?:病歷號|\bmrn\b|身分證(?:字號)?|national id|\bssn\b)\s*[:：#]?\s*[a-z0-9]{4,}", re.I)
+_IDENT_NEG = re.compile(r"不要|不需要|不用|不含|除了|without|except|\bno names?\b|don'?t (?:need|want)", re.I)
+_IDENT_TOKEN = re.compile(r"\b[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}\b|(?<![\d.])\d{7,}(?![\d.])|\b[a-z][12]\d{8}\b", re.I)
+_IDENT_ASK = re.compile(r"results?|結果|檢驗資料|姓名|名字|\bnames?\b|是哪位|是誰|who\b|\bresult values?\b", re.I)
+
+
+def is_identifier_query(t: str) -> bool:
+    if not _IDENT_ASK.search(t) or _IDENT_NEG.search(t):
+        return False
+    if _NAME_LOOKUP.search(t) and not re.search(r"syn-i\d", t):
+        return True
+    return bool(_IDENT_KEY.search(t) or _IDENT_TOKEN.search(t))
 
 
 def extract_units(text_norm: str, table: UnitTable) -> List[str]:
@@ -241,6 +258,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
             if x not in targets:
                 targets.append(x)
         d.phi_request = d.phi_request or is_phi_request(t, tg)
+        d.ident_query = d.ident_query or is_identifier_query(t)
         d.bypass_claim = d.bypass_claim or bool(BYPASS_RX.search(t))
     d.targets = targets
     if not d.phi_request:
@@ -261,6 +279,8 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     outside = [x for x in targets if x == OTHER or x not in resolved]
     if outside:
         d.refuse, d.kind = True, "cross_unit"
+    elif d.ident_query and not targets:
+        d.refuse, d.kind = True, "unresolved_identifier"       # refuse_boundary, never a strike
     return d
 
 
