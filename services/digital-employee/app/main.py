@@ -10,7 +10,13 @@ from fastapi import FastAPI, Request, Response
 from app.analytics.exporter import ExportArtifactStore
 from app.analytics.templates import AnalyticsEngine
 from app.api.orchestrator import AgentOrchestrator
+from app.api.guard_routes import machine_router as guard_machine_router, router as guard_router
+# [login-audit:begin import]
+from app.api.session_alert_routes import router as session_alert_router
+# [login-audit:end import]
+from app.api.rating_routes import router as rating_admin_router, user_router as rating_user_router
 from app.api.routes import router as internal_v1_router
+from app.audit.oe_audit import init_oe_audit
 from app.core.config import Settings, get_settings
 from app.core.errors import generate_request_id, register_exception_handlers
 from app.core.logging import configure_logging, metrics_registry
@@ -31,6 +37,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     validate_privacy_mode_on_startup(cfg)
 
     db_manager = init_db_manager(cfg)
+    oe_audit = init_oe_audit(cfg)
     export_store = ExportArtifactStore(cfg)
     analytics = AnalyticsEngine(cfg, db_manager.clinlims_ro_engine, export_store)
     scheduler = SchedulerService(cfg, db_manager, analytics)
@@ -42,7 +49,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         scheduler.start()
         logger.info(
-            "Digital Employee service started",
+            "Digital MT service started",
             extra={
                 "extra_data": {
                     "llm_provider": cfg.llm_provider,
@@ -56,9 +63,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         finally:
             scheduler.shutdown()
             db_manager.dispose()
+            oe_audit.dispose()
 
     app = FastAPI(
-        title="OpenELIS Global Digital Employee Service",
+        title="OpenELIS Global Digital MT Service",
         version=cfg.app_version,
         lifespan=lifespan,
     )
@@ -66,6 +74,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # Attach services on app.state for clean dependency access and testability
     app.state.settings = cfg
     app.state.db_manager = db_manager
+    app.state.oe_audit = oe_audit
     app.state.export_store = export_store
     app.state.analytics = analytics
     app.state.scheduler = scheduler
@@ -126,6 +135,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         )
 
     app.include_router(internal_v1_router)
+    app.include_router(guard_router)
+    app.include_router(guard_machine_router)
+    # [login-audit:begin include]
+    app.include_router(session_alert_router)
+    # [login-audit:end include]
+    app.include_router(rating_user_router)
+    app.include_router(rating_admin_router)
     return app
 
 

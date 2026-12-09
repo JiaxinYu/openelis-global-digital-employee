@@ -51,8 +51,12 @@ export function DigitalEmployeeProvider({ children }) {
   const [activeTab, setActiveTab] = useState("chat");
 
   const [isOffline, setIsOffline] = useState(false);
+  // AI guardrails: ISO time until which this account is suspended for prompt abuse ("" = not locked)
+  const [guardLockedUntil, setGuardLockedUntil] = useState("");
   const [health, setHealth] = useState(null);
   const [agentContext, setAgentContext] = useState(null);
+  // Weekly rating: true while the SERVER says this user has not answered / skipped this ISO week (Asia/Taipei)
+  const [ratingDue, setRatingDue] = useState(false);
 
   const [conversationId, setConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -124,8 +128,76 @@ export function DigitalEmployeeProvider({ children }) {
     if (err && err.isOffline) {
       setIsOffline(true);
     }
+    if (err && err.code === "GUARD_SUSPENDED" && err.suspendedUntil) {
+      setGuardLockedUntil(err.suspendedUntil);
+    }
     return err;
   }, []);
+
+  // unlock automatically when the suspension time has passed (the server decides by time comparison; no polling needed)
+  useEffect(() => {
+    if (!guardLockedUntil) return undefined;
+    const ms = new Date(guardLockedUntil).getTime() - Date.now();
+    if (!(ms > 0)) {
+      setGuardLockedUntil("");
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setGuardLockedUntil(""),
+      Math.min(ms + 500, 2147483000),
+    );
+    return () => clearTimeout(timer);
+  }, [guardLockedUntil]);
+
+  // Each time the widget is opened the server records "opened this week" and decides whether to ask (never decided from localStorage)
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || guardLockedUntil) return undefined;
+    let active = true;
+    digitalEmployeeClient
+      .getRatingStatus(localeRef.current)
+      .then((st) => {
+        if (active) setRatingDue(Boolean(st && st.should_ask));
+      })
+      .catch((err) => {
+        if (active) setRatingDue(false);
+        if (err && err.code === "GUARD_SUSPENDED") handleApiError(err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isAuthenticated, guardLockedUntil, handleApiError]);
+
+  const answerRating = useCallback(async (call) => {
+    try {
+      await call();
+      setRatingDue(false);
+      return { ok: true };
+    } catch (err) {
+      if (err && err.status === 409) {
+        setRatingDue(false); // already answered this week (e.g. another tab)
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        message:
+          err && err.status === 400 ? err.localizedMessage || err.message : "",
+      };
+    }
+  }, []);
+
+  const submitRating = useCallback(
+    (payload) =>
+      answerRating(() =>
+        digitalEmployeeClient.submitRating(payload, localeRef.current),
+      ),
+    [answerRating],
+  );
+
+  const skipRating = useCallback(
+    () =>
+      answerRating(() => digitalEmployeeClient.skipRating(localeRef.current)),
+    [answerRating],
+  );
 
   const refreshNotifications = useCallback(
     async ({ unreadOnly = false } = {}) => {
@@ -347,6 +419,9 @@ export function DigitalEmployeeProvider({ children }) {
           stream: false,
         });
         setIsOffline(false);
+        if (resp?.guard?.suspended && resp.guard.suspended_until) {
+          setGuardLockedUntil(resp.guard.suspended_until);
+        }
         if (resp?.conversation_id) {
           setConversationId(resp.conversation_id);
         }
@@ -599,6 +674,10 @@ export function DigitalEmployeeProvider({ children }) {
       activeTab,
       setActiveTab,
       isOffline,
+      guardLockedUntil,
+      ratingDue,
+      submitRating,
+      skipRating,
       health,
       agentContext,
       retryConnection,
@@ -643,6 +722,10 @@ export function DigitalEmployeeProvider({ children }) {
       toggleWide,
       activeTab,
       isOffline,
+      guardLockedUntil,
+      ratingDue,
+      submitRating,
+      skipRating,
       health,
       agentContext,
       retryConnection,

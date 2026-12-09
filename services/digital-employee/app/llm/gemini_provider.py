@@ -52,7 +52,7 @@ class GeminiProvider(LLMProvider):
                 "parts": [
                     {
                         "text": (
-                            f"You are the OpenELIS Global Digital Employee. Respond in {lang}. "
+                            f"You are the OpenELIS Global Digital MT. Respond in {lang}. "
                             "Never bypass HITL confirmation or auto-submit forms."
                         )
                     }

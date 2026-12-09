@@ -123,7 +123,7 @@ def validate_privacy_mode_on_startup(settings: Settings) -> None:
     if settings.llm_provider == "mock":
         return
 
-    if settings.llm_provider in ("gemini", "anthropic"):
+    if settings.llm_provider in ("gemini", "anthropic", "azure_openai"):
         raise RuntimeError(
             f"FAIL-CLOSED PRIVACY VIOLATION: LLM_PROVIDER='{settings.llm_provider}' "
             "is a cloud provider and is strictly forbidden when DEPLOYMENT_PRIVACY_MODE='local_only'."
@@ -146,7 +146,7 @@ def requires_phi_redaction(settings: Settings) -> bool:
     """Return True when prompts will be sent to an external cloud LLM endpoint."""
     if settings.llm_provider == "mock":
         return False
-    if settings.llm_provider in ("gemini", "anthropic"):
+    if settings.llm_provider in ("gemini", "anthropic", "azure_openai"):
         return True
     if settings.llm_provider == "openai_compatible":
         return not is_local_llm_endpoint(settings)

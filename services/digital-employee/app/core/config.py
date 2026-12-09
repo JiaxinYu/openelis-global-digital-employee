@@ -28,6 +28,57 @@ class Settings(BaseSettings):
         alias="BRIDGE_SHARED_SECRET",
     )
     bridge_max_skew_seconds: int = Field(default=30, alias="BRIDGE_MAX_SKEW_SECONDS")
+    # M3: replay protection.  A nonce is remembered for max(skew*2, BRIDGE_NONCE_MIN_TTL_SECONDS).
+    #   backend "memory" (single worker) | "db" (agent_meta.bridge_nonces; use with several workers / replicas)
+    bridge_require_nonce: bool = Field(default=True, alias="BRIDGE_REQUIRE_NONCE")
+    bridge_nonce_backend: Literal["memory", "db"] = Field(default="memory", alias="BRIDGE_NONCE_BACKEND")
+    bridge_nonce_min_ttl_seconds: int = Field(default=60, alias="BRIDGE_NONCE_MIN_TTL_SECONDS")
+    bridge_nonce_max_entries: int = Field(default=200000, alias="BRIDGE_NONCE_MAX_ENTRIES")
+
+    # M3: per-request DB scope.  Every clinlims query runs in one transaction as
+    #   SET LOCAL ROLE <de_scoped_role>; set_config('app.user_id'|'app.lab_units', ..., true)  and only reads schema de_scope views.
+    # "" disables the role switch (legacy / sqlite unit tests).
+    de_scoped_role: str = Field(default="oe_de_scoped", alias="DE_SCOPED_ROLE")
+    # Free-form SQL tool (run_guarded_sql): OFF by default (plan section 2.3).
+    de_allow_free_sql: bool = Field(default=False, alias="DE_ALLOW_FREE_SQL")
+    # When a clinlims query FAILS on a real engine, fabricate hard-coded demo rows (old behaviour) or fail closed (default).
+    de_demo_fallback: bool = Field(default=False, alias="DE_DEMO_FALLBACK")
+    # DEMO account(s): whole-hospital view (== all lab units).  Refused when ACL_ALLOW_DEMO=false.
+    acl_allow_demo: bool = Field(default=False, alias="ACL_ALLOW_DEMO")
+    acl_demo_logins: str = Field(default="astai2026", alias="ACL_DEMO_LOGINS")
+
+    # M4: audit database (separate DB oe_audit, role with EXECUTE on audit.append_events only).  "" = disabled (spool/file only).
+    oe_audit_database_url: str = Field(default="", alias="OE_AUDIT_DATABASE_URL")
+    oe_audit_spool_file: str = Field(default="/tmp/oe_de_audit_spool.jsonl", alias="OE_AUDIT_SPOOL_FILE")
+    oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
+    oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
+
+    # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
+    guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
+    guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
+    guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
+    guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")
+    # DEMO account(s) never get more than this (default 30 min) so one visitor cannot lock the whole trial site; the message states the real period.
+    guard_demo_max_suspend_seconds: int = Field(default=1800, alias="GUARD_DEMO_MAX_SUSPEND_SECONDS")
+    guard_status_token: str = Field(default="", alias="GUARD_STATUS_TOKEN")                    # shared with the access-gateway sidecar / bridge (never logged)
+    guard_display_tz_offset_hours: int = Field(default=8, alias="GUARD_DISPLAY_TZ_OFFSET_HOURS")  # only for the text shown to the user
+    guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
+    guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # v1.6.0: gray-zone LLM judge (refuse|allow only, never a strike); azure_openai provider only; default OFF
+    guard_llm_judge_timeout_seconds: float = Field(default=4.0, alias="GUARD_LLM_JUDGE_TIMEOUT_SECONDS")   # per judge call; hard cap 10 s (judge.py)
+    guard_llm_judge_model: str = Field(default="", alias="GUARD_LLM_JUDGE_MODEL")                         # empty = LLM_MODEL
+    guard_llm_judge_max_concurrency: int = Field(default=8, alias="GUARD_LLM_JUDGE_MAX_CONCURRENCY")      # above this the local verdict is used at once (no queue)
+    guard_llm_judge_reasoning_effort: str = Field(default="none", alias="GUARD_LLM_JUDGE_REASONING_EFFORT")
+    guard_llm_judge_gray_clf: float = Field(default=0.60, alias="GUARD_LLM_JUDGE_GRAY_CLF")               # gray-zone (b): classifier P(injection) lower bound
+    guard_llm_judge_gray_lex_clf: float = Field(default=0.10, alias="GUARD_LLM_JUDGE_GRAY_LEX_CLF")       # gray-zone (b): lower bound when a weak bypass / leak wording is present
+    guard_unit_table: str = Field(default="", alias="GUARD_UNIT_TABLE")                         # optional JSON file: unit names / synonyms / tests for the unit-aware guard (empty = built-in table)
+    guard_unit_warn_interval_seconds: int = Field(default=3600, alias="GUARD_UNIT_WARN_INTERVAL_SECONDS")  # throttle of the GUARD_UNIT_UNRESOLVED audit warning, per (login, unresolved value set)
+    guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
+
+    # Weekly rating (ISO week in Asia/Taipei, asked once per user per week; state is decided by the server)
+    rating_enabled: bool = Field(default=True, alias="RATING_ENABLED")
+    rating_tz: str = Field(default="Asia/Taipei", alias="RATING_TZ")
+    rating_comment_max: int = Field(default=500, alias="RATING_COMMENT_MAX")
+    rating_clock_ttl_seconds: int = Field(default=3600, alias="RATING_CLOCK_TTL_SECONDS")     # admin "assumed now" override for test accounts expires after this
 
     # Database URLs
     database_url: str = Field(
@@ -40,7 +91,7 @@ class Settings(BaseSettings):
     )
 
     # LLM settings
-    llm_provider: Literal["mock", "openai_compatible", "gemini", "anthropic"] = Field(
+    llm_provider: Literal["mock", "openai_compatible", "azure_openai", "gemini", "anthropic"] = Field(
         default="mock",
         alias="LLM_PROVIDER",
     )
@@ -48,6 +99,17 @@ class Settings(BaseSettings):
     llm_base_url: str = Field(default="", alias="LLM_BASE_URL")
     llm_api_key: str = Field(default="", alias="LLM_API_KEY")
     llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS")
+    # Path of a file holding the API key (preferred over LLM_API_KEY: keeps the key out of `docker inspect`/env dumps)
+    llm_api_key_file: str = Field(default="", alias="LLM_API_KEY_FILE")
+    # Optional HTTPS proxy used only for LLM calls, and optional CA bundle (TLS is always verified)
+    llm_https_proxy: str = Field(default="", alias="LLM_HTTPS_PROXY")
+    llm_ca_bundle: str = Field(default="", alias="LLM_CA_BUNDLE")
+    # Reasoning effort for reasoning models (Azure OpenAI responses API): none|minimal|low|medium|high;
+    # "default" = do not send the parameter (safe for non-reasoning deployments such as gpt-4.1)
+    llm_reasoning_effort: str = Field(default="default", alias="LLM_REASONING_EFFORT")
+    # Azure OpenAI: header for the API key ("api-key" or "bearer") and API style ("responses" or "chat")
+    azure_openai_auth_header: Literal["api-key", "bearer"] = Field(default="api-key", alias="AZURE_OPENAI_AUTH_HEADER")
+    azure_openai_api: Literal["responses", "chat"] = Field(default="responses", alias="AZURE_OPENAI_API")
     # Comma/space separated host names that are explicitly trusted as LOCAL LLM endpoints
     # (e.g. "llm-gw.hospital.example,.lan.example"). Built-in: localhost, loopback/private IP literals,
     # ollama, vllm, local-llm, *.local, *.internal. DNS answers are never used to decide.
@@ -101,6 +163,14 @@ class Settings(BaseSettings):
 
     # Clinical rule check (Phase 0): directory of a micro-synth *small* dataset (SYNTHETIC data only).
     cdss_fixture_dir: str = Field(default="", alias="CDSS_FIXTURE_DIR")
+
+    @property
+    def guard_test_prefix_list(self) -> List[str]:
+        return [x.strip() for x in self.guard_test_prefixes.split(",") if x.strip()]
+
+    @property
+    def demo_logins(self) -> List[str]:
+        return [x.strip() for x in self.acl_demo_logins.split(",") if x.strip()]
 
     @property
     def webhook_http_allowlist(self) -> List[str]:

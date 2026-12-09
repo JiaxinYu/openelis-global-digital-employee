@@ -25,11 +25,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 112px; /* 2× 放大（原 56px）*/
+  height: 112px;
+  vertical-align: top; /* inline-flex 的基線空隙會讓按鈕離底多出幾 px；確保貼齊 root 的 24px */
   border-radius: 50%;
   border: none;
-  background-color: #0f62fe;
+  background-color: #0043ce;
   color: #ffffff;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
@@ -72,17 +73,17 @@
 
 .de-unread-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 11px;
+  top: -8px;
+  right: -8px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 14px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 22px;
+  line-height: 24px; /* 28px 高 − 2×2px 邊框 */
   text-align: center;
   border: 2px solid #ffffff;
 }
@@ -102,11 +103,11 @@
 .de-panel {
   position: fixed;
   right: 24px;
-  bottom: 92px;
+  bottom: 148px; /* 24px + 112px launcher + 12px 間距 */
   width: 420px;
   max-width: calc(100vw - 32px);
   height: 640px;
-  max-height: calc(100vh - 112px);
+  max-height: calc(100vh - 168px); /* bottom 148px + 頂端留白 20px */
   display: flex;
   flex-direction: column;
   background-color: #ffffff;
@@ -142,12 +143,41 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 4px;
-  background-color: #0f62fe;
+  width: 64px; /* 原 32px，放大為 2 倍 */
+  height: 64px;
+  border-radius: 50%;
+  background-color: #0043ce;
   color: #ffffff;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+/* 數位員工頭像（avatarConfig.js 決定圖檔；預設 assets/digital-employee-avatar.png） */
+.de-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* 面板開啟時 launcher 顯示關閉 X：隨按鈕放大一倍（原 22px） */
+.de-launcher-fab > svg {
+  width: 44px;
+  height: 44px;
+}
+
+/* 啟動按鈕：頭像絕對定位填滿整個 112px 圓形按鈕（不受按鈕 padding 影響），外圈留白色細邊；
+   不對按鈕設 overflow:hidden，未讀徽章才能凸出按鈕外緣 */
+.de-launcher-fab > .de-avatar {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
 }
 
 .de-header-titles {
@@ -163,17 +193,12 @@
 }
 
 .de-header-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.de-header-subtitle {
-  font-size: 11px;
-  color: #c6c6c6;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .de-status-dot {
@@ -222,7 +247,7 @@
 }
 
 .de-lang-btn {
-  border-color: #525252;
+  border-color: #262626;
   font-weight: 500;
 }
 
@@ -243,7 +268,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  color: #521417;
+  color: #161616;
 
   strong {
     display: inline-flex;
@@ -271,7 +296,7 @@
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #525252;
+  color: #161616;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -285,7 +310,7 @@
   &--active {
     color: #161616;
     font-weight: 600;
-    border-bottom-color: #0f62fe;
+    border-bottom-color: #0043ce;
     background-color: #ffffff;
   }
 }
@@ -335,7 +360,7 @@
 }
 
 .de-context-pill {
-  color: #525252;
+  color: #262626;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -355,7 +380,7 @@
 .de-link-btn {
   background: none;
   border: none;
-  color: #0f62fe;
+  color: #0043ce;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -389,7 +414,7 @@
 
   p {
     font-size: 12px;
-    color: #525252;
+    color: #262626;
     margin: 0 0 14px;
     line-height: 1.45;
   }
@@ -398,7 +423,7 @@
 .de-quick-prompts-label {
   font-size: 11px;
   font-weight: 600;
-  color: #6f6f6f;
+  color: #393939;
   text-transform: uppercase;
   margin-bottom: 8px;
 }
@@ -412,7 +437,7 @@
 .de-quick-prompt-chip {
   padding: 6px 10px;
   font-size: 12px;
-  color: #0f62fe;
+  color: #0043ce;
   background-color: #edf5ff;
   border: 1px solid #a6c8ff;
   border-radius: 16px;
@@ -433,7 +458,7 @@
     align-self: flex-end;
 
     .de-msg-bubble {
-      background-color: #0f62fe;
+      background-color: #0043ce;
       color: #ffffff;
       border-radius: 12px 12px 2px 12px;
     }
@@ -453,8 +478,8 @@
 
   &--error .de-msg-bubble {
     background-color: #fff1f1;
-    border-color: #ffb3b8;
-    color: #750e13;
+    border-color: #da1e28;
+    color: #161616;
   }
 }
 
@@ -533,7 +558,7 @@
   }
 
   .de-md-link {
-    color: #0f62fe;
+    color: #0043ce;
     text-decoration: underline;
   }
 }
@@ -594,7 +619,7 @@
 
 .de-kpi-label {
   font-size: 11px;
-  color: #525252;
+  color: #262626;
 }
 
 .de-kpi-value {
@@ -607,7 +632,7 @@
 .de-kpi-unit {
   font-size: 11px;
   font-weight: 400;
-  color: #6f6f6f;
+  color: #393939;
   margin-left: 3px;
 }
 
@@ -688,7 +713,7 @@
 
 .de-chart-empty {
   font-size: 12px;
-  color: #6f6f6f;
+  color: #393939;
   padding: 12px 0;
   text-align: center;
 }
@@ -807,11 +832,11 @@
 }
 
 .de-hitl-old {
-  color: #6f6f6f;
+  color: #393939;
 }
 
 .de-hitl-new {
-  color: #0f62fe;
+  color: #0043ce;
 }
 
 .de-hitl-skip-reason {
@@ -822,7 +847,7 @@
 .de-hitl-safety-note {
   margin-top: 6px;
   font-size: 11px;
-  color: #525252;
+  color: #262626;
 }
 
 .de-hitl-kv {
@@ -840,7 +865,7 @@
 
   dt {
     font-weight: 600;
-    color: #525252;
+    color: #262626;
     min-width: 90px;
   }
 
@@ -872,7 +897,7 @@
 }
 
 .de-secret-once-hint {
-  color: #525252;
+  color: #262626;
   margin-bottom: 6px;
 }
 
@@ -968,7 +993,7 @@
 
 .de-item-meta {
   font-size: 11px;
-  color: #525252;
+  color: #262626;
   margin-top: 2px;
 }
 
@@ -1010,7 +1035,7 @@
 }
 
 .de-run-time {
-  color: #6f6f6f;
+  color: #393939;
   flex-shrink: 0;
 }
 
@@ -1046,7 +1071,7 @@
 
   dt {
     font-size: 11px;
-    color: #525252;
+    color: #262626;
   }
 
   dd {
@@ -1094,7 +1119,7 @@
 .de-empty-state,
 .de-muted-text {
   font-size: 12px;
-  color: #6f6f6f;
+  color: #393939;
   padding: 10px 4px;
 }
 
@@ -1132,4 +1157,190 @@
   transition:
     background-color 0.25s ease,
     outline-color 0.25s ease;
+}
+
+/* ===== Readability: dark text on every light surface (WCAG AA ≥ 4.5:1) =====
+ * OE 的全域主題會把部分 Carbon 元件文字設成白色（label、toggle、inline loading），
+ * 在 Widget 的白 / 淺灰底上幾乎看不見；這裡在 Widget 範圍內一律改為深色字。
+ * 稽核：deploy/trial-full/verify/verify_contrast.mjs（逐一量測面板內所有可見文字的對比度）。 */
+.de-widget-root .de-panel {
+  .cds--label,
+  .cds--form__helper-text,
+  .cds--toggle__text,
+  .cds--toggle__label-text,
+  .cds--inline-loading__text,
+  .cds--checkbox-label-text,
+  .cds--radio-button__label-text,
+  .cds--select-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--search-input,
+  .cds--list-box__label {
+    color: #161616;
+  }
+
+  /* OE 主題把 Carbon 輸入框底色設成深灰（#262626）→ 改回淺底，配深色字 */
+  .cds--search-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--select-input {
+    background-color: #f4f4f4;
+  }
+
+  .cds--search-magnifier-icon,
+  .cds--search-close svg {
+    fill: #161616;
+  }
+
+  .cds--text-input::placeholder,
+  .cds--text-area::placeholder,
+  .cds--search-input::placeholder {
+    color: #525252;
+  }
+
+  .cds--btn--ghost,
+  .cds--btn--tertiary {
+    color: #161616;
+
+    .cds--btn__icon,
+    svg {
+      fill: #161616;
+    }
+  }
+
+  .cds--btn--primary:not(:disabled) {
+    background-color: #0043ce;
+    color: #ffffff;
+
+    &:hover {
+      background-color: #002d9c;
+    }
+  }
+
+  /* 停用中的按鈕（例如沒輸入文字時的 Send）：淺灰底 + 深灰字，仍可讀（≈ 9:1） */
+  .cds--btn:disabled,
+  .cds--btn.cds--btn--disabled {
+    background-color: #e0e0e0;
+    border-color: #a8a8a8;
+    color: #393939;
+    cursor: not-allowed;
+
+    .cds--btn__icon,
+    svg {
+      fill: #393939;
+    }
+  }
+}
+
+.de-offline-banner .cds--btn--ghost {
+  flex-shrink: 0;
+  background-color: #ffffff;
+  border: 1px solid #161616;
+  color: #161616;
+
+  &:hover {
+    background-color: #f4f4f4;
+    color: #000000;
+  }
+
+  .cds--btn__icon,
+  svg {
+    fill: #161616;
+  }
+}
+
+.de-guard-lock {
+  margin: 0 1rem 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid #da1e28;
+  background: #fff1f1;
+  color: #750e13;
+  font-size: 0.8125rem;
+}
+
+.de-rating .de-msg-bubble {
+  max-width: 100%;
+}
+.de-rating-question {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.de-rating-stars {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.de-rating-star {
+  background: none;
+  border: 0;
+  padding: 0.125rem;
+  cursor: pointer;
+  color: #f1c21b;
+  line-height: 0;
+}
+.de-rating-star:focus-visible {
+  outline: 2px solid #0f62fe;
+}
+.de-rating-comment {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  padding: 0.5rem;
+  border: 1px solid #8d8d8d;
+}
+.de-rating-count {
+  text-align: right;
+  font-size: 0.75rem;
+  color: #6f6f6f;
+}
+.de-rating-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+/* ===== 行內通知橫幅：淺底一律配深色字（WCAG AA ≥ 4.5:1） =====
+ * OE 全域主題會把 Carbon InlineNotification 的標題／副標／關閉鈕設成白色，
+ * 在 lowContrast 的淺色底（success 淺綠、error 淺紅、warning 淺黃、info 淺藍）上看不清楚。
+ * 這裡在 Widget 範圍內一律改為 #161616（與 f803a57 一致）。 */
+.de-widget-root {
+  .cds--inline-notification {
+    color: #161616;
+
+    .cds--inline-notification__title,
+    .cds--inline-notification__subtitle,
+    .cds--inline-notification__text-wrapper,
+    .cds--inline-notification__action-button {
+      color: #161616;
+    }
+
+    .cds--inline-notification__close-button svg,
+    .cds--inline-notification__close-icon {
+      fill: #161616;
+    }
+
+    /* 圖示維持各 kind 的語意色，但要夠深（非文字，≥ 3:1） */
+    &.cds--inline-notification--success .cds--inline-notification__icon {
+      fill: #0e6027;
+    }
+    &.cds--inline-notification--error .cds--inline-notification__icon {
+      fill: #a2191f;
+    }
+    &.cds--inline-notification--warning .cds--inline-notification__icon {
+      fill: #161616;
+    }
+    &.cds--inline-notification--info .cds--inline-notification__icon {
+      fill: #0043ce;
+    }
+  }
+
+  /* 自訂橫幅：離線橫幅、舊版頁面提示、安全提醒、一次性密鑰框 */
+  .de-offline-banner,
+  .de-offline-text,
+  .de-offline-text strong,
+  .de-legacy-notice,
+  .de-safety-callout,
+  .de-secret-once-box {
+    color: #161616;
+  }
 }

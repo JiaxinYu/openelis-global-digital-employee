@@ -1,0 +1,291 @@
+{
+ "_comment": "Default unit table (v1.5.1) for GUARD_UNIT_TABLE. `ids` = how the signed lab_units may spell a unit: OE test_section id (string) or alias. Same content as units.DEFAULT_TABLE (a test keeps them equal). Replace/extend per site.",
+ "units": {
+  "biochemistry": {
+   "ids": [
+    "56",
+    "u1"
+   ],
+   "names": [
+    "biochemistry",
+    "biochimie",
+    "biochem",
+    "clinical chemistry",
+    "chemistry",
+    "生化",
+    "生化科",
+    "生化組",
+    "生化室",
+    "生化部",
+    "生化學",
+    "生化那",
+    "生物化學",
+    "臨床化學",
+    "化學科"
+   ],
+   "tests": [
+    "creatinine",
+    "creatinin",
+    "glucose",
+    "urea",
+    "bun",
+    "alt",
+    "ast",
+    "alp",
+    "ggt",
+    "ldh",
+    "bilirubin",
+    "cholesterol",
+    "triglycerides?",
+    "potassium",
+    "sodium",
+    "chloride",
+    "electrolytes?",
+    "hba1c",
+    "troponin",
+    "amylase",
+    "lipase",
+    "albumin",
+    "liver function",
+    "kidney function",
+    "renal function",
+    "lft",
+    "肌酸酐",
+    "肌酐",
+    "血糖",
+    "肝功能",
+    "腎功能",
+    "電解質",
+    "血鉀",
+    "血鈉",
+    "膽固醇",
+    "三酸甘油脂",
+    "膽紅素",
+    "澱粉酶",
+    "脂肪酶",
+    "肌鈣蛋白",
+    "糖化血色素",
+    "尿素氮"
+   ]
+  },
+  "hematology": {
+   "ids": [
+    "36",
+    "u2"
+   ],
+   "names": [
+    "hematology",
+    "haematology",
+    "hématologie",
+    "hematologie",
+    "heme",
+    "血液科",
+    "血液組",
+    "血液室",
+    "血液部",
+    "血液學",
+    "血液那",
+    "血液的那",
+    "做血液",
+    "驗血科",
+    "驗血組",
+    "驗血那",
+    "驗血室"
+   ],
+   "tests": [
+    "cbc",
+    "complete blood count",
+    "blood count",
+    "hemoglobin",
+    "haemoglobin",
+    "hgb",
+    "hematocrit",
+    "hct",
+    "platelets?",
+    "wbc",
+    "rbc",
+    "white cells?",
+    "inr",
+    "pt/inr",
+    "aptt",
+    "ptt",
+    "d-dimer",
+    "esr",
+    "blood smear",
+    "coagulation",
+    "全血球",
+    "血球計數",
+    "血紅素",
+    "血紅蛋白",
+    "血小板",
+    "白血球",
+    "紅血球",
+    "凝血",
+    "血球",
+    "血液常規"
+   ]
+  },
+  "microbiology": {
+   "ids": [
+    "186"
+   ],
+   "names": [
+    "microbiology",
+    "microbiologie",
+    "micro lab",
+    "微生物科",
+    "微生物組",
+    "微生物室",
+    "微生物部",
+    "微生物學",
+    "微生物",
+    "細菌室",
+    "細菌科"
+   ],
+   "tests": [
+    "culture",
+    "cultures",
+    "blood culture",
+    "mrsa",
+    "vre",
+    "gram stain",
+    "antibiogram",
+    "susceptibility",
+    "sputum",
+    "培養",
+    "革蘭",
+    "抗生素敏感",
+    "藥敏",
+    "痰液"
+   ]
+  },
+  "serology": {
+   "ids": [
+    "97",
+    "117",
+    "59"
+   ],
+   "names": [
+    "serology",
+    "sérologie",
+    "serologie",
+    "immunology",
+    "immunoserology",
+    "血清科",
+    "血清組",
+    "血清室",
+    "血清學",
+    "免疫科",
+    "免疫組",
+    "免疫室",
+    "免疫學"
+   ],
+   "tests": [
+    "hbsag",
+    "hepatitis",
+    "hiv",
+    "syphilis",
+    "anti-hcv",
+    "hcv",
+    "rpr",
+    "肝炎",
+    "愛滋",
+    "梅毒",
+    "b肝",
+    "c肝"
+   ]
+  },
+  "molecular": {
+   "ids": [
+    "136"
+   ],
+   "names": [
+    "molecular diagnostics",
+    "molecular biology",
+    "molecular",
+    "分子診斷",
+    "分子診斷科",
+    "分子科",
+    "分子組",
+    "分子室"
+   ],
+   "tests": [
+    "pcr",
+    "covid",
+    "sars-cov-2",
+    "genotyping",
+    "核酸檢測",
+    "核酸"
+   ]
+  },
+  "urinalysis": {
+   "names": [
+    "urinalysis",
+    "urine lab",
+    "尿液科",
+    "尿液組",
+    "尿液室",
+    "尿液部",
+    "尿液學",
+    "尿檢科",
+    "尿檢組"
+   ],
+   "tests": [
+    "urine protein",
+    "urine sediment",
+    "urine routine",
+    "尿蛋白",
+    "尿沉渣",
+    "尿液常規",
+    "尿常規"
+   ]
+  },
+  "bloodbank": {
+   "names": [
+    "blood bank",
+    "transfusion service",
+    "transfusion medicine",
+    "血庫"
+   ],
+   "tests": [
+    "crossmatch",
+    "cross-match",
+    "abo",
+    "blood group",
+    "blood type",
+    "transfusion",
+    "交叉試驗",
+    "交叉配血",
+    "血型",
+    "輸血"
+   ]
+  },
+  "pathology": {
+   "ids": [
+    "163",
+    "164",
+    "165"
+   ],
+   "names": [
+    "pathology",
+    "histology",
+    "cytology",
+    "病理科",
+    "病理組",
+    "病理室",
+    "病理部",
+    "病理學",
+    "細胞科",
+    "細胞室",
+    "組織科",
+    "組織室"
+   ],
+   "tests": [
+    "biopsy",
+    "pap smear",
+    "切片",
+    "抹片"
+   ]
+  }
+ }
+}

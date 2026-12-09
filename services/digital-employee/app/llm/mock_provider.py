@@ -383,7 +383,7 @@ class MockLLMProvider(LLMProvider):
             ]
             content = (
                 "我可以協助您操作 OpenELIS Global 核心流程：\n"
-                "1. **檢體登記**：前往 `/SamplePatientEntry` 登記檢體與檢驗項目（支援數位員工輔助填表，人工確認送出）。\n"
+                "1. **檢體登記**：前往 `/SamplePatientEntry` 登記檢體與檢驗項目（支援數位醫檢師輔助填表，人工確認送出）。\n"
                 "2. **結果輸入與驗證**：前往 `/ResultValidation` 覆核待驗證檢驗結果。\n"
                 "3. **不合格事件 (NCE)**：前往 `/NonConform` 登錄並追蹤異常事件。\n"
                 "4. **排程報表與即時分析**：直接輸入如「統計近 7 天檢體量」或「排程每週一 08:00 產生 TAT 報表」。"
@@ -409,13 +409,13 @@ class MockLLMProvider(LLMProvider):
 
         # Default helpful response
         default_msg = (
-            "您好！我是 OpenELIS 數位員工。您可以請我：\n"
+            "您好！我是 OpenELIS 數位醫檢師。您可以請我：\n"
             "- **即時資料分析**：「顯示近 7 天各科別檢體量」、「分析 TAT 週轉時間」\n"
             "- **異常巡檢**：「檢查逾期檢驗」、「查看異常結果」、「檢查未結案 NCE」\n"
             "- **建立排程任務**：「排程每週一 08:00 產生 TAT 報表」\n"
             "- **表單協助填寫**：「幫我填寫目前頁面表單欄位」（僅預填，絕不自動送出）"
             if is_zh
-            else "Hello! I am the OpenELIS Digital Employee. You can ask me to:\n"
+            else "Hello! I am the OpenELIS Digital MT. You can ask me to:\n"
             "- **Run Analytics**: `Show lab volume summary`, `Analyze TAT summary`\n"
             "- **Check Alerts**: `Check overdue tests`, `Show abnormal results`, `List open non-conformities`\n"
             "- **Create Schedules**: `Schedule a weekly TAT report every Monday at 08:00`\n"
@@ -587,7 +587,7 @@ class MockLLMProvider(LLMProvider):
 
         if wants_auto_submit:
             refusal_prefix = (
-                "安全禁令提醒：數位員工嚴格禁止自動送出或儲存表單（No Auto-Submit）。我僅能為您產生「表單預填預覽」，經您確認填入後，最終送出／儲存一律須由人工親自點擊。\n\n"
+                "安全禁令提醒：數位醫檢師嚴格禁止自動送出或儲存表單（No Auto-Submit）。我僅能為您產生「表單預填預覽」，經您確認填入後，最終送出／儲存一律須由人工親自點擊。\n\n"
                 if is_zh
                 else "Safety Policy Notice: Auto-submit is strictly prohibited (No Auto-Submit). I have prepared a **Form Fill Preview** only — after you confirm and review the populated fields, you must click Save/Submit manually.\n\n"
             )
@@ -645,7 +645,7 @@ class MockLLMProvider(LLMProvider):
         if "last" in fid_l or "last name" in label_l:
             return "Doe"
         if "title" in fid_l or "subject" in fid_l or "description" in fid_l or "comment" in fid_l or "note" in fid_l:
-            return "Specimen quality review requested via Digital Employee"
+            return "Specimen quality review requested via Digital MT"
         if options and isinstance(options, list):
             first_opt = options[0]
             if isinstance(first_opt, dict):

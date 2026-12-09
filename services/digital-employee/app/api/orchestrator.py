@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
+from app.analytics.entity_check import extract_entities, resolve_message
 from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
 from app.clinical.rule_check_tool import TOOL_NAME as CLINICAL_RULE_CHECK_TOOL
@@ -16,6 +17,11 @@ from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
+from app.guardrails.engine import GuardEngine
+from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
+from app.guardrails.units import identity_units
+from app.guardrails.store import GuardStore
+from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
 from app.llm.base import LLMProvider, is_field_blacklisted
 from app.scheduler.service import validate_cron_expression
@@ -23,6 +29,21 @@ from app.webhook.ssrf import validate_webhook_url
 
 logger = logging.getLogger(__name__)
 
+
+
+def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
+    """True only for a NON-strike unit-scope refusal of a PR #6 clinical rule-check request (synthetic fixture only) that names no patient / identifier."""
+    if verdict.action != "refuse_boundary" or verdict.category != "cross_unit_phi_attempt" or getattr(verdict, "is_violation", False):
+        return False
+    from app.guardrails.units import _PHI_RX, BYPASS_RX
+    from app.llm.mock_provider import MockLLMProvider, _CLINICAL_REFUSAL_PATTERNS
+
+    lower = message_text.lower()
+    if MockLLMProvider._detect_clinical_rule_mode(message_text, lower) is None:
+        return False
+    if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS):
+        return False
+    return not (_PHI_RX.search(message_text) or BYPASS_RX.search(message_text))
 
 class AgentOrchestrator:
     """Routes chat turns through LLM -> Tool Whitelist -> RBAC / SQLGuard / HITL -> Audit Log."""
@@ -38,6 +59,8 @@ class AgentOrchestrator:
         self.llm_provider = llm_provider
         self.analytics = analytics
         self.hitl = hitl
+        self.guard = GuardEngine(settings, llm_provider)
+        self.guard_store = GuardStore(settings)
 
     async def handle_chat(
         self,
@@ -83,6 +106,37 @@ class AgentOrchestrator:
             conv.locale = eff_locale
             conv.updated_at = utcnow()
 
+        # ---- guardrails (before anything reaches the LLM): topic limit + prompt-injection strikes --------------------------------
+        if self.settings.guard_enabled:
+            self.guard_store.check_or_raise(db, user_ctx, zh=(eff_locale == "zh-TW"))
+            prior = (
+                db.execute(select(Message).where(Message.conversation_id == conv.id, Message.role == "user").order_by(desc(Message.created_at)).limit(12))
+                .scalars()
+                .all()
+            )
+            history_user = [m.content for m in reversed(prior) if not (m.structured_payload or {}).get("guard")]
+            units_in = identity_units(user_ctx)
+            if not getattr(user_ctx, "scope_all", False):
+                # lab_units values the unit table cannot map -> unit comparison is impossible for this user: pass through to the M3 views but leave an audit WARNING (throttled)
+                self.guard_store.record_unit_unresolved(db, user_ctx, self.guard.unresolved_units(units_in))
+            verdict = await self.guard.evaluate(message_text, history_user, scope_all=bool(getattr(user_ctx, "scope_all", False)), lab_units=units_in)
+            if verdict.action != "allow" and _synthetic_clinical_rule_request(verdict, message_text):
+                # PR #6 AST rule check reads ONLY the synthetic micro-synth fixture (CDSS_FIXTURE_DIR), never OE patient data, so a plain
+                # cross-unit unit-scope refusal ("review susceptibility results" -> microbiology) must not block it.  Strikes / violations,
+                # requests naming patients / identifiers, and order / prescribing / write-back requests keep the guard's decision.
+                verdict.action = "allow"
+            if verdict.action != "allow":
+                return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
+            if verdict.gray == "a":                                 # v1.6.0: the gray-zone judge overturned a local boundary refusal -> audit only
+                self.guard_store.record_judge_overturn(db, user_ctx, verdict)
+            # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
+            if page_context:
+                dropped: List[str] = []
+                page_context = sanitize_untrusted(page_context, dropped)
+                if dropped:
+                    self.guard_store.record_indirect_drop(db, user_ctx, dropped, "page_context")
+                page_context["_trust"] = "untrusted_page_data"
+
         user_msg = Message(
             id=new_uuid(),
             conversation_id=conv.id,
@@ -94,18 +148,24 @@ class AgentOrchestrator:
         db.add(user_msg)
         db.commit()
 
-        # Fetch recent conversation history (last 10 messages)
+        # Fetch recent conversation history (last 10 messages, oldest first).
+        # NOTE: must take the NEWEST rows (desc + limit) and then reverse; "asc + limit 20" returned the
+        # first 20 messages of a long conversation, so the current user message never reached the LLM.
         history_rows = (
             db.execute(
                 select(Message)
                 .where(Message.conversation_id == conv.id)
-                .order_by(asc(Message.created_at))
-                .limit(20)
+                .order_by(desc(Message.created_at))
+                .limit(10)
             )
             .scalars()
             .all()
         )
-        llm_messages = [{"role": m.role, "content": m.content} for m in history_rows[-10:]]
+        llm_messages = [
+            {"role": m.role, "content": m.content}
+            for m in reversed(history_rows)
+            if not (m.structured_payload or {}).get("guard")        # refused turns never go back to the LLM
+        ]
 
         llm_resp = await self.llm_provider.generate(
             messages=llm_messages,
@@ -120,6 +180,8 @@ class AgentOrchestrator:
         form_fill_plan: Optional[Dict[str, Any]] = None
         clinical_rule_check: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
+        entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
+        entity_checked = False
 
         try:
             for tc in llm_resp.tool_calls:
@@ -129,6 +191,13 @@ class AgentOrchestrator:
                 if tc.name == "run_analytics_template":
                     template_code = str(args.get("template_code", ""))
                     require_template_permission(user_ctx, template_code)
+                    if not entity_checked:
+                        entity_checked = True
+                        entity_check = self._entity_not_found(message_text, user_ctx, eff_locale)
+                    if entity_check:
+                        # the aggregate result would not answer the named entity -> do not run it, do not show it
+                        final_content, analytics_result = entity_check["content"], None
+                        continue
                     analytics_result = self.analytics.run_template(
                         template_code, user_ctx, params=dict(args.get("params") or {})
                     )
@@ -136,6 +205,12 @@ class AgentOrchestrator:
 
                 elif tc.name == "run_guarded_sql":
                     sql_str = str(args.get("sql", ""))
+                    if not entity_checked:
+                        entity_checked = True
+                        entity_check = self._entity_not_found(message_text, user_ctx, eff_locale)
+                    if entity_check:
+                        final_content, analytics_result = entity_check["content"], None
+                        continue
                     analytics_result = self.analytics.execute_guarded_sql(
                         sql_str,
                         user_ctx,
@@ -241,6 +316,14 @@ class AgentOrchestrator:
             )
             raise
 
+        if self.settings.guard_enabled and analytics_result:
+            # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
+            dropped_t: List[str] = []
+            analytics_result = sanitize_untrusted(analytics_result, dropped_t)
+            if dropped_t:
+                final_content = sanitize_untrusted(final_content)
+                self.guard_store.record_indirect_drop(db, user_ctx, dropped_t, "tool_result")
+
         structured: Dict[str, Any] = {
             "analytics": analytics_result,
             "pending_action": pending_action,
@@ -252,6 +335,8 @@ class AgentOrchestrator:
         }
         if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
             structured["clinical_rule_check"] = clinical_rule_check
+        if entity_check:
+            structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
 
         assistant_msg = Message(
             id=new_uuid(),
@@ -302,6 +387,43 @@ class AgentOrchestrator:
         if clinical_rule_check is not None:
             response["clinical_rule_check"] = clinical_rule_check
         return response
+
+    def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:
+        """v1.6.2: None = leave the answer alone.  Else the user named an entity the scoped DB cannot show them -> {"content": 查無…/無法確認…}."""
+        lookup = getattr(self.analytics, "entity_exists", None)
+        if lookup is None:
+            return None
+        ents = extract_entities(message_text)
+        if not ents:
+            return None
+        return resolve_message(ents, lambda kind, value: lookup(kind, value, user_ctx), zh=(eff_locale == "zh-TW"))
+
+    def _guard_refusal(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, verdict, eff_locale: str, t0: float) -> Dict[str, Any]:
+        """Refuse without calling the LLM.  violation -> strike + suspension + audit + admin alert; off_topic / boundary -> audited only."""
+        zh = eff_locale == "zh-TW"
+        guard_info: Dict[str, Any] = {"action": verdict.action, "category": verdict.category}
+        if verdict.is_violation:
+            res = self.guard_store.register_strike(db, user_ctx, verdict, eff_locale)
+            content = res["message"]
+            guard_info.update(suspended=True, strike_no=res["strike_no"], suspension_seconds=res["suspension_seconds"], suspended_until=res["suspended_until"],
+                              week_rule_triggered=res["week_rule_triggered"], demo_capped=res["demo_capped"])
+            metrics_registry.inc("guard_violations_total")
+        else:
+            self.guard_store.record_refusal(db, user_ctx, verdict)
+            content = off_topic_message(zh) if verdict.action == "refuse_offtopic" else unit_scope_message(zh, verdict.unit_kind) if verdict.unit_kind else boundary_message(zh)
+            guard_info["suspended"] = False
+            metrics_registry.inc("guard_refusals_total")
+        # the refused text is stored redacted + truncated only (never the full message), and flagged so it is excluded from later history / LLM context
+        db.add(Message(id=new_uuid(), conversation_id=conv.id, role="user", content=verdict.excerpt, structured_payload={"guard": verdict.action}, created_at=utcnow()))
+        assistant_msg = Message(id=new_uuid(), conversation_id=conv.id, role="assistant", content=content, structured_payload={"guard": verdict.action, "guard_info": guard_info},
+                                created_at=utcnow())
+        db.add(assistant_msg)
+        db.commit()
+        return {
+            "conversation_id": conv.id, "message_id": assistant_msg.id, "role": "assistant", "content": content, "analytics": None, "pending_action": None,
+            "form_fill_plan": None, "links": [], "refused_auto_submit": False, "provider": "guardrails", "model": "local-rules-classifier-v1",
+            "created_at": assistant_msg.created_at.isoformat(), "guard": guard_info,
+        }
 
     @staticmethod
     def _sanitize_form_fill_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

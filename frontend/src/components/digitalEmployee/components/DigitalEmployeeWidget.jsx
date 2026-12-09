@@ -14,7 +14,6 @@ import {
 import {
   Activity,
   Add,
-  Bot,
   Chat,
   Close,
   Download,
@@ -37,7 +36,9 @@ import digitalEmployeeClient from "../api/digitalEmployeeClient";
 import { useDigitalEmployee } from "./DigitalEmployeeContext";
 import SafeMarkdown from "./SafeMarkdown";
 import ChartRenderer from "./ChartRenderer";
+import DigitalEmployeeAvatar from "./DigitalEmployeeAvatar";
 import HitlActionCard from "./HitlActionCard";
+import WeeklyRatingCard from "./WeeklyRatingCard";
 import "../digitalEmployee.scss";
 
 const DEFAULT_TEMPLATES = [
@@ -134,6 +135,10 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     retryConnection,
     messages,
     isSending,
+    guardLockedUntil,
+    ratingDue,
+    submitRating,
+    skipRating,
     sendMessage,
     startNewChat,
     pageContext,
@@ -506,7 +511,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           <header className="de-panel-header">
             <div className="de-header-brand">
               <div className="de-header-icon">
-                <Bot size={20} />
+                <DigitalEmployeeAvatar testId="de-header-avatar" />
               </div>
               <div className="de-header-titles">
                 <div className="de-header-title-row">
@@ -522,9 +527,6 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                     }
                   />
                 </div>
-                <span className="de-header-subtitle">
-                  {t("digitalEmployee.subtitle")} · {privacyLabel}
-                </span>
               </div>
             </div>
 
@@ -687,6 +689,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
               </div>
 
               <div className="de-chat-messages" data-testid="de-chat-messages">
+                {ratingDue && !guardLockedUntil && (
+                  <WeeklyRatingCard
+                    t={t}
+                    onSubmit={submitRating}
+                    onSkip={skipRating}
+                  />
+                )}
                 {messages.length === 0 ? (
                   <div className="de-chat-welcome">
                     <h4>{t("digitalEmployee.chat.welcomeTitle")}</h4>
@@ -801,6 +810,17 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                 <div ref={messagesEndRef} />
               </div>
 
+              {guardLockedUntil && (
+                <div
+                  className="de-guard-lock"
+                  role="alert"
+                  data-testid="de-guard-lock"
+                >
+                  {t("digitalEmployee.guard.locked", {
+                    time: new Date(guardLockedUntil).toLocaleString(),
+                  })}
+                </div>
+              )}
               <form className="de-chat-composer" onSubmit={handleChatSubmit}>
                 <textarea
                   className="de-chat-input"
@@ -808,8 +828,12 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={handleChatKeyDown}
-                  placeholder={t("digitalEmployee.chat.placeholder")}
-                  disabled={isSending}
+                  placeholder={
+                    guardLockedUntil
+                      ? t("digitalEmployee.guard.lockedPlaceholder")
+                      : t("digitalEmployee.chat.placeholder")
+                  }
+                  disabled={isSending || Boolean(guardLockedUntil)}
                   data-testid="de-chat-input"
                 />
                 <Button
@@ -817,7 +841,9 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   size="md"
                   type="submit"
                   renderIcon={Send}
-                  disabled={isSending || !chatInput.trim()}
+                  disabled={
+                    isSending || Boolean(guardLockedUntil) || !chatInput.trim()
+                  }
                   className="de-chat-send-btn"
                   data-testid="de-chat-send"
                 >
@@ -1455,7 +1481,11 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         aria-expanded={isOpen}
         data-testid="de-launcher-btn"
       >
-        {isOpen ? <Close size={22} /> : <Bot size={24} />}
+        {isOpen ? (
+          <Close size={22} />
+        ) : (
+          <DigitalEmployeeAvatar testId="de-launcher-avatar" />
+        )}
         {unreadCount > 0 && (
           <span className="de-unread-badge" data-testid="de-unread-badge">
             {unreadCount > 99 ? "99+" : unreadCount}

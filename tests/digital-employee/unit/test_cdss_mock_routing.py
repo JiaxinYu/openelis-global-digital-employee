@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -22,10 +23,30 @@ def tools(prompt, locale="en"):
     return route(prompt, locale)["tools"]
 
 
+# main (rename 2cd0a6b, 數位員工→數位醫檢師 / Digital Employee→Digital MT) changed only the mock's reply *text*.
+# The R0 golden stores a content hash, so the comparison undoes exactly that rename on the reply text before hashing.
+_RENAME_BACK = (("數位醫檢師", "數位員工"), ("Digital MT", "Digital Employee"))
+
+
+def _route_undo_rename(prompt, locale):
+    prov = MockLLMProvider()
+    r = asyncio.run(prov.generate(messages=[{"role": "user", "content": prompt}], locale=locale,
+                                  page_context=None, allowed_templates=ALL6))
+    content = r.content
+    for new_name, old_name in _RENAME_BACK:
+        content = content.replace(new_name, old_name)
+    return {
+        "tools": [{"name": t.name, "args": t.arguments} for t in r.tool_calls],
+        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "refused_auto_submit": r.refused_auto_submit,
+        "links": r.links,
+    }
+
+
 def test_existing_prompt_routing_identical_to_r0_golden():
     gold = json.loads(golden.GOLDEN_PATH.read_text(encoding="utf-8"))
     assert len(gold["prompts"]) > 1000 and len(gold["routes"]) == 2 * len(gold["prompts"])
-    diffs = [k for k, v in gold["routes"].items() if golden.route(*reversed(k.split("|", 1))) != v]
+    diffs = [k for k, v in gold["routes"].items() if _route_undo_rename(*reversed(k.split("|", 1))) != v]
     assert diffs == [], diffs[:5]
 
 

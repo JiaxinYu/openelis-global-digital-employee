@@ -1,4 +1,5 @@
 import config from "../../../config.json";
+import { isSseDisabled, MAX_SSE_FAILURES } from "../realtimeConfig";
 
 const BRIDGE_SUBPATH = "/rest/digital-employee";
 
@@ -20,6 +21,7 @@ export class DigitalEmployeeApiError extends Error {
     localizedMessage = "",
     requestId = "",
     isOffline = false,
+    details = null,
   }) {
     super(message);
     this.name = "DigitalEmployeeApiError";
@@ -28,6 +30,9 @@ export class DigitalEmployeeApiError extends Error {
     this.localizedMessage = localizedMessage || message;
     this.requestId = requestId;
     this.isOffline = isOffline;
+    this.details = details;
+    // AI guardrails: account suspended for prompt abuse (DE api / bridge: error.details, access gateway: top-level suspended_until)
+    this.suspendedUntil = (details && details.suspended_until) || "";
   }
 }
 
@@ -75,8 +80,8 @@ async function requestJson(
     throw new DigitalEmployeeApiError({
       status: 0,
       code: "AGENT_UNAVAILABLE",
-      message: "Digital Employee service is currently unreachable.",
-      localizedMessage: "數位員工服務目前無法連線。",
+      message: "Digital MT service is currently unreachable.",
+      localizedMessage: "數位醫檢師服務目前無法連線。",
       isOffline: true,
     });
   }
@@ -104,6 +109,16 @@ async function requestJson(
   }
 
   if (!response.ok) {
+    // the access gateway answers a suspended account with {"error":"forbidden","reason":"guard_suspended","suspended_until":...,"detail":...}
+    if (parsed && parsed.reason === "guard_suspended") {
+      throw new DigitalEmployeeApiError({
+        status: response.status,
+        code: "GUARD_SUSPENDED",
+        message: parsed.detail || parsed.message || "Account suspended",
+        localizedMessage: "",
+        details: { suspended_until: parsed.suspended_until || "" },
+      });
+    }
     const errObj = parsed && parsed.error ? parsed.error : {};
     const code =
       errObj.code ||
@@ -127,6 +142,7 @@ async function requestJson(
       requestId:
         errObj.request_id || response.headers.get("X-Request-Id") || "",
       isOffline,
+      details: errObj.details || null,
     });
   }
 
@@ -136,6 +152,23 @@ async function requestJson(
 export const digitalEmployeeClient = {
   checkHealth(locale = "en", signal) {
     return requestJson("/health", { method: "GET", locale, signal });
+  },
+
+  // Weekly rating: the SERVER decides (ISO week, Asia/Taipei); the widget only renders what it is told
+  getRatingStatus(locale = "en", signal) {
+    return requestJson("/rating/status", { method: "GET", locale, signal });
+  },
+
+  submitRating({ stars, comment }, locale = "en") {
+    return requestJson("/rating/submit", {
+      method: "POST",
+      locale,
+      body: { stars, comment: comment || null },
+    });
+  },
+
+  skipRating(locale = "en") {
+    return requestJson("/rating/skip", { method: "POST", locale, body: {} });
   },
 
   getContext(locale = "en", signal) {
@@ -330,6 +363,8 @@ export const digitalEmployeeClient = {
     let pollTimer = null;
     let reconnectTimer = null;
     let reconnectAttempts = 0;
+    let everConnected = false;
+    let sseFailures = 0;
 
     const startPolling = () => {
       if (pollTimer || closed) return;
@@ -377,6 +412,8 @@ export const digitalEmployeeClient = {
 
         eventSource.addEventListener("connected", () => {
           reconnectAttempts = 0;
+          everConnected = true;
+          sseFailures = 0;
           stopPolling();
           onConnectionModeChange?.("sse");
         });
@@ -396,6 +433,9 @@ export const digitalEmployeeClient = {
             eventSource = null;
           }
           startPolling();
+          sseFailures += 1;
+          // 通道不支援串流（例如公開網址回 204/504）時，不要無止盡重連：連續失敗且從未連上就只用輪詢
+          if (!everConnected && sseFailures >= MAX_SSE_FAILURES) return;
           scheduleReconnect();
         };
       } catch {
@@ -404,7 +444,11 @@ export const digitalEmployeeClient = {
       }
     };
 
-    connectSse();
+    if (isSseDisabled()) {
+      startPolling();
+    } else {
+      connectSse();
+    }
 
     return () => {
       closed = true;

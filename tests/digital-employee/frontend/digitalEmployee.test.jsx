@@ -393,6 +393,18 @@ describe("i18n messages (en & zh-TW)", () => {
     expect(localStorage.getItem(DE_LOCALE_STORAGE_KEY)).toBe("zh-TW");
     expect(getStoredLocale()).toBe("zh-TW");
   });
+
+  it("user-visible strings use the new assistant names (Digital MT / 數位醫檢師), never the old ones", () => {
+    expect(getMessage("en", "digitalEmployee.title")).toBe("Digital MT");
+    expect(getMessage("zh-TW", "digitalEmployee.title")).toBe("數位醫檢師");
+    expect(getMessage("en", "digitalEmployee.launcher.ariaLabel")).toBe("Open Digital MT");
+    expect(getMessage("en", "digitalEmployee.offline.title")).toBe("Digital MT service is offline");
+    for (const loc of ["en", "zh-TW"]) {
+      for (const v of Object.values(DIGITAL_EMPLOYEE_MESSAGES[loc])) {
+        expect(v).not.toMatch(/Digital Employee|數位員工/);
+      }
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -462,7 +474,7 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     // Open panel -> default English, zero raw keys
     fireEvent.click(launcher);
     const panel = screen.getByTestId("de-panel");
-    expect(panel.textContent).toContain("Digital Employee");
+    expect(panel.textContent).toContain("Digital MT");
     expect(panel.textContent).not.toMatch(/digitalEmployee\./);
 
     // Wide toggle (TC-UI-004)
@@ -472,7 +484,7 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
 
     // Language toggle to zh-TW (TC-UI-003)
     fireEvent.click(screen.getByTestId("de-lang-toggle"));
-    expect(panel.textContent).toContain("數位員工");
+    expect(panel.textContent).toContain("數位醫檢師");
     expect(panel.textContent).toContain("排程任務");
 
     // Switch to Alerts tab and mark 1 read -> unread badge becomes 1 (TC-UI-006)
@@ -490,6 +502,27 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     // Collapse back to FAB
     fireEvent.click(screen.getByTestId("de-close-btn"));
     expect(screen.queryByTestId("de-panel")).toBeNull();
+  });
+
+  it("assistant name: en shows Digital MT / zh-TW shows 數位醫檢師 in title, aria-labels and welcome text", async () => {
+    mountWidget();
+    const launcher = await screen.findByTestId("de-launcher-btn");
+    expect(launcher.getAttribute("aria-label")).toBe("Open Digital MT");
+    fireEvent.click(launcher);
+    const panel = screen.getByTestId("de-panel");
+    expect(panel.getAttribute("aria-label")).toBe("Digital MT");
+    expect(panel.querySelector(".de-header-title").textContent).toBe("Digital MT");
+    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("Close Digital MT");
+    expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
+
+    fireEvent.click(screen.getByTestId("de-lang-toggle"));
+    expect(panel.getAttribute("aria-label")).toBe("數位醫檢師");
+    expect(panel.querySelector(".de-header-title").textContent).toBe("數位醫檢師");
+    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("收合數位醫檢師助理");
+    expect(panel.textContent).toContain("今天需要數位醫檢師協助什麼？");
+    expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
+    fireEvent.click(screen.getByTestId("de-close-btn"));
+    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("開啟數位醫檢師助理");
   });
 
   it("TC-UI-008: shows legacy JSP banner when mounted on .do route", async () => {

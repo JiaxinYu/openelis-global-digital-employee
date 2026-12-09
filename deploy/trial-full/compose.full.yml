@@ -1,0 +1,203 @@
+# oe-full：完整 OpenELIS Global（官方映像，tag = repo 基底 develop@51fdb49a）＋數位員工
+#  - 前端：官方 frontend 映像（nginx），但以本機由 worktree 原始碼 build 的 fe-dist 覆蓋（含 DigitalEmployeeWidget，App.jsx 既有整合）
+#  - Java 後端：官方映像（不含 repo 的 DigitalEmployeeBridgeController）→ 以 de-bridge sidecar 取代同一路徑
+#    /api/OpenELIS-Global/rest/digital-employee/**：用瀏覽器的 OE session 問 /session 取得「目前登入使用者」與角色，HMAC 簽章後轉給 API
+#  - 設定檔直接用 repo 內的 volume/、scripts/certs/（相對路徑 ../../…）；本地機密放 secrets/、.env（gitignored）
+#  - 網段 172.20.9.0/24（舊站 oe-trial 佔用 172.20.1.0/24）；只開 loopback 埠：proxy 127.0.0.1:18443、DB 127.0.0.1:15434
+name: oe-full
+services:
+  certs:
+    # 官方 certgen:main 不會產生 install/encryption.key（webapp@51fdb49a 需要）→ 改用 webapp 映像（有 openssl/keytool）執行 repo 的 scripts/certs/ensure-install-keys.sh
+    image: itechuw/openelis-global-2:${OE_TAG}
+    pull_policy: never
+    restart: "no"
+    user: "0:0"
+    entrypoint: [ "/bin/sh", "/ensure-install-keys.sh" ]
+    environment:
+      - KEYSTORE_PW=kspass
+      - TRUSTSTORE_PW=tspass
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+      - keys-vol:/etc/ssl/private/
+      - certs-vol:/etc/ssl/certs/
+      - ../../scripts/certs/ensure-install-keys.sh:/ensure-install-keys.sh:ro
+
+  db.openelis.org:
+    image: itechuw/openelis-global-2-database:${OE_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    env_file: [ ../../volume/database/database.env ]
+    environment:
+      - DB_PASSWORD=clinlims
+      - DB_SUPERUSER_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required (see .env.example)}
+    ports: [ "127.0.0.1:15434:5432" ]
+    volumes: [ db-data:/var/lib/postgresql/data ]
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "127.0.0.1", "-q", "-d", "clinlims", "-U", "clinlims" ]
+      timeout: 45s
+      interval: 10s
+      retries: 10
+
+  oe.openelis.org:
+    image: itechuw/openelis-global-2:${OE_TAG}
+    pull_policy: never
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+      certs: { condition: service_completed_successfully }
+    restart: unless-stopped
+    networks:
+      default: { ipv4_address: 172.20.9.121 }
+    environment:
+      - TZ=Asia/Taipei
+      - OE_DB_PASSWORD=clinlims
+      - SSL_KEYSTORE_PASSWORD=kspass
+      - SSL_TRUSTSTORE_PASSWORD=tspass
+      - SPRING_LIQUIBASE_CONTEXTS=test
+      - ORG_OPENELISGLOBAL_UAT_SCENARIOS_ENABLED=false
+      - CATALINA_OPTS=-Ddatasource.url=jdbc:postgresql://db.openelis.org:5432/clinlims -Ddatasource.username=clinlims -Doe.ssl.truststorepath=/etc/openelis-global/truststore -Doe.ssl.keystorepath=/etc/openelis-global/keystore
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+      - reporting-data:/var/lib/openelis-global/reporting
+      - ../../volume/analyzer/analyzer-test-map.csv:/var/lib/openelis-global/analyzer/analyzer-test-map.csv
+      - ../../volume/menu/menu_config.json:/var/lib/openelis-global/menu/menu_config.json
+      - ../../volume/modules:/var/lib/openelis-global/modules:ro
+    secrets: [ initial-admin-password, common.properties ]
+
+  fhir.openelis.org:
+    image: itechuw/openelis-global-2-fhir:${OE_TAG}
+    pull_policy: never
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+      certs: { condition: service_completed_successfully }
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Taipei
+      JAVA_OPTS: "-Djavax.net.ssl.trustStore=/etc/openelis-global/truststore -Djavax.net.ssl.trustStoreType=pkcs12 -Djavax.net.ssl.keyStore=/etc/openelis-global/keystore -Djavax.net.ssl.keyStoreType=pkcs12"
+      CATALINA_OPTS: "-Dhapi.ssl.truststorepath=/etc/openelis-global/truststore -Dhapi.ssl.keystorepath=/etc/openelis-global/keystore"
+      FHIR_DATASOURCE_URL: "jdbc:postgresql://db.openelis.org:5432/clinlims?currentSchema=clinlims"
+      FHIR_DATASOURCE_USERNAME: "clinlims"
+      SSL_KEYSTORE_PASSWORD: kspass
+      SSL_TRUSTSTORE_PASSWORD: tspass
+      FHIR_DATASOURCE_PASSWORD: clinlims
+      FHIR_SERVER_ADRESS: "http://fhir.openelis.org:8080/fhir/"
+    volumes:
+      - key_trust-store-volume:/etc/openelis-global
+
+  frontend.openelis.org:
+    image: itechuw/openelis-global-2-frontend:${OE_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    volumes:
+      - ./fe-dist:/usr/share/nginx/html:ro
+
+  proxy:
+    image: itechuw/openelis-global-2-proxy:${OE_TAG}
+    pull_policy: never
+    ports: [ "127.0.0.1:18443:443" ]
+    environment: [ OE_HTTPS_PORT=443 ]
+    command: [ "/bin/sh", "-c", "envsubst '$$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'" ]
+    volumes:
+      - certs-vol:/etc/nginx/certs/
+      - keys-vol:/etc/nginx/keys/
+      - ./nginx-full.conf:/etc/nginx/nginx.conf.template:ro
+    restart: unless-stopped
+    depends_on:
+      certs: { condition: service_completed_successfully }
+
+  digital-employee-migrate:
+    image: openelis-global-digital-employee-digital-employee-migrate:latest
+    pull_policy: never
+    restart: "no"
+    depends_on:
+      db.openelis.org: { condition: service_healthy }
+    command: [ "python", "-m", "app.db.migrate" ]
+    environment:
+      - ADMIN_DATABASE_URL=postgresql://admin:${ADMIN_PASSWORD}@db.openelis.org:5432/clinlims
+      - OE_AGENT_RO_PASSWORD=${OE_AGENT_RO_PASSWORD}
+      - OE_AGENT_APP_PASSWORD=${OE_AGENT_APP_PASSWORD}
+    volumes:
+      - ../../services/digital-employee/app:/app/app:ro   # 直接用 repo 的數位員工程式碼（相對路徑；不讀 .env 的 WT）
+
+  digital-employee-api:
+    image: openelis-global-digital-employee-digital-employee-api:latest
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      digital-employee-migrate: { condition: service_completed_successfully }
+    environment:
+      - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:?BRIDGE_SHARED_SECRET is required (see .env.example)}
+      - BRIDGE_MAX_SKEW_SECONDS=30
+      - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
+      - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims
+      - DEFAULT_TIMEZONE=Asia/Taipei
+      # LLM：預設 mock；改接 Azure OpenAI 見 README「LLM：Azure OpenAI」與 .env.example（試用站只有合成資料，才允許送雲端）
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - LLM_MODEL=${LLM_MODEL:-mock-v1}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY_FILE=/run/secrets/llm_api_key           # key 以檔案掛入（start.sh 準備，gitignored），不放環境變數
+      - LLM_HTTPS_PROXY=${LLM_HTTPS_PROXY:-http://172.20.9.1:3128}   # llm-egress（容器本身沒有對外網路）
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-45}
+      - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-low}
+      - AZURE_OPENAI_AUTH_HEADER=${AZURE_OPENAI_AUTH_HEADER:-api-key}
+      - AZURE_OPENAI_API=${AZURE_OPENAI_API:-responses}
+      - DEPLOYMENT_PRIVACY_MODE=dev_hybrid                   # 雲端 LLM 前一律做 PHI 去識別（synthetic data only）
+    volumes:
+      - ../../services/digital-employee/app:/app/app:ro   # 直接用 repo 的數位員工程式碼（相對路徑；不讀 .env 的 WT）
+      - ./secrets/llm_api_key:/run/secrets/llm_api_key:ro
+
+  # 數位員工 → 雲端 LLM 的出站 proxy：容器沒有對外 DNS/路由，改由 host 網路的這個服務只放行白名單主機的 CONNECT :443
+  # （TLS 由 digital-employee-api 端對端驗證，本服務看不到內容）
+  llm-egress:
+    image: openelis-global-digital-employee-digital-employee-api:latest
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: [ "python", "-u", "/egress/llm_egress_proxy.py" ]
+    healthcheck:   # 映像預設的 healthcheck 是給 API 用的；這裡改檢查 proxy 埠
+      test: [ "CMD-SHELL", "python -c \"import os,socket; h,_,p=os.environ['EGRESS_LISTEN'].rpartition(':'); socket.create_connection((h,int(p)),3)\"" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      - EGRESS_LISTEN=${LLM_EGRESS_LISTEN:-172.20.9.1:3128}
+      - EGRESS_ALLOW_HOSTS=${LLM_EGRESS_ALLOW_HOSTS:-.services.ai.azure.com,.openai.azure.com}
+    volumes:
+      - ./llm_egress_proxy.py:/egress/llm_egress_proxy.py:ro
+
+  de-bridge:
+    image: openelis-global-digital-employee-digital-employee-api:latest
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [ digital-employee-api ]
+    entrypoint: [ "python", "-u", "/bridge/de_bridge.py" ]
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8099), 3)" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:?BRIDGE_SHARED_SECRET is required (see .env.example)}
+      - OE_SESSION_URL=https://oe.openelis.org:8443/api/OpenELIS-Global/session
+      - DE_API_URL=http://digital-employee-api:8000
+      - SSE_MAX_STREAMS=${SSE_MAX_STREAMS:-20}     # SSE 長連線上限（見 README「504 / 服務離線」）
+      - SSE_READ_TIMEOUT=${SSE_READ_TIMEOUT:-60}
+      - SSE_MAX_SECONDS=${SSE_MAX_SECONDS:-300}
+    volumes:
+      - ./de_bridge.py:/bridge/de_bridge.py:ro
+
+secrets:
+  initial-admin-password: { file: ./secrets/initial-admin-password }   # 本地產生（start.sh），不進 git
+  common.properties: { file: ../../volume/properties/common.properties }
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config: [ { subnet: 172.20.9.0/24 } ]
+
+volumes:
+  db-data:
+  key_trust-store-volume:
+  certs-vol:
+  keys-vol:
+  reporting-data:

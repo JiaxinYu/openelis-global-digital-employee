@@ -1,0 +1,14 @@
+# Login audit + single active session override (stacked LAST, after compose.guardrails.yml / compose.guardrails.box.yml):
+#   mac:  docker-compose --env-file .env -f compose.mac.yml -f compose.acl.yml -f compose.m3m4.yml -f compose.guardrails.yml -f compose.loginaudit.yml
+#   box:  ... -f compose.guardrails.yml -f compose.guardrails.box.yml -f compose.loginaudit.yml
+# Flags live in .env (apply.sh adds only the keys that are missing); changing them needs only:  docker compose ... up -d --no-deps --force-recreate access-gateway   (no rollback).
+#   ACL_SINGLE_SESSION=false   -> v1.6.1 behaviour for sessions (several simultaneous sessions per account again)
+#   ACL_LOGIN_AUDIT=false      -> no login rows, audit client_ip back to the v1.6.1 value
+#   ACL_TRUSTED_PROXIES        -> proxies whose CF-Connecting-IP / X-Forwarded-For are believed (default: loopback + private ranges = nginx behind front-proxy/cloudflared)
+services:
+  access-gateway:
+    environment:
+      - ACL_SINGLE_SESSION=${ACL_SINGLE_SESSION:-true}
+      - ACL_LOGIN_AUDIT=${ACL_LOGIN_AUDIT:-true}
+      - ACL_TRUSTED_PROXIES=${ACL_TRUSTED_PROXIES:-127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      - ACL_ALERT_URL=http://digital-employee-api:8000/internal/guard/session-alert

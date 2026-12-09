@@ -41,11 +41,12 @@ def make_settings(export_dir, **over):
     return Settings(**kw)
 
 
-def make_engine(export_dir, ro_dsn=SIM_RO_DSN):
+def make_engine(export_dir, ro_dsn=SIM_RO_DSN, demo_fallback=False):
     from sqlalchemy import create_engine
     from app.analytics.exporter import ExportArtifactStore
     from app.analytics.templates import AnalyticsEngine
     st = make_settings(export_dir)
+    st.de_demo_fallback = demo_fallback   # M3: default is fail-closed; tests that check the fallback marking opt in
     eng = create_engine(ro_dsn, pool_pre_ping=True)
     return AnalyticsEngine(st, eng, ExportArtifactStore(st)), eng
 
