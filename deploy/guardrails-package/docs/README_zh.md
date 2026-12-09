@@ -26,4 +26,23 @@ cd ~ && tar xzf deploy-guardrails-v1.6.1.tgz && /bin/bash deploy-guardrails/appl
 - Azure content filter 400／429／逾時／解析失敗／斷路器 → 一律退回規則層結果。judge 只能「拒答」或「放行」，**永不 strike**。
 
 ## Rollback
-`bash ~/astai-trial/rollback-guardrails.sh`：還原 de_bridge、sidecar 整樹（含 policy，逐位元，並自我驗證）、nginx include、本次新增的 .env key、既有的 compose／工具、widget index.html 替換、本次建立的測試帳號。judge 旗標隨 .env 還原。
+`bash ~/astai-trial/rollback-guardrails.sh`（rollback 後會再驗證 zh-TW 區塊與 chunk 仍在）：還原 de_bridge、sidecar 整樹（含 policy，逐位元，並自我驗證）、nginx include、本次新增的 .env key、既有的 compose／工具、widget index.html 替換、本次建立的測試帳號。judge 旗標隨 .env 還原。
+
+## 與繁中語系 v3 共存（astai-zh-tw）
+正式站若已裝「繁中語系 v3」（`apply_zh_tw.sh`），它在 `fe-dist/index.html` 注入 `<!-- astai-zh-tw:begin/end -->`（importmap：把 `messages-zh-*.js` 各 chunk 網址對應到 `messages-zh_TW-<hash>.js`）與 `<!-- astai-zh-tw-b:begin/end -->`（還原 locale、`de_locale` 跟隨 OE 語系），並新增 `assets/messages-zh_TW-<hash>.js`；DB 的 `supported_locale`／`localization_value` 本包完全不碰。
+
+**本包保留什麼**
+- widget 的 asset 複製改為 **add-only**：不存在才複製；同名且內容相同略過；同名但內容不同 → WARN、**不覆蓋**（log 與 result JSON `fe_asset_conflicts` 記錄）。永不刪檔。
+- index.html 只做 `rename_map.tsv` 的檔名替換，且**逐行略過兩個 zh-TW 區塊**（區塊內即使出現舊檔名也不改）；「引用的檔案都存在」檢查與 legacy-name 檢查同樣忽略 importmap 的鍵（鍵只是網址標籤，不是會被載入的檔案）。
+- 不整份覆蓋 index.html；`rollback` 只還原本包做的檔名替換，不動 zh-TW 區塊、不刪 zh_TW chunk。
+
+**本包檢查什麼**（備份時先記錄快照，widget 段之後驗證；沒有該包時只印 `zh-TW locale package: not present`，不失敗）
+1. 兩個區塊原文逐位元組相同（cmp）、各恰好 1 組 begin/end（套用前就不是 1 組者只要求「不變」並 WARN）。
+2. `assets/messages-zh_TW-*.js` 仍在且 sha256 不變。
+3. importmap 仍在第一個 `<script type="module"` 與任何 modulepreload 之前。
+4. 新 widget bundle（assets 內 `"./zh.json":` 的 import 目標）引用的每個 `messages-zh-*.js` 都是 importmap 的鍵。
+
+**判定**
+- 1–3 任一不成立 ＝ **自動 rollback**（index.html 整份還原為套用前、log 寫明原因）：本包動壞了已部署的資產，不能留著。
+- 4 不成立 ＝ **只 WARN**，不 rollback，result JSON 記 `zh_tw=preserved-warn`、`zh_tw_missing_importmap_keys`：因為這是 zh-TW 包「依舊 bundle 檔名產生 importmap」的缺口，不是本包破壞的；後果只是台灣使用者該語系字串落回簡中（站仍可用），為此撤回整個防護部署不成比例。處理：在 Mac mini 重跑 zh-TW 包的 `apply_zh_tw.sh`（冪等，會重新掃描 bundle 並補齊 importmap 鍵），再看 `guardrails_result.json`。
+- 其餘 result JSON 欄位：`zh_tw`＝`not-present`／`preserved`／`preserved-warn`，`zh_tw_warn`。`DRY_RUN=1` 會印目前狀態與上述計畫。
