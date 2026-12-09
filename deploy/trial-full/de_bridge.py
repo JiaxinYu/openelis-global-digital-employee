@@ -57,13 +57,25 @@ GUARD_TTL = min(10, int(os.environ.get("GUARD_CACHE_SECONDS", "5")))
 _guard_cache = {}
 
 
-def get_session(cookie):
+# P-12: OE /session answers are cached ONLY when positive and for at most 2 s (was 10 s, positive AND negative).  A logout / revoke / suspension is therefore honoured here
+# within <= 2 s; a failed validation drops the cache entry at once.  Trade-off: up to one /session call per cookie per 2 s to OE (the widget polls every 30 s, a chat turn
+# is several seconds), instead of one per 10 s.  Hard cap: SESSION_CACHE_SECONDS cannot be raised above 2.
+SESSION_TTL = max(0.0, min(2.0, float(os.environ.get("SESSION_CACHE_SECONDS", "2"))))
+
+
+def drop_session(cookie):
+    """Forget a cached session (called on failed validation; usable by any logout hook)."""
+    with _lock:
+        _cache.pop(cookie, None)
+
+
+def get_session(cookie, now=None):
     if not cookie:
         return None
-    now = time.time()
+    now = time.time() if now is None else now
     with _lock:
         hit = _cache.get(cookie)
-        if hit and now - hit[0] < 10:
+        if hit and 0 <= now - hit[0] < SESSION_TTL and hit[1] is not None:
             return hit[1]
     try:
         r = oe.get(SESSION_URL, headers={"Cookie": cookie, "Accept": "application/json"})
@@ -72,6 +84,9 @@ def get_session(cookie):
         s = None
     if s is not None and not s.get("authenticated"):
         s = None
+    if s is None:                                       # negative / failed validation is never cached and clears any older positive entry
+        drop_session(cookie)
+        return None
     with _lock:
         _cache[cookie] = (now, s)
         if len(_cache) > 500:
@@ -98,6 +113,19 @@ def guard_status(login, now=None):
         if len(_guard_cache) > 2000:
             _guard_cache.clear()
     return st
+
+
+def request_locale(header_value, body, content_type=""):
+    """P-09: the locale of the JSON request body (chat sends `locale`) wins over X-OE-Locale / Accept-Language.  Returns 'zh-TW' or 'en'."""
+    loc = None
+    if body and "json" in (content_type or "").lower():
+        try:
+            j = json.loads(body)
+            loc = j.get("locale") if isinstance(j, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            loc = None
+    loc = str(loc or header_value or "en").strip().lower()
+    return "zh-TW" if loc.startswith("zh") else "en"
 
 
 def _unmask(tok):
@@ -199,8 +227,11 @@ class H(BaseHTTPRequestHandler):
                 return self._err(401, code, "Gateway identity verification failed.", "閘道身分驗證失敗。", rid)
         gst = guard_status(sess.get("loginName") or "")
         if gst and gst.get("suspended"):
-            body = json.dumps({"error": {"code": "GUARD_SUSPENDED", "message": gst.get("message_en") or "Account suspended for prompt abuse.",
-                                         "localized_message": gst.get("message_zh") or "帳號因濫用提示詞停權中。", "request_id": rid,
+            zh_user = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", "")) == "zh-TW"
+            msg_zh = gst.get("message_zh") or "帳號因濫用提示詞停權中。"
+            msg_en = gst.get("message_en") or "Account suspended for prompt abuse."
+            body = json.dumps({"error": {"code": "GUARD_SUSPENDED", "message": msg_zh if zh_user else msg_en,    # message follows the user's language (P-09)
+                                         "localized_message": msg_zh, "request_id": rid,
                                          "details": {"suspended_until": gst.get("suspended_until"), "strike_count": gst.get("strike_count"),
                                                      "remaining_seconds": gst.get("remaining_seconds")}}}, ensure_ascii=False).encode()
             self.send_response(403)
@@ -213,8 +244,12 @@ class H(BaseHTTPRequestHandler):
             csrf = sess.get("csrf") or sess.get("CSRF") or ""
             if not csrf_ok(csrf, self.headers.get("X-CSRF-Token", "")):
                 return self._err(403, "CSRF_INVALID", "CSRF token missing or invalid.", "CSRF 驗證失敗，請重新整理頁面。", rid)
-        loc = (self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language") or "en").strip().lower()
-        locale = "zh-TW" if loc.startswith("zh") else "en"
+        if body and "json" in (self.headers.get("Content-Type", "") or "").lower():
+            try:                                            # P-08: a malformed JSON body is the CLIENT's error -> 400 here, never forwarded (and never reported as "service unavailable")
+                json.loads(body)
+            except (ValueError, UnicodeDecodeError):
+                return self._err(400, "BAD_REQUEST", "Request body is not valid JSON.", "請求內容不是有效的 JSON。", rid)
+        locale = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", ""))
         headers = {"X-Request-Id": rid, **sign(sess, locale)}
         for k in ("Content-Type", "Accept"):
             if self.headers.get(k):
@@ -233,7 +268,8 @@ class H(BaseHTTPRequestHandler):
             client = stream_client or api
             req = client.build_request(self.command, url, headers=headers, content=body or None)
             r = client.send(req, stream=True)
-        except Exception:
+        except Exception as exc:
+            print("upstream send failed: %s" % type(exc).__name__, flush=True)        # class only (no body / header content): makes a 503 diagnosable
             if stream_client is not None:
                 stream_client.close()
                 _sse_slots.release()
@@ -246,7 +282,8 @@ class H(BaseHTTPRequestHandler):
             if not streaming:
                 try:
                     data = r.read()  # 先讀完上游；失敗時還沒送 header，可以回 503
-                except httpx.HTTPError:
+                except httpx.HTTPError as exc:
+                    print("upstream read failed: %s" % type(exc).__name__, flush=True)
                     return self._err(503, "AGENT_UNAVAILABLE",
                                      "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
                                      "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)

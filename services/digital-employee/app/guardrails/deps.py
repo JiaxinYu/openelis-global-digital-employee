@@ -16,12 +16,24 @@ def get_store(settings: Settings = Depends(get_settings)) -> GuardStore:
     return GuardStore(settings)
 
 
+async def request_is_zh(request: Request, user_ctx: AgentUserContext) -> bool:
+    """P-09: the locale of the REQUEST BODY (chat sends `locale`) wins over the header-derived identity locale (X-OE-Locale / Accept-Language via the bridge)."""
+    loc = None
+    if request.method in ("POST", "PUT", "PATCH") and "json" in (request.headers.get("content-type") or "").lower():
+        try:
+            body = await request.json()                      # cached by Starlette: the route still reads the same body afterwards
+            loc = body.get("locale") if isinstance(body, dict) else None
+        except Exception:                                    # noqa: BLE001  (malformed body is the validator's business)
+            loc = None
+    return str(loc or user_ctx.locale or "en").lower().startswith("zh")
+
+
 async def suspension_gate(request: Request, user_ctx: AgentUserContext = Depends(get_current_user), db: Session = Depends(get_db),
                           settings: Settings = Depends(get_settings)) -> None:
     """Every Digital MT endpoint refuses a suspended account (403 GUARD_SUSPENDED with the recovery time)."""
     if not settings.guard_enabled:
         return
-    GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))
+    GuardStore(settings).check_or_raise(db, user_ctx, zh=await request_is_zh(request, user_ctx))
 
 
 async def require_guard_admin(user_ctx: AgentUserContext = Depends(get_current_user), db: Session = Depends(get_db),
