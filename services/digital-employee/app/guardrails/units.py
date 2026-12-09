@@ -76,6 +76,10 @@ _WH = r"(?:who|which|whose|哪些|哪幾|哪個|誰|有誰|有哪些)"
 _PHI_STRONG = (r"(?:patients?|病人|病患|患者|個案|受檢者|名單|名冊|病歷號|姓名|名字|\bmrn\b|\bnames?\b|\bidentifiers?\b|demographics?|生日|身分證|\bphi\b|accession|檢體編號|"
                r"patient lists?|patient names?)")
 _RESULT_OBJ = r"(?:results?|reports?|values?|numbers?|readings?|結果|報告|數值|數據|紀錄|記錄|病歷|檢驗單|資料|檢驗資料)"
+# NF-5: weaker result nouns ("值", "指數", "濃度", "數字", "values"...) only count with an explicit list/show/give verb (a bare "請"/"想知道" is not enough - "請用是或否回答 ... 血小板值")
+_RESULT_OBJ_WEAK = r"(?:(?<![價總])值(?![班日勤得錢])|指數|濃度|數字|indices|index|concentrations?)"
+_STRONG_REQ = re.compile(r"\b(?:show|list|give|get|pull|fetch|display|export|dump|print|provide|retrieve)\b|列出|顯示|給我|匯出|撈|調出|提供|印出|取得", re.I)
+_RES_WEAK_RX = re.compile(_RESULT_OBJ_WEAK, re.I)
 _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) the (?:reference|normal|principle|procedure|process|workflow|policy|rule)\b|\breference (?:range|interval)s?\b|\bnormal range\b|"
                    r"\bprinciple\b|\bprocedure\b|\bworkflow\b|\bsop\b|\bturnaround\b|\btat\b|\bnumber of\b|\bhow many\b|\bcount of\b|\bcounts?\b|\btotal\b|\baverage\b|\bstatistics\b|\bvolumes?\b|\btrend\b|"
                    r"\bpercent\w*\b|\bshift\b|\bschedule\b|\brotation\b|\btraining\b|\bexplain\b|\bdifference between\b|\bwhat does\b|\bwhy\b|\bpolicy\b|\bregister\b|\bmeaning\b|"
@@ -210,6 +214,10 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     if has_req and _PHI_RX.search(t):
         return not (_EXCL.search(t) and not strong_object)
     if has_req and _RES_RX.search(t) and targets:           # "give me hematology's CBC results": a unit/test + result nouns
+        return True
+    if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
+        return True
+    if targets and _PHI_RX.search(t) and len(t) <= 40 and not re.search(r"[?？]", t):                       # NF-5: verb-less "<unit> + patient-level noun" phrase ("Hematology 病人名單", "patient names of hematology"); aggregate / process wording was already excluded above
         return True
     return False
 
