@@ -23,6 +23,7 @@ from app.audit.service import query_audit_logs, record_audit_log
 from app.core.auth import AgentUserContext, get_current_user, require_template_permission
 from app.core.config import Settings, get_settings
 from app.core.errors import AgentError
+from app.core.ids import ensure_uuid
 from app.db.models import PendingAction, Webhook
 from app.guardrails.deps import suspension_gate
 from app.db.session import get_db, get_db_manager
@@ -151,6 +152,7 @@ async def get_conversations(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(conversation_id, "conversation")
     return _services(request).orchestrator.list_conversations(
         db, user_ctx, conversation_id=conversation_id
     )
@@ -163,6 +165,7 @@ async def confirm_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     return _services(request).hitl.confirm_action(db, action_id=action_id, user_ctx=user_ctx)
 
 
@@ -174,6 +177,7 @@ async def reject_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     reason = body.reason if body else ""
     return _services(request).hitl.reject_action(
         db, action_id=action_id, user_ctx=user_ctx, reason=reason
@@ -187,6 +191,7 @@ async def report_form_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     action = db.execute(
         select(PendingAction).where(PendingAction.id == action_id)
     ).scalar_one_or_none()
@@ -337,6 +342,7 @@ async def run_schedule_now(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(schedule_id, "schedule")
     run_result = await _services(request).scheduler.execute_schedule_by_id(
         schedule_id,
         triggered_by="MANUAL",
@@ -354,6 +360,7 @@ async def get_schedule_runs(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(schedule_id, "schedule")
     runs = _services(request).scheduler.list_schedule_runs(
         db, schedule_id, user_ctx, limit=limit
     )
@@ -458,6 +465,7 @@ async def test_webhook(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(webhook_id, "webhook")
     if not user_ctx.can_manage_webhooks():
         raise AgentError(
             code="RBAC_FORBIDDEN",
@@ -507,6 +515,7 @@ async def mark_read(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(notification_id, "notification")
     updated = mark_notification_read(db, notification_id, user_ctx.user_id)
     return {"notification": updated}
 

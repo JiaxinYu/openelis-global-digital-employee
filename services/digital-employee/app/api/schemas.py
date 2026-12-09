@@ -2,7 +2,15 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.ids import is_uuid
+
+
+def _uuid_or_none(v):
+    if v is None or is_uuid(v):
+        return v
+    raise ValueError("must be a UUID")
 
 
 class PageFieldMeta(BaseModel):
@@ -29,6 +37,8 @@ class ChatRequest(BaseModel):
     page_context: Optional[PageContext] = None
     stream: bool = False
 
+    _check_conv = field_validator("conversation_id")(lambda cls, v: _uuid_or_none(v))
+
 
 class RejectActionRequest(BaseModel):
     reason: str = ""
@@ -51,6 +61,15 @@ class ProposeScheduleRequest(BaseModel):
     webhook_ids: List[str] = Field(default_factory=list)
     status: Optional[Literal["ACTIVE", "PAUSED"]] = None
 
+    _check_sid = field_validator("schedule_id")(lambda cls, v: _uuid_or_none(v))
+
+    @field_validator("webhook_ids")
+    @classmethod
+    def _check_wids(cls, v):
+        for x in v:
+            _uuid_or_none(x)
+        return v
+
 
 class ProposeWebhookRequest(BaseModel):
     operation: Literal["CREATE", "UPDATE", "DELETE"] = "CREATE"
@@ -58,3 +77,5 @@ class ProposeWebhookRequest(BaseModel):
     name: Optional[str] = None
     target_url: Optional[str] = None
     enabled: bool = True
+
+    _check_wid = field_validator("webhook_id")(lambda cls, v: _uuid_or_none(v))

@@ -15,6 +15,7 @@ from app.clinical.rule_check_tool import run_clinical_rule_check
 from app.core.auth import AgentUserContext, require_template_permission
 from app.core.config import Settings
 from app.core.errors import AgentError
+from app.core.ids import ensure_uuid
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
 from app.guardrails.engine import GuardEngine
@@ -85,6 +86,7 @@ class AgentOrchestrator:
 
         # Load or create conversation
         conv: Optional[Conversation] = None
+        ensure_uuid(conversation_id, "conversation")
         if conversation_id:
             conv = db.execute(
                 select(Conversation).where(
@@ -461,6 +463,7 @@ class AgentOrchestrator:
         user_ctx: AgentUserContext,
         conversation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        ensure_uuid(conversation_id, "conversation")
         stmt = select(Conversation).where(Conversation.user_id == user_ctx.user_id)
         if conversation_id:
             stmt = stmt.where(Conversation.id == conversation_id)
