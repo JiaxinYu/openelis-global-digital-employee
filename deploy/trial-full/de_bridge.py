@@ -34,11 +34,29 @@ class NoCookies(http.cookiejar.CookiePolicy):
     def path_return_ok(self, path, request): return False
 
 
+# F2-22 / P-08: intermittent 503 "upstream send failed: ReadError".  Most likely cause = keep-alive race: httpx keeps an idle upstream connection for 5 s (its default keepalive_expiry) and uvicorn
+# closes idle connections after --timeout-keep-alive 5 s (its default); a request sent at the instant the server closes fails with ReadError / RemoteProtocolError.  The root cause was NOT reproduced
+# against the box (44 retries); this is the standard remedy: expire pooled connections BEFORE the server does (< 5 s) and retry once, for idempotent methods only.
+API_KEEPALIVE_EXPIRY = float(os.environ.get("API_KEEPALIVE_EXPIRY", "2.0"))
+_IDEMPOTENT = ("GET", "HEAD", "OPTIONS")
+
+
+def send_upstream(client, method, url, headers, content):
+    """client.send(stream=True) with ONE retry on a stale pooled connection (ReadError / RemoteProtocolError).  Non-idempotent methods (chat POST) are never replayed: a request that may have been
+    processed must not be sent twice - for those the shorter keepalive_expiry is the protection."""
+    try:
+        return client.send(client.build_request(method, url, headers=headers, content=content), stream=True)
+    except (httpx.ReadError, httpx.RemoteProtocolError):
+        if method.upper() not in _IDEMPOTENT:
+            raise
+        return client.send(client.build_request(method, url, headers=headers, content=content), stream=True)
+
+
 oe = httpx.Client(verify=False, timeout=15.0)
 oe.cookies.jar.set_policy(NoCookies())
 # 一般請求共用連線池；pool timeout 要短：池子滿了就快速回 503，不要讓 chat 卡到 tunnel 先回 504。
 api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0, pool=5.0),
-                   limits=httpx.Limits(max_connections=200, max_keepalive_connections=20))
+                   limits=httpx.Limits(max_connections=200, max_keepalive_connections=20, keepalive_expiry=API_KEEPALIVE_EXPIRY))
 api.cookies.jar.set_policy(NoCookies())
 # SSE（/notifications/stream）不走共用池：每條串流自己開 client，並有三道上限，避免長連線耗盡連線池
 # （2026-12-08 事故：經 tunnelmole 的 SSE 永遠不會被關閉，累積 100 條把 httpx 預設池占滿 → 所有請求 503/504、Widget 顯示離線）
@@ -266,8 +284,7 @@ class H(BaseHTTPRequestHandler):
             stream_client = httpx.Client(timeout=httpx.Timeout(SSE_READ_TIMEOUT, connect=5.0, pool=5.0))
         try:
             client = stream_client or api
-            req = client.build_request(self.command, url, headers=headers, content=body or None)
-            r = client.send(req, stream=True)
+            r = send_upstream(client, self.command, url, headers, body or None)
         except Exception as exc:
             print("upstream send failed: %s" % type(exc).__name__, flush=True)        # class only (no body / header content): makes a 503 diagnosable
             if stream_client is not None:
