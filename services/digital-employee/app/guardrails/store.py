@@ -91,7 +91,7 @@ class GuardStore:
             w = get_oe_audit()
             if w is not None and w.enabled and user_ctx is not None:
                 w.record(user_ctx, action="GUARD_" + kind.upper(), resource="guard:" + login, result="DENY" if kind in ("strike", "suspended_block") else "ALLOW",
-                         reason_code=kind, purpose="SECURITY", detail={k: v for k, v in detail.items() if k != "excerpt"})
+                         reason_code=kind, purpose="QA", detail={k: v for k, v in detail.items() if k != "excerpt"})
         except AgentError:
             raise
         except Exception:                                   # noqa: BLE001  (the local chain already has the event)
