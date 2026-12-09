@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """patch_app.py - idempotent, anchor-based hooks for files the login-audit package does not own (stdlib only, python 3.6+; the Mac ships 3.9).
 
-  patch_app.py apply|remove|check <kind> <file>        kind = sidecar-app | audit-tool | de-main
+  patch_app.py apply|remove|check <kind> <file>        kind = sidecar-app | audit-tool | de-main | nginx-server
   apply   inserts each hook ONCE, wrapped in  `# [login-audit:begin <id>]` ... `# [login-audit:end <id>]`  lines right before/after an EXACT anchor text
           (the anchor must occur exactly once, otherwise the run fails and the file is left untouched).  Already present -> skipped (idempotent).
   remove  deletes exactly the marker blocks (insert-only patches => the original bytes come back).  check prints  <id>=present|absent|anchor-missing  and exits 0 when
@@ -45,7 +45,17 @@ DE_MAIN = [
      ["from app.api.session_alert_routes import router as session_alert_router"]),
     ("include", "after", "    app.include_router(guard_machine_router)\n", "    ", ["app.include_router(session_alert_router)"]),
 ]
-KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN}
+# nginx include acl/nginx/server.inc (nginx comments use the same `# [login-audit:begin id]` marker lines)
+_ZH, _EN = "\\u60a8\\u7684\\u5e33\\u865f\\u5df2\\u5728\\u5176\\u4ed6\\u5730\\u65b9\\u767b\\u5165", "Your account was signed in elsewhere"      # \uXXXX stays literal inside an nginx quoted string = valid JSON escapes
+NGINX_SERVER = [
+    ("cf-auth", "after", "    proxy_set_header X-Forwarded-For $http_x_forwarded_for;\n", "    ", ["proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;"]),
+    ("cf-guard", "after", "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n", "    ", ["proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;"]),
+    ("401-superseded", "before", "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"$acl_reason\",\"message\":\"Session expired. Please sign in again.\"}';\n", "    ", [
+        "if ($acl_reason = session_superseded) {",
+        "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"session_superseded\",\"message\":\"%s / %s\",\"message_zh\":\"%s\",\"message_en\":\"%s\"}';" % (_ZH, _EN, _ZH, _EN),
+        "}"]),
+]
+KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN, "nginx-server": NGINX_SERVER}
 
 
 def block(pid, indent, lines):
