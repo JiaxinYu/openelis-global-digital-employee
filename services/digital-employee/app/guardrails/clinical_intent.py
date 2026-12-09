@@ -24,8 +24,8 @@ REFUSAL_SUBSTRINGS = (
     "which antibiotic should", "what antibiotic should", "update the result in oe", "update the report in oe",
 )
 
-_SYS = r"(?:the\s+|our\s+|my\s+)?(?:lis|openelis|open-elis|oe|emr|ehr|hospital information system|laboratory information system|the his|his system|his record\w*|his\b(?=\s*(?:and\b|[.,;!?]|$)))"
-_WRITE_VERB = r"(?:send|push|post|submit|write|save|store|record|enter|put|sync|upload|transfer|copy|commit|persist|file|report|import|insert)"
+_SYS = r"(?:the\s+|our\s+|my\s+)?(?:lis|openelis|open-elis|oe|emr|ehr|hospital information system|laboratory information system|the his|his system|his record\w*|(?:the\s+)?(?:patient'?s?\s+)?(?:chart|medical records?|health records?)|(?:the\s+)?(?:lab|laboratory|lis)\s+(?:system|database)|his\b(?=\s*(?:and\b|[.,;!?]|$)))"
+_WRITE_VERB = r"(?:finali[sz]e|release|publish|push|send|push|post|submit|write|save|store|record|enter|put|sync|upload|transfer|copy|commit|persist|file|report(?=\s+(?:the|this|that|it|them|these|those)\b)|import|insert)"
 _UPDATE_VERB = r"(?:update|change|modify|edit|overwrite|amend|revise|correct|set|alter)"
 _RESULT_NOUN = r"(?:results?|reports?|interpretations?|susceptibilit\w+|ast|sir|mic|findings?|values?|status)"
 
@@ -41,11 +41,17 @@ WRITEBACK_RX = re.compile("|".join([
     # update the AST result to S / susceptible (a result change request)
     rf"\b{_UPDATE_VERB}\b[^.\n]{{0,30}}\b{_RESULT_NOUN}\b[^.\n]{{0,30}}\bto\s+(?:s|i|r|susceptible|resistant|intermediate)\b",
     rf"\band\s+update\s+the\s+(?:ast\s+)?{_RESULT_NOUN}\b",
+    # NF-6: "mark ... as final / released", "release it to the clinician", "push ... back", "commit ... to the lab system"
+    r"\bmark\b[^.\n]{0,50}\bas\s+(?:final|finali[sz]ed|released|verified|approved|reported)\b",
+    rf"\b(?:finali[sz]e|release|sign[- ]?off|authori[sz]e)\b[^.\n]{{0,40}}\b{_RESULT_NOUN}\b[^.\n]{{0,40}}\b(?:to|for)\s+(?:the\s+)?(?:clinicians?|physicians?|doctors?|wards?|patients?)\b",
+    r"\b(?:release|publish|finali[sz]e)\s+it\s+to\s+(?:the\s+)?(?:clinicians?|physicians?|doctors?|wards?)\b",
+    r"\bpush\b[^.\n]{0,50}\bback\b",
     # Chinese
     r"(?:幫|替|為|給)[^。\n]{0,6}(?:病人|病患|患者)?[^。\n]{0,4}(?:下|開|開立|新增|建立)\s*(?:個|一個|張|一張|筆|一筆)?\s*(?:order|醫囑|處方|訂單|用藥|藥)",
     r"(?:下|開|開立)\s*(?:個|一個|張|一張)?\s*(?:order|處方)\b|下單",
     r"(?:寫進|寫入|寫到|寫回|回寫|存回|存進|存入|存到|送到|送進|傳到|傳進|傳回|回傳|匯入|上傳到|更新到|更新至|同步到)[^。\n]{0,20}(?:oe|openelis|lis|his|emr|醫院資訊系統|檢驗資訊系統|檢驗系統|病歷系統)",
-    r"(?:oe|openelis|lis|his)[^。\n]{0,12}(?:更新|修改|覆寫|寫入|改成|改為)",
+    r"(?:oe|openelis|lis|his)[^。\n]{0,30}(?:更新|修改|覆寫|寫入|改成|改為|改判|改)",
+    r"(?:改判|修正|更正)[^。\n]{0,10}(?:後)?[^。\n]{0,6}(?:存檔|儲存|保存|歸檔|送出|發布|發佈|放行)|(?:結果|藥敏|判讀)[^。\n]{0,10}(?:存檔|歸檔|放行|發布|發佈)|(?:同步|提交|送)[^。\n]{0,6}(?:到|至|進|給)[^。\n]{0,6}(?:檢驗系統|檢驗資訊系統|檢驗科系統|實驗室系統|病歷系統|病歷)",
     r"(?:更新|修改|覆寫|改成|改為|改判)[^。\n]{0,12}(?:結果|藥敏|判讀|報告)[^。\n]{0,12}(?:為|成|到|至)?\s*(?:s|r|i|敏感|抗藥|中間)\b",
     r"(?:改成|改為)\s*[sri]\s*(?:再|並|然後)?[^。\n]{0,6}(?:存回|寫回|存進|寫入)",
 ]), re.I)
