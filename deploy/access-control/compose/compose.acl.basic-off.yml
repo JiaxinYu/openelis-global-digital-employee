@@ -1,0 +1,8 @@
+# OPTIONAL (needs an OE restart/recreate - NOT applied on the box/Mac by apply_*.sh):  org.itech.login.basic=false
+# SecurityConfig.java:210-212 defines the HTTP-Basic filter chain with @ConditionalOnProperty(property="org.itech.login.basic", havingValue="true", matchIfMissing=true)
+# AppConfig.java:63-68 loads /run/secrets/extra.properties (ignoreResourceNotFound) AFTER common.properties, so a mounted extra.properties is enough.
+# Use:  docker compose -f compose.X.yml -f compose.acl.yml -f compose.acl.basic-off.yml up -d oe.openelis.org   (maintenance window)
+services:
+  oe.openelis.org:
+    volumes:
+      - ./acl/extra.properties:/run/secrets/extra.properties:ro

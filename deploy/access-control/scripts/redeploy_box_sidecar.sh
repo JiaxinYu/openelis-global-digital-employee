@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Dev helper (box): re-stage sidecar/policy/nginx includes and rebuild+restart the sidecar after editing files in the repo.  Optional env: ACL_ALLOW_DEMO, ACL_MODE ...
+set -euo pipefail
+source /workspace/acl-env/acl_env.sh
+SRC="$(cd "$(dirname "$0")/.." && pwd)"; T=/workspace/trial-site-full
+cp -R "$SRC/sidecar/." "$T/acl/sidecar/"; cp "$SRC/nginx/"*.inc "$T/acl/nginx/"; cp "$SRC/compose/compose.acl.yml" "$T/compose.acl.yml"
+for kv in "$@"; do k="${kv%%=*}"; v="${kv#*=}"; E=/workspace/trial-site-macmini/isolation/m1m2/box_acl.env
+  grep -q "^$k=" "$E" && sed -i "s|^$k=.*|$k=$v|" "$E" || echo "$k=$v" >> "$E"; done
+MOCK="${OE_COMPOSE/sudo docker/sudo env LLM_PROVIDER=mock LLM_MODEL=mock-v1 LLM_HTTPS_PROXY= docker}"
+DC="$MOCK --env-file /workspace/trial-site-macmini/isolation/m1m2/box_acl.env -f $T/compose.acl.yml"
+$DC build access-gateway >/dev/null && $DC up -d --no-deps --force-recreate access-gateway >/dev/null
+for i in $(seq 1 30); do [ "$(sudo docker inspect -f '{{.State.Health.Status}}' oe-full-access-gateway-1)" = healthy ] && break; sleep 2; done
+sudo docker exec oe-full-proxy-1 sh -c "nginx -s reload" >/dev/null 2>&1 || true
+echo "sidecar redeployed: $(sudo docker logs --tail 1 oe-full-access-gateway-1 2>&1)"
