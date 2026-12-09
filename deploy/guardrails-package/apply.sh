@@ -6,6 +6,8 @@
 # v1.6.1: (1) the gateway policy is MERGED, not overwritten: every rule line of the deployed policy that the package lacks is appended to the new file (+ WARN); GET /Home all is verified
 #   file-level and with a live non-admin login (check_home_lang.py).  (2) the sidecar / bridge HTTP clients keep no cookie jar (a login no longer logs everybody else out).  (3) meta-capability
 #   questions never strike.  (4) friendlier "free query unavailable" message.  (5) judge ON by default (judge-switch.sh on|off|status installed).
+# v1.6.1 (zh-TW coexistence): the widget step is ADD-ONLY for assets (same name + same content = skipped, same name + different content = WARN, never overwritten) and the index.html file-name substitution skips the two astai-zh-tw marker blocks;
+#   the zh-TW locale package (v3) is snapshotted before and verified after the widget step (blocks byte-identical, 1 begin/end each, messages-zh_TW chunk sha256 unchanged, importmap order, importmap keys cover the new bundle's zh chunks).  Block/chunk damage -> automatic rollback; missing importmap key -> WARN + result JSON.
 # v1.2.0: login-endpoint suspension block (sidecar), host CLI guard-admin.sh, synthetic test accounts acl_guard_t1/t2, widget path for branding-cleanup deployed or not.
 # v1.1.0 adds the weekly rating: migration 005, DE api (app/rating), bridge (generic proxy, unchanged routing), widget (prebuilt assets + index.html rename map).
 set -u
@@ -36,17 +38,18 @@ else
 fi
 NGX_CT="${NGX_CT:-oe-full-proxy-1}"; GW_CT="${GW_CT:-oe-full-access-gateway-1}"; API_CT="${API_CT:-oe-full-digital-employee-api-1}"; BR_CT="${BR_CT:-oe-full-de-bridge-1}"
 TS="$(date +%Y%m%d-%H%M%S)"; BK="$T/backups/guardrails-$TS"; LOCK="$T/.deploy.lock"; RES="$T/logs/guardrails_result.json"; LOG="$T/logs/guardrails_apply_$TS.log"
-STEPS=""; STATUS=running; HAVE_LOCK=0; CHANGED=0; JUDGE_LIVE=""; JUDGE_WARN=""; HOME_CHECK="not-run"; PRESERVED_N=0; ENV_ADDED=""; HOME_FILE=""
+STEPS=""; STATUS=running; HAVE_LOCK=0; CHANGED=0; JUDGE_LIVE=""; JUDGE_WARN=""; HOME_CHECK="not-run"; PRESERVED_N=0; ENV_ADDED=""; HOME_FILE=""; ZH_STATE="not-run"; ZH_WARN=""; ZH_MISSING=""; FE_CONFLICTS=""
 say(){ echo "[guardrails] $*"; }
 step(){ STEPS="$STEPS$1;"; say "$1"; }
 write_result(){   # $1 status $2 message
   [ "$DRY_RUN" = 1 ] && return 0
   mkdir -p "$T/logs"
-  printf '{"time":"%s","version":"%s","status":"%s","message":"%s","steps":"%s","backup":"%s","test_accounts":"%s","judge_flag":"%s","judge_live":"%s","judge_warn":"%s","home_allowlist":"%s","home_check":"%s","preserved_rules":%s}\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$(cat "$HERE/VERSION" 2>/dev/null)" "$1" "$2" "$STEPS" "$BK" "${ACCT_STATE:-not-run}" "$(env_judge_flag)" "$JUDGE_LIVE" "$JUDGE_WARN" "$HOME_FILE" "$HOME_CHECK" "${PRESERVED_N:-0}" > "$RES"
+  printf '{"time":"%s","version":"%s","status":"%s","message":"%s","steps":"%s","backup":"%s","test_accounts":"%s","judge_flag":"%s","judge_live":"%s","judge_warn":"%s","home_allowlist":"%s","home_check":"%s","preserved_rules":%s,"zh_tw":"%s","zh_tw_warn":"%s","zh_tw_missing_importmap_keys":"%s","fe_asset_conflicts":"%s"}\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$(cat "$HERE/VERSION" 2>/dev/null)" "$1" "$2" "$STEPS" "$BK" "${ACCT_STATE:-not-run}" "$(env_judge_flag)" "$JUDGE_LIVE" "$JUDGE_WARN" "$HOME_FILE" "$HOME_CHECK" "${PRESERVED_N:-0}" "$ZH_STATE" "$(printf '%s' "$ZH_WARN" | tr -d '"\\')" "$ZH_MISSING" "$FE_CONFLICTS" > "$RES"
 }
-rollback(){ say "FAILED ($1) -> automatic rollback"; if [ "$CHANGED" = 1 ] && [ -x "$T/rollback-guardrails.sh" ]; then GUARD_LOCK_HELD=1 bash "$T/rollback-guardrails.sh" "$BK" || say "rollback script reported errors"; write_result rolled_back "$1"; else write_result failed_nothing_changed "$1"; fi; exit 1; }
+rollback(){ say "FAILED ($1) -> automatic rollback"; if [ "$CHANGED" = 1 ] && [ -x "$T/rollback-guardrails.sh" ]; then GUARD_LOCK_HELD=1 GUARD_RB_RESTORE_INDEX="${RB_INDEX:-0}" bash "$T/rollback-guardrails.sh" "$BK" || say "rollback script reported errors"; write_result rolled_back "$1"; else write_result failed_nothing_changed "$1"; fi; exit 1; }
 release(){ [ "$HAVE_LOCK" = 1 ] && { rm -f "$LOCK/owner"; rmdir "$LOCK" 2>/dev/null; }; return 0; }
 trap release EXIT
+. "$HERE/zhtw_lib.sh" || { echo "[guardrails] STOP: $HERE/zhtw_lib.sh missing"; exit 1; }
 
 dc(){ ( cd "$T" && $COMPOSE_CMD $PROJECT_ARGS $ENV_ARGS -f "$BASE_FILE" $COMPOSE_FILES "$@" ); }
 
@@ -108,7 +111,7 @@ $D exec "$DB" psql -X -q -t -A -U admin -d postgres -c "select 1 from pg_databas
 # the RUNNING DE api must already carry the M3 code (checked inside the container: works for the baked image on the Mac and for the bind-mounted tree on the box)
 if [ "$DRY_RUN" != 1 ]; then $D exec "$API_CT" test -f /app/migrations/002_scoped_views.sql >/dev/null 2>&1 || { say "STOP: running DE api ($API_CT) has no migrations/002_scoped_views.sql - M3 code is not live"; exit 1; }; fi
 for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
-for f in guard-admin.sh.tpl judge-switch.sh.tpl check_home_lang.py accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py payload/digital-employee-app/app/guardrails/meta_capability.py payload/sidecar/policy/rest_allowlist.conf payload/sidecar/policy/report_allowlist.conf; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
+for f in guard-admin.sh.tpl judge-switch.sh.tpl check_home_lang.py zhtw_lib.sh accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py payload/digital-employee-app/app/guardrails/meta_capability.py payload/sidecar/policy/rest_allowlist.conf payload/sidecar/policy/report_allowlist.conf; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 ( cd "$HERE" && [ -f MANIFEST.sha256 ] && { shasum -a 256 -c MANIFEST.sha256 >/dev/null 2>&1 || sha256sum -c MANIFEST.sha256 >/dev/null 2>&1; } ) || { say "STOP: MANIFEST.sha256 check failed"; exit 1; }
 if command -v python3 >/dev/null 2>&1 && [ -d "$HERE/payload/frontend/files" ]; then
   python3 "$HERE/check_widget_names.py" "$HERE/payload/frontend/files" >/dev/null || { say "STOP: widget payload contains a legacy assistant name or the removed header subtitle (python3 $HERE/check_widget_names.py $HERE/payload/frontend/files)"; exit 1; }
@@ -179,16 +182,28 @@ FE="$T/fe-dist"; FEP="$HERE/payload/frontend"
 fe_state(){   # prints: applied | ok | skip:<reason>   (read-only).  rename_map.tsv: old<TAB>new, several olds (known earlier builds) may map to one new
   [ -s "$FEP/rename_map.tsv" ] || { echo "skip:package carries no widget front-end"; return; }
   [ -f "$FE/index.html" ] || { echo "skip:$FE/index.html not found"; return; }
-  n_ok=0; n_new=0
+  n_ok=0; n_new=0; FEX="$(zh_tmp)"; zh_strip "$FE/index.html" > "$FEX"      # names inside the zh-TW marker blocks never count (they are not ours to rename)
   for new in $(cut -f2 "$FEP/rename_map.tsv" | sort -u); do
-    if grep -qF "$new" "$FE/index.html"; then n_new=$((n_new+1)); continue; fi
+    if grep -qF "$new" "$FEX"; then n_new=$((n_new+1)); continue; fi
     found=0
-    while IFS="$(printf '\t')" read -r old n2; do [ "$n2" = "$new" ] && grep -qF "$old" "$FE/index.html" && found=1; done < "$FEP/rename_map.tsv"
-    [ $found = 1 ] && n_ok=$((n_ok+1)) || { echo "skip:index.html references neither a known old name nor $new (unknown front-end build)"; return; }
+    while IFS="$(printf '\t')" read -r old n2; do [ "$n2" = "$new" ] && grep -qF "$old" "$FEX" && found=1; done < "$FEP/rename_map.tsv"
+    [ $found = 1 ] && n_ok=$((n_ok+1)) || { rm -f "$FEX"; echo "skip:index.html references neither a known old name nor $new (unknown front-end build)"; return; }
   done
-  if [ $n_ok = 0 ]; then echo applied; else echo ok; fi
+  rm -f "$FEX"; if [ $n_ok = 0 ]; then echo applied; else echo ok; fi
+}
+add_only_tree(){   # $1 source dir  $2 destination dir: a missing file is copied; same name + same content = skipped; same name + DIFFERENT content = WARN, NOT overwritten.  (POSIX cp/find/cmp; works with BSD cp and bash 3.2)
+  AO_ADD=0; AO_SAME=0; AO_DIFF=0; AO_DIFFN=""; [ -d "$1" ] || return 0; mkdir -p "$2" || return 1; aol="$(zh_tmp)"
+  ( cd "$1" && find . -type f | sed 's|^\./||' | sort ) > "$aol"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ ! -e "$2/$f" ]; then mkdir -p "$(dirname "$2/$f")" && cp "$1/$f" "$2/$f" || { rm -f "$aol"; return 1; }; AO_ADD=$((AO_ADD+1))
+    elif cmp -s "$1/$f" "$2/$f"; then AO_SAME=$((AO_SAME+1))
+    else AO_DIFF=$((AO_DIFF+1)); AO_DIFFN="$AO_DIFFN $f"; say "WARN $2/$f exists with DIFFERENT content: left as is (add-only, not overwritten)"; fi
+  done < "$aol"
+  rm -f "$aol"; AO_DIFFN="${AO_DIFFN# }"; return 0
 }
 FE_STATE="$(fe_state)"; say "widget front-end state: $FE_STATE"
+[ -f "$FE/index.html" ] && say "$(zh_describe "$FE")"
 # branding-cleanup (favicon blank / astai-only logo / 2x launcher) live or not: informational only - the widget bundle already contains those changes and index.html is only edited by file-name substitution, so BOTH live states take the same path
 if [ -f "$FE/index.html" ]; then if grep -q 'astai-branding-cleanup:begin' "$FE/index.html"; then say "branding-cleanup on target: deployed (its index.html injection and images are left untouched)"; else say "branding-cleanup on target: NOT deployed (bundle brings the astai-*-v1 images add-only; blank favicon still needs the branding package)"; fi; fi
 
@@ -199,6 +214,7 @@ if [ "$DRY_RUN" = 1 ]; then
   say "PLAN (v1.6.1): stage MERGES the gateway policy: the deployed rule lines (non-comment, blanks normalised) that the package lacks are appended to the new rest_allowlist.conf / report_allowlist.conf under '# preserved from deployed policy by guardrails apply <ts>' (WARN per rule); a policy file only on the target is kept"
   say "PLAN (v1.6.1): after stage verify the DEPLOYED allowlist has 'GET /Home all' (else automatic rollback); after the health checks run check_home_lang.py: log in as acl_guard_t1 (password from $CREDS, not printed) and GET /Home?lang=zh-TW and ?lang=en on $PUB, not following redirects, must NOT be 403 not_in_allowlist (else rollback); account missing / login failed -> offline check inside $GW_CT (the sidecar rules must match GET /Home to scope all for a non-admin), cannot run -> WARN"
   say "PLAN (v1.6.1): judge flag: .env GUARD_LLM_JUDGE=$( [ "$JUDGE_WANT" = 0 ] && echo 0 || echo 1 ) if the .env has no such line (an existing line is kept unless JUDGE=on|off is given; JUDGE=${JUDGE:-<unset>}); verify /internal/guard/status judge enabled (provider azure_openai but not active -> WARN in the result JSON, no rollback); install $T/judge-switch.sh (on|off|status), $T/check_home_lang.py"
+  say "PLAN (v1.6.1, zh-TW coexistence): widget assets are ADD-ONLY (same name + same content skipped; same name + different content = WARN, not overwritten); the index.html file-name substitution skips the <!-- astai-zh-tw:begin/end --> and <!-- astai-zh-tw-b:begin/end --> blocks. Before the widget step the zh-TW locale package (v3) is snapshotted (both blocks' original text, begin/end counts, importmap order, sha256 of assets/messages-zh_TW-*.js); after it: blocks byte-identical + exactly 1 begin/end each + chunk(s) still there with the same sha256 + importmap before the first module script/modulepreload, else automatic rollback (index.html restored whole); importmap keys vs the new bundle's './zh.json' import targets: a missing key is only a WARN (+ result JSON zh_tw_missing_importmap_keys; re-run apply_zh_tw.sh); no zh-TW package on the site -> 'zh-TW locale package: not present', no failure. Current: $( [ -f "$FE/index.html" ] && zh_describe "$FE" || echo "no fe-dist/index.html" )"
   say "PLAN (v1.6.1): rollback restores: de_bridge.py, sidecar tree incl. policy (byte-identical, verified with cmp), nginx includes, .env keys added by this run, compose overlays / host tools that existed before, widget index.html substitutions, test accounts created by this run"
   say "DRY_RUN complete: nothing modified"; exit 0
 fi
@@ -209,6 +225,7 @@ cd "$T" || exit 1
 step "backup"; mkdir -p "$BK" "$T/logs"
 cp -p de_bridge.py "$BK/de_bridge.py" 2>/dev/null; cp -R acl/sidecar "$BK/acl-sidecar"; cp -R acl/nginx "$BK/acl-nginx"; [ -f .env ] && { cp -p .env "$BK/.env"; chmod 600 "$BK/.env"; }; [ -f start.sh ] && cp -p start.sh "$BK/start.sh"
 [ -f "$FE/index.html" ] && cp -p "$FE/index.html" "$BK/fe-index.html"
+cp "$HERE/zhtw_lib.sh" "$BK/zhtw_lib.sh"; [ -f "$FE/index.html" ] && { zh_snapshot "$FE" "$BK/zhtw" || say "WARN zh-TW snapshot failed"; }      # zh-TW locale package (v3) state BEFORE any change (the rollback verifies against it too)
 for f in compose.guardrails.yml compose.guardrails.box.yml guard-admin.sh judge-switch.sh check_home_lang.py; do [ -f "$f" ] && cp -p "$f" "$BK/pre.$f"; done      # present before this run (idempotent re-apply): the rollback puts them back instead of deleting
 [ -d guardrails ] && tar czf "$BK/pre.guardrails-dir.tgz" guardrails
 : > "$BK/env-added.txt"; HOME_PRE="$(home_state "$BK/acl-sidecar/policy/rest_allowlist.conf")"; say "deployed /Home allowlist before this run: GET /Home -> $HOME_PRE"
@@ -288,22 +305,32 @@ done
 step "frontend"
 case "$FE_STATE" in
   ok)
-    cp -R "$FEP/files/assets/." "$FE/assets/" 2>/dev/null || { mkdir -p "$FE/assets" && cp -R "$FEP/files/assets/." "$FE/assets/"; } || rollback "copy widget assets"
+    add_only_tree "$FEP/files/assets" "$FE/assets" || rollback "copy widget assets"
+    say "widget assets: added $AO_ADD, identical (skipped) $AO_SAME, different content (NOT overwritten) $AO_DIFF"; FE_CONFLICTS="$AO_DIFFN"
     mkdir -p "$FE/images" && for im in "$FEP"/files/images/*; do [ -f "$im" ] && { [ -e "$FE/images/$(basename "$im")" ] || cp "$im" "$FE/images/"; }; done   # add-only: never replaces what the branding package installed
     [ -e "$FE/manifest-astai-v1.json" ] || { [ -f "$FEP/files/manifest-astai-v1.json" ] && cp "$FEP/files/manifest-astai-v1.json" "$FE/"; }
     : > "$BK/fe-applied.tsv"      # old<TAB>new pairs ACTUALLY substituted in this run: the rollback reverses exactly these (so an index.html injection added later, e.g. digital-mt-rename, survives a rollback)
     while IFS="$(printf '\t')" read -r old new; do
       [ -n "$old" ] || continue
-      o_esc=$(printf '%s' "$old" | sed 's/[.[\*^$]/\\&/g')
-      grep -qF "$old" "$FE/index.html" && { printf '%s\t%s\n' "$old" "$new" >> "$BK/fe-applied.tsv"; sed "s|$o_esc|$new|g" "$FE/index.html" > "$FE/index.html.new" && cat "$FE/index.html.new" > "$FE/index.html"; rm -f "$FE/index.html.new"; }
+      zh_strip "$FE/index.html" | grep -qF "$old" && { printf '%s\t%s\n' "$old" "$new" >> "$BK/fe-applied.tsv"; zh_subst "$old" "$new" "$FE/index.html" > "$FE/index.html.new" && cat "$FE/index.html.new" > "$FE/index.html"; rm -f "$FE/index.html.new"; }
     done < "$FEP/rename_map.tsv"
-    miss=0; for a in $(grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' "$FE/index.html" | sort -u); do [ -f "$FE/$a" ] || { say "index.html references missing $a"; miss=1; }; done
+    miss=0; for a in $(zh_strip "$FE/index.html" | grep -oE 'assets/[A-Za-z0-9_.-]+\.(js|css)' | sort -u); do [ -f "$FE/$a" ] || { say "index.html references missing $a"; miss=1; }; done
     [ $miss = 0 ] || rollback "index.html references missing widget asset"
     if command -v python3 >/dev/null 2>&1; then python3 "$HERE/check_widget_names.py" "$FE" --index >"$BK/fe-name-check.json" || rollback "deployed widget still shows a legacy name / subtitle (see $BK/fe-name-check.json)"; fi
     say "widget assets applied (legacy-name + subtitle check on the deployed bundle: OK)" ;;
   applied) say "widget assets already applied" ;;
   *) say "WARN widget UI NOT updated ($FE_STATE); weekly rating works server side only until the front-end is rebuilt" ;;
 esac
+# ---- 7c. zh-TW locale package (v3) preserved?  (verified in every FE state, also when the widget step was skipped)
+if [ -f "$FE/index.html" ]; then
+  if zh_verify "$FE" "$BK/zhtw" "$FEP/files/assets"; then
+    case "$ZH_STATE" in
+      not-present) say "zh-TW locale package: not present (nothing to preserve)" ;;
+      *) say "zh-TW locale preserved: importmap + locale blocks byte-identical (1 begin/end each), messages-zh_TW chunk(s) present with unchanged sha256, importmap before the first module script/modulepreload"
+         [ -z "$ZH_WARN" ] || { say "WARN zh-TW: $ZH_WARN"; [ -z "$ZH_MISSING" ] || say "WARN zh-TW users would fall back to zh-CN for: $ZH_MISSING -> run apply_zh_tw.sh of the zh-TW locale package again (idempotent; it rescans the bundles and extends the importmap). No rollback."; } ;;
+    esac
+  else RB_INDEX=1; rollback "zh-TW locale package damaged by the widget step:$ZH_ERR"; fi
+fi
 
 # ---- 8. health checks
 step "health"

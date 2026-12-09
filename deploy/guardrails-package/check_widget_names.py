@@ -33,6 +33,9 @@ INJECT = re.compile(r"<!--\s*astai-digital-mt-rename:begin.*?astai-digital-mt-re
 
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+# The zh-TW locale package injects two blocks (importmap keyed by OLD messages-zh-*.js names + a locale script).  Their file names are URL labels, not loaded widget files: they are ignored
+# when following the index.html closure (otherwise a stale old chunk that is still on disk would be scanned) and when scanning index.html itself.
+ZH_BLOCK = re.compile(r"<!--\s*(astai-zh-tw(?:-b)?):begin\s*-->.*?<!--\s*\1:end\s*-->", re.S)
 
 
 def closure(root):
@@ -45,7 +48,9 @@ def closure(root):
             by_name.setdefault(f, []).append(os.path.join(d, f))
     seen, todo = {idx}, [idx]
     while todo:
-        t = read(todo.pop())
+        cur = todo.pop(); t = read(cur)
+        if cur == idx:
+            t = ZH_BLOCK.sub("", t)
         for name in set(REF.findall(t)):
             for p in by_name.get(name, []):      # hashed names are unique within a build
                 if p not in seen:
@@ -68,6 +73,8 @@ def main(argv):
         t = read(p)
         if p.endswith("index.html") and INJECT.search(t):
             t = INJECT.sub("", t); excluded.append("index.html: astai-digital-mt-rename injection block")
+        if p.endswith("index.html") and ZH_BLOCK.search(t):
+            t = ZH_BLOCK.sub("", t); excluded.append("index.html: astai-zh-tw locale blocks")
         if p.endswith(".html"):
             t = HTML_COMMENT.sub("", t)                      # HTML comments are not user-visible (the live index.html carries Chinese maintenance comments)
         for m in LEGACY_RE.finditer(t):

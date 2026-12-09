@@ -5,7 +5,7 @@
   base_dist  the build(s) currently deployed, ':'-separated (its index.html names the OLD hashed files) - the old->new file-name map is derived from the two index.html files
   out_dir    receives  files/assets/*   (every non-.map asset of new_dist; add-only on the target, hashed names never collide)
                        rename_map.tsv   old<TAB>new   (only names that differ; applied to the target's index.html by exact string substitution)
-Nothing else of the target's fe-dist is touched (index.html keeps its Google-login / notice / runtime-config injections).
+Nothing else of the target's fe-dist is touched (index.html keeps its Google-login / notice / runtime-config / zh-TW locale injections; the zh-TW marker blocks of a base index.html are ignored when deriving the map).
 """
 import os, re, shutil, sys
 
@@ -14,8 +14,12 @@ REF = re.compile(r"assets/([A-Za-z0-9_.-]+\.(?:js|css))")
 split = lambda n: re.match(r"^(.*)-[A-Za-z0-9_-]{6,12}\.(js|css)$", n)
 
 
+# the zh-TW locale package injects two marker blocks into a deployed index.html (importmap keyed by messages-zh-*.js names): they are not part of the vite build's own references and must never feed the rename map
+ZH_BLOCK = re.compile(r"<!-- (astai-zh-tw(?:-b)?):begin -->.*?<!-- \1:end -->", re.S)
+
+
 def refs(d):
-    return sorted(set(REF.findall(open(os.path.join(d, "index.html"), encoding="utf-8").read())))
+    return sorted(set(REF.findall(ZH_BLOCK.sub("", open(os.path.join(d, "index.html"), encoding="utf-8").read()))))
 
 
 key = lambda n: (split(n).group(1).rstrip("-"), split(n).group(2)) if split(n) else (n, "")

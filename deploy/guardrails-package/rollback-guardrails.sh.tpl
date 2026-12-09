@@ -3,6 +3,7 @@
 # usage: rollback-guardrails.sh [backup_dir]      (default: the newest ~/astai-trial/backups/guardrails-*)
 # v1.6.1: the sidecar tree INCLUDING policy/ is restored byte-for-byte (verified with cmp); only the .env keys this run added are removed (a whole-file restore only when GUARD_LLM_JUDGE was overridden);
 # compose overlays / host tools that existed before the run are put back instead of deleted; judge-switch.sh and check_home_lang.py are removed (or restored).
+# zh-TW locale package (v3) coexistence: the file-name reversal skips its two index.html blocks, messages-zh_TW chunks are never removed, and the rollback verifies both against the snapshot apply.sh took (backup dir zhtw/).
 # Restores: de_bridge.py, access-gateway sidecar + nginx includes, .env, start.sh, fe-dist/index.html (the guardrails file-name substitutions are reversed in place; later injections are kept), removes the guardrails/rating overlay (DE api falls back to its image code), removes guard-admin.sh, and removes the test accounts acl_guard_t1/t2 (+ their credential lines) that this deployment created.
 # DB tables agent_meta.guard_* and agent_meta.weekly_rating* are additive and are kept (harmless when the code is rolled back; ratings are not lost); drop them by hand only if wanted.
 set -u
@@ -46,14 +47,24 @@ elif [ -f "$B/.env" ]; then cp -p "$B/.env" "$T/.env"; chmod 600 "$T/.env"; say 
 [ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
 # widget: reverse EXACTLY the file-name substitutions apply.sh made (fe-applied.tsv, new->old).  Anything else added to index.html since (e.g. the digital-mt-rename injection block, branding-cleanup)
 # is kept; added hashed assets stay on disk, unreferenced.  If nothing was recorded, or the result cannot be proven consistent, fall back to the saved whole-file copy only when index.html is otherwise unchanged.
+# The two zh-TW locale blocks (<!-- astai-zh-tw:begin/end -->, <!-- astai-zh-tw-b:begin/end -->) are never touched by the reversal (zh_subst skips them); assets/messages-zh_TW-*.js is never deleted.
+if [ -f "$B/zhtw_lib.sh" ]; then . "$B/zhtw_lib.sh"; else zh_subst(){ sed "s|$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')|$2|g" "$3"; }; zh_strip(){ cat "$1"; }; fi
 if [ -d "$T/fe-dist" ] && [ -f "$T/fe-dist/index.html" ]; then
-  if [ -s "$B/fe-applied.tsv" ]; then
+  if [ "${GUARD_RB_RESTORE_INDEX:-0}" = 1 ] && [ -f "$B/fe-index.html" ]; then      # automatic rollback inside the apply (deploy lock held, nothing else edited index.html): the whole pre-run file is the safest state
+    cp -p "$B/fe-index.html" "$T/fe-dist/index.html"; say "fe-dist/index.html restored whole from the pre-deployment copy (automatic rollback; includes the original zh-TW blocks)"
+  elif [ -s "$B/fe-applied.tsv" ]; then
     while IFS="$(printf '\t')" read -r old new; do
-      [ -n "$new" ] || continue; n_esc=$(printf '%s' "$new" | sed 's/[.[\*^$]/\\&/g')
-      grep -qF "$new" "$T/fe-dist/index.html" && { sed "s|$n_esc|$old|g" "$T/fe-dist/index.html" > "$T/fe-dist/index.html.rb" && cat "$T/fe-dist/index.html.rb" > "$T/fe-dist/index.html"; rm -f "$T/fe-dist/index.html.rb"; }
+      [ -n "$new" ] || continue
+      zh_strip "$T/fe-dist/index.html" | grep -qF "$new" && { zh_subst "$new" "$old" "$T/fe-dist/index.html" > "$T/fe-dist/index.html.rb" && cat "$T/fe-dist/index.html.rb" > "$T/fe-dist/index.html"; rm -f "$T/fe-dist/index.html.rb"; }
     done < "$B/fe-applied.tsv"
     if [ -f "$B/fe-index.html" ] && cmp -s "$B/fe-index.html" "$T/fe-dist/index.html"; then say "fe-dist/index.html is byte-identical to the pre-deployment copy"; else say "fe-dist/index.html: guardrails file names reverted; other changes made since the deployment were kept (expected when another package injected into it)"; fi
   elif [ -f "$B/fe-index.html" ]; then say "no widget substitutions recorded (front end was not changed by this deployment): index.html left as is"; fi
+fi
+# zh-TW locale package: the state recorded before the apply must still be there after the rollback (blocks byte-identical, chunks present with the same sha256).  Verification only; nothing is changed here.
+if [ -f "$B/zhtw/present" ] && [ -f "$B/zhtw_lib.sh" ] && [ -f "$T/fe-dist/index.html" ]; then
+  if [ "$(cat "$B/zhtw/present")" != 1 ]; then say "zh-TW locale package: was not present before this deployment (nothing to preserve)"
+  elif ZH_SKIP_KEYS=1 zh_verify "$T/fe-dist" "$B/zhtw"; then say "zh-TW locale preserved after rollback: importmap + locale blocks byte-identical to the pre-deployment state, messages-zh_TW chunk(s) present with unchanged sha256"
+  else say "WARN zh-TW locale package differs after rollback:$ZH_ERR -> run apply_zh_tw.sh of the zh-TW locale package again (idempotent)"; fi
 fi
 rm -f "$T/compose.guardrails.yml" "$T/compose.guardrails.box.yml" "$T/guard-admin.sh" "$T/judge-switch.sh" "$T/check_home_lang.py"; rm -rf "$T/guardrails"
 for f in compose.guardrails.yml compose.guardrails.box.yml guard-admin.sh judge-switch.sh check_home_lang.py; do [ -f "$B/pre.$f" ] && { cp -p "$B/pre.$f" "$T/$f"; say "restored $f (existed before this run)"; }; done

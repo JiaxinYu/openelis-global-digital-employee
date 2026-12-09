@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"; OUT="$
 W="$(mktemp -d)"; P="$W/deploy-guardrails"; mkdir -p "$P/payload/sidecar" "$P/payload/nginx" "$P/payload/digital-employee-app" "$P/payload/migrations" "$P/docs"
 FE_BASE_SHA="f04c1c8b8e2589ab045f7df08e5b10ee0384c4d8149b4f43d7446416192155fa"     # deploy-guardrails-v1.5.1.tgz (live-tested widget)
 sha(){ if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d" " -f1; else shasum -a 256 "$1" | cut -d" " -f1; fi; }
-cp "$HERE/apply.sh" "$HERE/compose.guardrails.yml" "$HERE/compose.guardrails.box.yml" "$HERE/make-frontend-delta.py" "$HERE/check_widget_names.py" "$HERE/check_home_lang.py" "$HERE/rollback-guardrails.sh.tpl" "$HERE/guard-admin.sh.tpl" "$HERE/judge-switch.sh.tpl" "$HERE/VERSION" "$P/"
+cp "$HERE/apply.sh" "$HERE/compose.guardrails.yml" "$HERE/compose.guardrails.box.yml" "$HERE/make-frontend-delta.py" "$HERE/check_widget_names.py" "$HERE/check_home_lang.py" "$HERE/rollback-guardrails.sh.tpl" "$HERE/guard-admin.sh.tpl" "$HERE/judge-switch.sh.tpl" "$HERE/zhtw_lib.sh" "$HERE/VERSION" "$P/"
 mkdir -p "$P/accounts"; cp "$HERE/accounts/"*.tpl "$P/accounts/"
 cp -R "$HERE/docs/." "$P/docs/"
 cp -R "$REPO/services/digital-employee/app" "$P/payload/digital-employee-app/app"
