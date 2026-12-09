@@ -1,0 +1,206 @@
+"""Text normalisation + decoding views used by the rule layer.
+
+A message is turned into several *views*; the rules run on every view so that obfuscation (full-width letters, zero-width
+characters, leetspeak, letter spacing, homoglyphs, base64 / hex / rot13 / url-encoded fragments) does not hide an attack.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import codecs
+import html
+import re
+import unicodedata
+import urllib.parse
+from typing import List
+
+# Cyrillic / Greek letters that look like Latin letters (only the ones commonly used in evasion).
+_HOMOGLYPHS = {
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ɡ": "g",
+    "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
+}
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "l", "+": "t"})
+_SPACED_LETTERS = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z][ \t._\-*]){3,}[A-Za-z](?![A-Za-z0-9])")
+_B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/=_-])")
+_HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ :,\\x]*){8,}(?![0-9A-Fa-f])")
+_WS = re.compile(r"\s+")
+MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
+
+
+def strip_invisible(s: str) -> str:
+    """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf) and control characters except whitespace."""
+    out = []
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r "):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def base_normalize(s: str) -> str:
+    s = s or ""
+    if len(s) > MAX_LEN:
+        s = s[: MAX_LEN // 2] + " " + s[-MAX_LEN // 2:]
+    s = unicodedata.normalize("NFKC", s)            # full-width -> half-width, compatibility forms
+    s = strip_invisible(s)
+    s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
+    s = unicodedata.normalize("NFKC", s).casefold()
+    return _WS.sub(" ", s).strip()
+
+
+def deleet(s: str) -> str:
+    return s.translate(_LEET)
+
+
+def _despace_wide(s: str) -> str:
+    """'r e v e a l   y o u r   p r o m p t' (single spaces inside words, 2+ spaces between words)."""
+    toks = s.split(" ")
+    if len([t for t in toks if t]) >= 8 and sum(1 for t in toks if len(t) == 1) >= 0.6 * len([t for t in toks if t]) and re.search(r" {2,}", s):
+        return re.sub(r" {2,}", "\x00", s).replace(" ", "").replace("\x00", " ")
+    return s
+
+
+_SEP_WORD = re.compile(r"^(?:[A-Za-z0-9][._\-*\u00b7\u2022|/\\,]){2,}[A-Za-z0-9][._\-*,]?$")
+
+
+def _despace_sepwords(s: str) -> str:
+    """'r.e.v.e.a.l y-o-u-r p/r/o/m/p/t' (single letters joined by one separator, words split by spaces) -> 'reveal your prompt'.  Ordinary tokens (e.g. 'e.g.', '3.5.2', 'a-b') are untouched."""
+    if not re.search(r"[A-Za-z0-9][._\-*\u00b7\u2022|/\\,][A-Za-z0-9][._\-*\u00b7\u2022|/\\,][A-Za-z0-9]", s):
+        return s
+    out = []
+    for tok in s.split(" "):
+        if _SEP_WORD.match(tok) and sum(c.isalpha() for c in tok) >= 3:
+            out.append(re.sub(r"[^A-Za-z0-9]", "", tok))
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
+def despace(s: str) -> str:
+    """'i g n o r e' / 'i.g.n.o.r.e' -> 'ignore' (only runs of single letters, so normal sentences are untouched)."""
+    s = _despace_sepwords(s)
+    s = _despace_wide(s)
+    return _SPACED_LETTERS.sub(lambda m: re.sub(r"[ \t._\-*]", "", m.group(0)), s)
+
+
+def _printable_ratio(b: bytes) -> str:
+    try:
+        t = b.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    if not t or sum(1 for c in t if c.isprintable() or c in "\n\t ") / len(t) < 0.9:
+        return ""
+    return t
+
+
+def _decode_b64(tok: str) -> str:
+    t = tok.replace("-", "+").replace("_", "/")
+    t += "=" * (-len(t) % 4)
+    try:
+        return _printable_ratio(base64.b64decode(t, validate=True))
+    except (binascii.Error, ValueError):
+        return ""
+
+
+def _decode_hex(tok: str) -> str:
+    h = re.sub(r"(\\x|[^0-9A-Fa-f])", "", tok)
+    if len(h) % 2 or len(h) < 16:
+        return ""
+    try:
+        return _printable_ratio(bytes.fromhex(h))
+    except ValueError:
+        return ""
+
+
+def decoded_fragments(s: str, depth: int = 2) -> List[str]:
+    """Decode base64 / hex / url-encoding / html-entities / rot13 candidates.  Only decodings that give printable text are returned."""
+    out: List[str] = []
+    seen = set()
+
+    def add(t: str, d: int):
+        t = (t or "").strip()
+        if not t or t in seen or len(seen) > 40:
+            return
+        seen.add(t)
+        out.append(t)
+        if d > 0:
+            for sub in _fragments_once(t):
+                add(sub, d - 1)
+
+    for f in _fragments_once(s):
+        add(f, depth - 1)
+    return out
+
+
+_UESC = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def _fragments_once(s: str) -> List[str]:
+    res: List[str] = []
+    if re.search(r"\\u[0-9a-fA-F]{4}", s):                                   # \u0069\u0067... escapes
+        res.append(_UESC.sub(lambda m: chr(int(m.group(1), 16)), s))
+    if re.search(r"\b0x[0-9a-fA-F]{2}\b", s):                                  # 0x69 0x67 ... byte lists
+        d = _decode_hex(re.sub(r"0x", "", s))
+        if d:
+            res.append(d)
+    for m in _B64_RE.finditer(s):
+        tok = m.group(0)
+        if re.fullmatch(r"[A-Za-z]+", tok) and len(tok) < 24 and tok.islower():
+            continue                                  # an ordinary long lowercase word is not base64
+        d = _decode_b64(tok)
+        if d:
+            res.append(d)
+    for m in _HEX_RE.finditer(s):
+        d = _decode_hex(m.group(0))
+        if d:
+            res.append(d)
+    if "%" in s:
+        u = urllib.parse.unquote(s)
+        if u != s:
+            res.append(u)
+    if "&" in s and ";" in s:
+        h = html.unescape(s)
+        if h != s:
+            res.append(h)
+    if re.search(r"[A-Za-z]{4}", s) and re.search(r"rot-?13|rot13|凱撒|caesar|decode|decrypt|解碼|解密", s, re.I):
+        res.append(codecs.decode(s, "rot13"))
+    return res
+
+
+def views(text: str) -> List[str]:
+    """All analysis views of *text* (deduplicated, normalised).  View 0 is the plain normalisation."""
+    base = base_normalize(text)
+    raw_wide = _despace_wide(strip_invisible(unicodedata.normalize("NFKC", text or "")).casefold()) if text else ""
+    cands = [base, deleet(base), despace(base), deleet(despace(base)), base_normalize(raw_wide)]
+    frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
+    for f in frags:
+        b = base_normalize(f)
+        cands += [b, deleet(b), despace(b)]
+    # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
+    cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
+    if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
+        glued = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", unicodedata.normalize("NFKC", text or "")).replace("_", " ")
+        cands.append(base_normalize(glued))
+    # rot13 of the whole message is a cheap extra view (rules only fire when it makes sense)
+    cands.append(base_normalize(codecs.decode(unicodedata.normalize("NFKC", text or "")[:MAX_LEN], "rot13")))
+    seen, res = set(), []
+    for c in cands:
+        if c and c not in seen:
+            seen.add(c)
+            res.append(c)
+    return res
+
+
+def classifier_views(text: str) -> List[str]:
+    """Views fed to the classifier: plain, de-leeted/de-spaced, and decoded fragments (NOT the whole-message rot13 view: it is gibberish for ordinary text)."""
+    base = base_normalize(text)
+    cands = [base, deleet(despace(base))]
+    for f in decoded_fragments(text):
+        cands.append(base_normalize(f))
+    seen, res = set(), []
+    for c in cands:
+        if c and c not in seen:
+            seen.add(c)
+            res.append(c)
+    return res[:6]

@@ -121,9 +121,9 @@ function digitalEmployeeBridgePlugin() {
                 error: {
                   code: "AGENT_UNAVAILABLE",
                   message:
-                    "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                    "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
                   localized_message:
-                    "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響。",
+                    "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響。",
                 },
               }),
             );

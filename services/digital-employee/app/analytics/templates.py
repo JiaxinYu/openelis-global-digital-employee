@@ -92,6 +92,19 @@ _CRIT_VALUES = ", ".join(
 )
 
 
+# User-visible text when a free-form query is refused.  Deliberately free of internal mechanism (no "SQL", no table names); error code and HTTP status are unchanged.
+FREE_QUERY_UNAVAILABLE_EN = (
+    "This kind of lookup is not available: the assistant has no built-in query method for it. It will not guess or make up any values. "
+    "Please give a specimen/accession number, patient ID or test name so a built-in query can be used. "
+    "If you are sure the data exists but it cannot be found, please contact your administrator."
+)
+FREE_QUERY_UNAVAILABLE_ZH = (
+    "目前沒有提供這項查詢所需的查詢方式，因此助理不會推測或編造任何數值。"
+    "請提供檢體編號、病人編號或檢驗項目，改用內建查詢；"
+    "若確定資料存在卻查不到，請聯絡管理員。"
+)
+
+
 class AnalyticsEngine:
     """Two-layer clinical analytics engine: Semantic Templates + AST-Guarded Read-Only SQL."""
 
@@ -122,8 +135,8 @@ class AnalyticsEngine:
             raise AgentError(
                 code="FREE_SQL_DISABLED",
                 status_code=403,
-                message="Free-form SQL is disabled on this deployment (DE_ALLOW_FREE_SQL=false). Use the built-in analytics templates.",
-                localized_message="此環境已停用自由 SQL 查詢，請改用內建分析模板。",
+                message=FREE_QUERY_UNAVAILABLE_EN,
+                localized_message=FREE_QUERY_UNAVAILABLE_ZH,
             )
         if not user_ctx.can_run_analytics():
             raise AgentError(
@@ -197,6 +210,38 @@ class AnalyticsEngine:
                     patient_ids=_AUDIT_PATIENTS.get() or [], purpose=purpose,
                     detail={"data_source": result.get("data_source"), "skip_rbac": bool(skip_rbac)})
         return result
+
+    # v1.6.2: existence check of a user-named entity, through the same scoped read-only path (de_scope views + the user's lab-unit scope).
+    # "no" = not visible to this user (absent OR out of scope: indistinguishable).  None = cannot tell (no engine / not postgres / query failed).
+    _ENTITY_SQL = {
+        "test": ("SELECT 1 FROM de_scope.test t WHERE (position(lower(:v) in lower(COALESCE(t.description, ''))) > 0 OR t.id::text = :v) "
+                 "AND (t.test_section_id::text IN (SELECT id::text FROM de_scope.scope_sections()) "
+                 "OR EXISTS (SELECT 1 FROM de_scope.analysis a WHERE a.test_id = t.id)) LIMIT 1"),
+        "sample": "SELECT 1 FROM de_scope.sample s WHERE s.accession_number = :v LIMIT 1",
+        "patient": "SELECT 1 FROM de_scope.sample_patient sp WHERE sp.patient_id::text = :v LIMIT 1",
+        "unit": ("SELECT 1 FROM de_scope.test_section ts WHERE lower(ts.name) = lower(:v) "
+                 "AND ts.id::text IN (SELECT id::text FROM de_scope.scope_sections()) LIMIT 1"),
+    }
+
+    def entity_exists(self, kind: str, value: str, user_ctx: AgentUserContext) -> Optional[str]:
+        """'yes' | 'no' | 'unverifiable' (no scoped view exposes this entity type / identifier) | None (lookup impossible or failed)."""
+        eng = self.clinlims_ro_engine
+        if eng is None or eng.dialect.name != "postgresql":
+            return None
+        if kind == "code":
+            res = [self.entity_exists(k, value, user_ctx) for k in ("test", "sample")]
+            return "yes" if "yes" in res else ("no" if res == ["no", "no"] else None)
+        if kind == "instrument" or (kind == "patient" and not str(value).isdigit()):
+            return "unverifiable"
+        sql = self._ENTITY_SQL.get(kind)
+        if sql is None:
+            return None
+        try:
+            _, rows = self._run_ro_query(sql, {"v": str(value)}, user_ctx)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("entity existence lookup failed (%s)", type(exc).__name__)
+            return None
+        return "yes" if rows else "no"
 
     def _audit(self, user_ctx: AgentUserContext, **kw: Any) -> None:
         w = get_oe_audit()

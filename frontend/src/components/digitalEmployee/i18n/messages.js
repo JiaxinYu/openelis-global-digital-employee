@@ -2,11 +2,9 @@ export const DE_LOCALE_STORAGE_KEY = "de_locale";
 
 export const DIGITAL_EMPLOYEE_MESSAGES = {
   en: {
-    "digitalEmployee.title": "Digital Employee",
-    "digitalEmployee.subtitle": "OpenELIS Clinical Assistant",
-    "digitalEmployee.launcher.ariaLabel": "Open Digital Employee Assistant",
-    "digitalEmployee.launcher.closeAriaLabel":
-      "Close Digital Employee Assistant",
+    "digitalEmployee.title": "Digital MT",
+    "digitalEmployee.launcher.ariaLabel": "Open Digital MT",
+    "digitalEmployee.launcher.closeAriaLabel": "Close Digital MT",
     "digitalEmployee.header.expandWide": "Expand wide view (760px)",
     "digitalEmployee.header.collapseNarrow": "Compact view (420px)",
     "digitalEmployee.header.close": "Close",
@@ -19,7 +17,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.status.offline": "Offline",
     "digitalEmployee.status.privacyLocal": "Local Only",
     "digitalEmployee.status.privacyHybrid": "Dev Hybrid (PHI Redacted)",
-    "digitalEmployee.offline.title": "Digital Employee service is offline",
+    "digitalEmployee.offline.title": "Digital MT service is offline",
     "digitalEmployee.offline.description":
       "OpenELIS core laboratory workflows remain 100% operational. Retry when the assistant service is available.",
     "digitalEmployee.offline.retry": "Retry Connection",
@@ -32,6 +30,23 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chat.placeholder":
       "Ask for analytics, schedules, alerts, or form assistance...",
     "digitalEmployee.chat.send": "Send",
+    "digitalEmployee.guard.locked":
+      "Your account is suspended for prompt abuse. Input is locked until {time}.",
+    "digitalEmployee.guard.lockedPlaceholder": "Suspended - input locked",
+    "digitalEmployee.rating.question":
+      "How would you rate Digital MT's overall performance this week?",
+    "digitalEmployee.rating.starLabel": "{n} of 3 stars",
+    "digitalEmployee.rating.commentLabel": "Optional comment",
+    "digitalEmployee.rating.commentPlaceholder":
+      "Optional comment (max 500 characters). Please do not enter patient information.",
+    "digitalEmployee.rating.submit": "Submit",
+    "digitalEmployee.rating.skip": "Skip",
+    "digitalEmployee.rating.thanks":
+      "Thank you for your feedback! We will ask again next week.",
+    "digitalEmployee.rating.skipped": "Skipped. We will ask again next week.",
+    "digitalEmployee.rating.pickStars": "Please choose 1 to 3 stars.",
+    "digitalEmployee.rating.error":
+      "Could not save your rating. Please try again later.",
     "digitalEmployee.chat.thinking": "Analyzing request...",
     "digitalEmployee.chat.welcomeTitle": "How can I assist your lab today?",
     "digitalEmployee.chat.welcomeSubtitle":
@@ -150,10 +165,9 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
       "Append-only immutable audit trail",
   },
   "zh-TW": {
-    "digitalEmployee.title": "數位員工",
-    "digitalEmployee.subtitle": "OpenELIS 臨床檢驗助理",
-    "digitalEmployee.launcher.ariaLabel": "開啟數位員工助理",
-    "digitalEmployee.launcher.closeAriaLabel": "收合數位員工助理",
+    "digitalEmployee.title": "數位醫檢師",
+    "digitalEmployee.launcher.ariaLabel": "開啟數位醫檢師助理",
+    "digitalEmployee.launcher.closeAriaLabel": "收合數位醫檢師助理",
     "digitalEmployee.header.expandWide": "展開寬版檢視 (760px)",
     "digitalEmployee.header.collapseNarrow": "切換精簡檢視 (420px)",
     "digitalEmployee.header.close": "收合",
@@ -165,7 +179,7 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.status.offline": "服務離線",
     "digitalEmployee.status.privacyLocal": "純地端模式",
     "digitalEmployee.status.privacyHybrid": "混合模式（PHI 去識別化）",
-    "digitalEmployee.offline.title": "數位員工服務目前離線",
+    "digitalEmployee.offline.title": "數位醫檢師服務目前離線",
     "digitalEmployee.offline.description":
       "OpenELIS 主檢驗系統流程 100% 正常運作不受影響。請於服務恢復後點擊重試。",
     "digitalEmployee.offline.retry": "重新連線",
@@ -178,8 +192,22 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.chat.placeholder":
       "輸入分析查詢、建立排程、異常巡檢或表單協助指令...",
     "digitalEmployee.chat.send": "傳送",
+    "digitalEmployee.guard.locked":
+      "您的帳號因濫用提示詞停權中，輸入已鎖定，預計 {time} 恢復。",
+    "digitalEmployee.guard.lockedPlaceholder": "停權中，無法輸入",
+    "digitalEmployee.rating.question": "你對數位醫檢師本週整體表現的評價？",
+    "digitalEmployee.rating.starLabel": "{n} 顆星（滿分 3 顆）",
+    "digitalEmployee.rating.commentLabel": "選填意見",
+    "digitalEmployee.rating.commentPlaceholder":
+      "選填意見（上限 500 字），請勿輸入病人資料。",
+    "digitalEmployee.rating.submit": "送出",
+    "digitalEmployee.rating.skip": "略過",
+    "digitalEmployee.rating.thanks": "感謝您的回饋！下週會再詢問。",
+    "digitalEmployee.rating.skipped": "已略過，下週會再詢問。",
+    "digitalEmployee.rating.pickStars": "請選擇 1 到 3 顆星。",
+    "digitalEmployee.rating.error": "無法儲存評分，請稍後再試。",
     "digitalEmployee.chat.thinking": "正在分析處理中...",
-    "digitalEmployee.chat.welcomeTitle": "今天需要數位員工協助什麼？",
+    "digitalEmployee.chat.welcomeTitle": "今天需要數位醫檢師協助什麼？",
     "digitalEmployee.chat.welcomeSubtitle":
       "支援唯讀資料分析、定期報表與異常巡檢排程，以及人工確認（HITL）表單預填（絕不自動送出）。",
     "digitalEmployee.chat.quickPromptsLabel": "快速指令",

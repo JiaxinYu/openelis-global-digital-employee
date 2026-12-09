@@ -14,6 +14,9 @@ location = /_acl_auth {
     proxy_set_header X-Original-Method $request_method;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    # [login-audit:begin cf-auth]
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    # [login-audit:end cf-auth]
     proxy_connect_timeout 3s;
     proxy_read_timeout 10s;
 }
@@ -21,11 +24,16 @@ location = /_acl_auth {
 location @acl_403 {
     default_type application/json;
     add_header X-ACL-Reason $acl_reason always;
-    return 403 '{"error":"forbidden","reason":"$acl_reason","message":"Access denied by the access gateway."}';
+    return 403 '{"error":"forbidden","reason":"$acl_reason","message":"Access denied by the access gateway.","suspended_until":"$acl_until","detail":"$acl_detail"}';
 }
 location @acl_401 {
     default_type application/json;
     add_header X-ACL-Reason $acl_reason always;
+    # [login-audit:begin 401-superseded]
+    if ($acl_reason = session_superseded) {
+        return 401 '{"error":"unauthorized","reason":"session_superseded","message":"\u60a8\u7684\u5e33\u865f\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u767b\u5165 / Your account was signed in elsewhere","message_zh":"\u60a8\u7684\u5e33\u865f\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u767b\u5165","message_en":"Your account was signed in elsewhere"}';
+    }
+    # [login-audit:end 401-superseded]
     return 401 '{"error":"unauthorized","reason":"$acl_reason","message":"Session expired. Please sign in again."}';
 }
 
@@ -37,7 +45,7 @@ location ~* /fhir {
 }
 
 # Guard proxy: requests whose decision needs the JSON body / must filter the JSON response (patient search, results, validation, reports ...)
-location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|LogbookResults|AccessionValidation|AccessionValidationRange|ResultValidation|results-entry|SampleEdit|GenericSampleOrder|sample-acceptance-checklist|ReportPrint)(/.*)?|ReportPrint)$ {
+location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|LogbookResults|AccessionValidation|AccessionValidationRange|ResultValidation|results-entry|SampleEdit|GenericSampleOrder|sample-acceptance-checklist|ReportPrint)(/.*)?|ReportPrint|ValidateLogin)$ {
     set $acl_up http://access-gateway:8080;
     proxy_pass $acl_up;
     proxy_http_version 1.1;
@@ -45,6 +53,9 @@ location ~ ^/api/OpenELIS-Global/(rest/(patient-search-results|patient-search|Lo
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # [login-audit:begin cf-guard]
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    # [login-audit:end cf-guard]
     proxy_set_header X-Forwarded-Host $oe_forwarded_host;
     proxy_read_timeout 300s;
 }

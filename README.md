@@ -367,3 +367,8 @@ request.
 ### code of conduct
 
 Please see our [Contributor Code of Conduct](./CODE_OF_CONDUCT.md)
+
+## AI guardrails deployment package (v1.6.1)
+Full package built by `deploy/guardrails-package/make-package.sh` (`FE_PAYLOAD_FROM=<deploy-guardrails-v1.5.1.tgz>`). See `deploy/guardrails-package/docs/README_zh.md`.
+The gray-zone LLM judge is **on by default** in the package (`GUARD_LLM_JUDGE=1` written to `.env`; code default stays off). Turn it off with `judge-switch.sh off` or `JUDGE=off` at apply time.
+Azure content-filter 400 / 429 / timeouts always fall back to the rule result; the judge can only refuse or allow and never records a strike.

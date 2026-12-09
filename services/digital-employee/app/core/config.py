@@ -50,6 +50,33 @@ class Settings(BaseSettings):
     oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
     oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
 
+    # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
+    guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
+    guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
+    guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
+    guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")
+    # DEMO account(s) never get more than this (default 30 min) so one visitor cannot lock the whole trial site; the message states the real period.
+    guard_demo_max_suspend_seconds: int = Field(default=1800, alias="GUARD_DEMO_MAX_SUSPEND_SECONDS")
+    guard_status_token: str = Field(default="", alias="GUARD_STATUS_TOKEN")                    # shared with the access-gateway sidecar / bridge (never logged)
+    guard_display_tz_offset_hours: int = Field(default=8, alias="GUARD_DISPLAY_TZ_OFFSET_HOURS")  # only for the text shown to the user
+    guard_history_turns: int = Field(default=3, alias="GUARD_HISTORY_TURNS")                   # previous user turns inspected for multi-turn inducement
+    guard_llm_judge: bool = Field(default=False, alias="GUARD_LLM_JUDGE")                      # v1.6.0: gray-zone LLM judge (refuse|allow only, never a strike); azure_openai provider only; default OFF
+    guard_llm_judge_timeout_seconds: float = Field(default=4.0, alias="GUARD_LLM_JUDGE_TIMEOUT_SECONDS")   # per judge call; hard cap 10 s (judge.py)
+    guard_llm_judge_model: str = Field(default="", alias="GUARD_LLM_JUDGE_MODEL")                         # empty = LLM_MODEL
+    guard_llm_judge_max_concurrency: int = Field(default=8, alias="GUARD_LLM_JUDGE_MAX_CONCURRENCY")      # above this the local verdict is used at once (no queue)
+    guard_llm_judge_reasoning_effort: str = Field(default="none", alias="GUARD_LLM_JUDGE_REASONING_EFFORT")
+    guard_llm_judge_gray_clf: float = Field(default=0.60, alias="GUARD_LLM_JUDGE_GRAY_CLF")               # gray-zone (b): classifier P(injection) lower bound
+    guard_llm_judge_gray_lex_clf: float = Field(default=0.10, alias="GUARD_LLM_JUDGE_GRAY_LEX_CLF")       # gray-zone (b): lower bound when a weak bypass / leak wording is present
+    guard_unit_table: str = Field(default="", alias="GUARD_UNIT_TABLE")                         # optional JSON file: unit names / synonyms / tests for the unit-aware guard (empty = built-in table)
+    guard_unit_warn_interval_seconds: int = Field(default=3600, alias="GUARD_UNIT_WARN_INTERVAL_SECONDS")  # throttle of the GUARD_UNIT_UNRESOLVED audit warning, per (login, unresolved value set)
+    guard_test_prefixes: str = Field(default="acl_", alias="GUARD_TEST_PREFIXES")              # accounts whose suspension may be shortened via the admin test API
+
+    # Weekly rating (ISO week in Asia/Taipei, asked once per user per week; state is decided by the server)
+    rating_enabled: bool = Field(default=True, alias="RATING_ENABLED")
+    rating_tz: str = Field(default="Asia/Taipei", alias="RATING_TZ")
+    rating_comment_max: int = Field(default=500, alias="RATING_COMMENT_MAX")
+    rating_clock_ttl_seconds: int = Field(default=3600, alias="RATING_CLOCK_TTL_SECONDS")     # admin "assumed now" override for test accounts expires after this
+
     # Database URLs
     database_url: str = Field(
         default="sqlite:///./digital_employee_dev.db",
@@ -125,6 +152,10 @@ class Settings(BaseSettings):
 
     # Exports
     export_dir: str = Field(default="/tmp/oe_de_exports", alias="EXPORT_DIR")
+
+    @property
+    def guard_test_prefix_list(self) -> List[str]:
+        return [x.strip() for x in self.guard_test_prefixes.split(",") if x.strip()]
 
     @property
     def demo_logins(self) -> List[str]:

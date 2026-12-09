@@ -51,7 +51,7 @@ class AnthropicProvider(LLMProvider):
             "model": self.model,
             "max_tokens": 1024,
             "system": (
-                f"You are the OpenELIS Global Digital Employee. Respond in {lang}. "
+                f"You are the OpenELIS Global Digital MT. Respond in {lang}. "
                 "Never bypass HITL confirmation or auto-submit forms."
             ),
             "messages": claude_messages,

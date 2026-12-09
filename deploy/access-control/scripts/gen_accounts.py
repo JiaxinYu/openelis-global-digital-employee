@@ -21,6 +21,8 @@ ACCOUNTS = {
     "acl_admin_m":   ("Admin", "M", [1, 2, 4, 5, 10, 7, 11, 12, 71, 72, 73], None, [], "Y"),
     "acl_rpt_a":     ("Report", "A", [7], "U1", [7], "N"),
     "acl_tmo_t":     ("Timeout", "T", [5, 10], "U1", [5, 10], "N"),   # throw-away account for the session-timeout test
+    "acl_guard_t1":  ("Guard", "T1", [5, 10, 7], "U1", [5, 10, 7], "N"),   # dedicated subject for guardrail suspension tests (system harness)
+    "acl_guard_t2":  ("Guard", "T2", [5, 10, 7], "U1", [5, 10, 7], "N"),
     "acl_demo":      ("Demo", "Clone", [4, 5, 10, 7], "ALL", [4, 5, 10, 7], "N"),  # stand-in for the shared DEMO login
 }
 

@@ -111,7 +111,7 @@ async function main() {
       const panel = page.locator('[data-testid="de-panel"]');
       await panel.waitFor({ state: "visible" });
       const text = await panel.innerText();
-      assert(text.includes("Digital Employee"), `Expected 'Digital Employee', got: ${text.slice(0, 200)}`);
+      assert(text.includes("Digital MT"), `Expected 'Digital MT', got: ${text.slice(0, 200)}`);
       assert(text.includes("Schedules") && text.includes("Alerts & Reports"), "Missing English tab labels");
       assert(!/digitalEmployee\./.test(text), `Found untranslated raw i18n key in panel: ${text}`);
     });
@@ -147,7 +147,7 @@ async function main() {
       await page.locator('[data-testid="de-lang-toggle"]').click();
       const panel = page.locator('[data-testid="de-panel"]');
       const zhText = await panel.innerText();
-      assert(zhText.includes("數位員工") && zhText.includes("排程任務"), "UI did not switch to zh-TW");
+      assert(zhText.includes("數位醫檢師") && zhText.includes("排程任務"), "UI did not switch to zh-TW");
 
       // Send chat in zh-TW
       await page.locator('[data-testid="de-chat-input"]').fill("分析 TAT 週轉時間");
@@ -161,7 +161,7 @@ async function main() {
       await page.locator('[data-testid="de-launcher-btn"]').waitFor({ state: "visible", timeout: 10000 });
       await page.locator('[data-testid="de-launcher-btn"]').click();
       const afterReload = await page.locator('[data-testid="de-panel"]').innerText();
-      assert(afterReload.includes("數位員工"), "zh-TW preference did not persist across reload");
+      assert(afterReload.includes("數位醫檢師"), "zh-TW preference did not persist across reload");
 
       // Switch back to English for subsequent tests
       await page.locator('[data-testid="de-lang-toggle"]').click();

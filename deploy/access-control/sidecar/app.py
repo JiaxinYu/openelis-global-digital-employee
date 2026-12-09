@@ -8,7 +8,7 @@
 Identity: the browser's session cookie is exchanged for the user via OE's own /session (cached <=10 s); account state and lab-unit
 assignments come from a read-only DB role (oe_acl_ro).  Everything fails closed (DB/OE error -> 503, not allow).
 """
-import fnmatch, hashlib, hmac, json, os, re, sys, threading, time, urllib.parse, uuid
+import fnmatch, hashlib, http.cookiejar, hmac, json, os, re, sys, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -17,6 +17,11 @@ import psycopg
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit
 import audit_db
+import guard_client
+# [login-audit:begin import]
+import login_audit
+login_audit.bind(sys.modules[__name__])
+# [login-audit:end import]
 
 E = os.environ.get
 OE = E("OE_BASE_URL", "https://oe.openelis.org:8443").rstrip("/")
@@ -37,7 +42,29 @@ BACKGROUND = ["/rest/notifications", "/rest/digital-employee/notifications", "/r
 ADMIN_ROLE = "Global Administrator"
 GW_KEY = (E("ACL_GATEWAY_HMAC_KEY", "") or (open(E("ACL_GATEWAY_HMAC_KEY_FILE")).read().strip() if E("ACL_GATEWAY_HMAC_KEY_FILE") and os.path.exists(E("ACL_GATEWAY_HMAC_KEY_FILE")) else "")).encode()
 
-oe = httpx.Client(verify=False, timeout=20.0, follow_redirects=False)
+
+
+class NoCookies(http.cookiejar.CookiePolicy):
+    """Cookie policy that never stores and never returns a cookie.  The `oe` client is SHARED by every user: with a cookie jar, the JSESSIONID that OE returns for
+    one user's /ValidateLogin was replayed on the next user's login forward, and OE's session-fixation protection then invalidated the first user's session
+    (everybody already logged in was logged out whenever someone else logged in).  Cookies are only ever sent explicitly (Cookie header of the original request)."""
+    netscape = True
+    rfc2965 = False
+    hide_cookie2 = False
+
+    def set_ok(self, cookie, request): return False
+    def return_ok(self, cookie, request): return False
+    def domain_return_ok(self, domain, request): return False
+    def path_return_ok(self, path, request): return False
+
+
+def no_cookie_client(**kw):
+    c = httpx.Client(**kw)
+    c.cookies.jar.set_policy(NoCookies())
+    return c
+
+
+oe = no_cookie_client(verify=False, timeout=20.0, follow_redirects=False)
 _lock = threading.Lock()
 _sess_cache, _last_active = {}, {}
 _hmac_key = None
@@ -308,6 +335,39 @@ def sid_of(cookie):
     return hashlib.sha256((m.group(1) if m else cookie or "").encode()).hexdigest()
 
 
+LOGIN_PATH = "/ValidateLogin"
+
+
+def login_name_from_body(content_type, body_bytes):
+    """loginName of a POST /ValidateLogin request (form-urlencoded or JSON; the OE login form field is 'loginName'); '' when absent.  Never logs the body (it carries the password)."""
+    try:
+        ct = (content_type or "").lower()
+        if "json" in ct:
+            j = json.loads(body_bytes or b"{}")
+            v = j.get("loginName") or j.get("username") or j.get("login") if isinstance(j, dict) else ""
+        else:
+            qs = urllib.parse.parse_qs((body_bytes or b"").decode("utf-8", "replace"), keep_blank_values=True)
+            v = (qs.get("loginName") or qs.get("username") or qs.get("login") or [""])[0]
+        return str(v or "").strip()[:128]
+    except Exception:
+        return ""
+
+
+def decide_login(method, raw_uri, login):
+    """Pre-authentication check for the OE login endpoint: a login name that is suspended (matched ignoring case) is refused with 403 + recovery time BEFORE OE
+    validates the password.  Returns a Decision to deny, or None to let OE handle the request.  Lookup failure -> fail-open unless GUARD_FAIL_MODE=closed (guard_client)."""
+    if method != "POST" or not login:
+        return None
+    path = normalize(raw_uri.partition("?")[0])
+    if path is None or not path.startswith(API) or path[len(API):] != LOGIN_PATH:
+        return None
+    gst = guard_client.check(login.lower())
+    if gst and gst.get("suspended"):
+        return Decision(False, 403, "guard_suspended", ident=dict(login=login), roles=set(),
+                        ctx=dict(until=gst.get("suspended_until"), strike_count=gst.get("strike_count"), remaining=gst.get("remaining_seconds")))
+    return None
+
+
 def decide(method, raw_uri, headers, body=None):
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
@@ -323,6 +383,11 @@ def decide(method, raw_uri, headers, body=None):
     cookie = headers.get("Cookie", "")
     if headers.get("Authorization") and not any(rel.startswith(x) or npath.startswith(x) for x in BASIC_EXCEPTIONS):
         return Decision(False, 403, "http_basic_disabled")
+    # [login-audit:begin superseded]
+    _sup = login_audit.check_superseded(rel, cookie)
+    if _sup is not None:
+        return Decision(False, 401, "session_superseded", ident=dict(login=_sup.get("login", "")), roles=set())
+    # [login-audit:end superseded]
     sess = get_session(cookie)
     if not sess:
         return Decision(True, 200, "anonymous")              # not logged in: OE's own behaviour
@@ -333,6 +398,13 @@ def decide(method, raw_uri, headers, body=None):
         kill_session(cookie, sess)
         return Decision(False, 403, "account_disabled", ident=ident or dict(login=login), roles=roles)
     ident["roles"] = roles
+    # AI guardrails: an account suspended for prompt abuse is blocked on EVERY /api request (except Logout); expiry / early lift are handled by the DE api (<=10 s cache)
+    gst = guard_client.check(login)
+    if gst and gst.get("suspended") and rel != "/Logout":
+        if guard_client.KILL_SESSION:
+            kill_session(cookie, sess)
+        return Decision(False, 403, "guard_suspended", ident=ident, roles=roles,
+                        ctx=dict(until=gst.get("suspended_until"), strike_count=gst.get("strike_count"), remaining=gst.get("remaining_seconds")))
     interactive = not any(rel.startswith(b) for b in BACKGROUND)
     sid = sid_of(cookie); now = time.time()
     with _lock:
@@ -346,6 +418,9 @@ def decide(method, raw_uri, headers, body=None):
         with _lock: _last_active.pop(sid, None)
         kill_session(cookie, sess)
         return Decision(False, 401, "session_idle_timeout", ident=ident, roles=roles)
+    # [login-audit:begin touch]
+    login_audit.touch(cookie, login, rel, interactive)
+    # [login-audit:end touch]
     is_logout = rel in ("/Logout", "/session")
     is_demo = login in DEMO_LOGINS
     if is_demo and not ALLOW_DEMO and rel != "/Logout":
@@ -401,6 +476,10 @@ def mask(v):
 
 
 def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None, to_jsonl=False):
+    # [login-audit:begin audit-skip]
+    if reason == "session_superseded" and not login_audit.superseded_audit_due(headers):
+        return None
+    # [login-audit:end audit-skip]
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
@@ -410,6 +489,9 @@ def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=No
           "purpose": ("REGISTRATION" if d.ctx.get("is_rec") else "UNSPECIFIED"),
           "client_ip": (headers.get("X-Forwarded-For") or headers.get("X-Real-IP") or "").split(",")[0].strip(), "peer_ip": headers.get("X-Real-IP", ""),
           "request_id": headers.get("X-Request-Id") or uuid.uuid4().hex[:16]}
+    # [login-audit:begin client-ip]
+    ev["client_ip"] = login_audit.audit_client_ip(headers) or ev["client_ip"]
+    # [login-audit:end client-ip]
     if query:
         ev["query_keys"] = sorted(qs.keys()); ev["query_masked"] = {k: [mask(x) for x in v][:3] for k, v in qs.items()}
         ev["query_hmac"] = audit.qhash(hkey(), "&".join(f"{k}={','.join(v)}" for k, v in sorted(qs.items())))
@@ -562,8 +644,17 @@ class H(BaseHTTPRequestHandler):
             print("audit failure", e, file=sys.stderr)
         if mode_report:
             return None
-        body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway."}).encode()
-        return self._send(d.status, body, [("X-ACL-Reason", d.reason)])
+        extra = {}
+        hdrs_out = [("X-ACL-Reason", d.reason)]
+        if d.reason == "guard_suspended":     # the user is told WHY and WHEN access returns (nginx copies X-ACL-Until / X-ACL-Detail into its own JSON body)
+            until = str(d.ctx.get("until") or ""); n = d.ctx.get("strike_count")
+            extra = {"suspended_until": until, "strike_count": n, "message": f"Account suspended for prompt abuse (strike {n}); access returns at {until}."}
+            hdrs_out += [("X-ACL-Until", until), ("X-ACL-Detail", extra["message"])]
+        # [login-audit:begin deny-body]
+        extra.update(login_audit.superseded_fields(d))
+        # [login-audit:end deny-body]
+        body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway.", **extra}).encode()
+        return self._send(d.status, body, hdrs_out)
 
     def _handle(self):
         method = self.command
@@ -583,10 +674,18 @@ class H(BaseHTTPRequestHandler):
                 try: body_json = json.loads(body_bytes)
                 except ValueError: body_json = None
         try:
-            d = decide(method, raw_uri or "", hdrs, body_json)
+            d = decide_login(method, raw_uri or "", login_name_from_body(self.headers.get("Content-Type"), body_bytes)) if not auth_mode and method == "POST" else None
+            if d is None:
+                d = decide(method, raw_uri or "", hdrs, body_json)
         except Exception as e:   # fail closed
             print("decide error:", type(e).__name__, str(e)[:200], file=sys.stderr)
             return self._send(503, b'{"error":"gateway_unavailable"}', [("X-ACL-Reason", "gateway_error")])
+        # [login-audit:begin handle]
+        self._la = login_audit.begin(method, raw_uri or "", hdrs, login_name_from_body(self.headers.get("Content-Type"), body_bytes), self.client_address) if (not auth_mode and method == "POST") else None
+        if self._la is not None and not d.allow:
+            login_audit.record_denied(self._la, d)
+            self._la = None
+        # [login-audit:end handle]
         if not d.allow:
             r = self._deny(d, method, raw_uri, hdrs, not auth_mode)
             if r is not None or MODE != "report":
@@ -605,6 +704,10 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(502, b'{"error":"upstream_unreachable"}')
         content, rh = r.content, r.headers.multi_items()
+        # [login-audit:begin proxy]
+        if getattr(self, "_la", None) is not None:
+            login_audit.after_login(self._la, r.status_code, rh)
+        # [login-audit:end proxy]
         if d.filt == "search" and r.status_code == 200:
             qs = urllib.parse.parse_qs(uri.partition("?")[2])
             try:
@@ -629,6 +732,9 @@ def main():
     if not DB_URL: sys.exit("ACL_DB_URL missing")
     os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
     audit_db.start()
+    # [login-audit:begin start]
+    login_audit.start()
+    # [login-audit:end start]
     srv = Quiet(("0.0.0.0", int(E("ACL_PORT", "8080"))), H); srv.daemon_threads = True
     print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
     srv.serve_forever()

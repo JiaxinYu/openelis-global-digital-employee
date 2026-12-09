@@ -97,6 +97,9 @@ def map_legacy(ev):
     else:
         src = ev.get("source") if ev.get("source") in ("UI", "API", "FHIR", "DE", "REPORT", "DB", "GATEWAY") else "API"
         action = "PATIENT_SEARCH" if ev.get("reason_code") == "patient_search" else ("GATEWAY_DENY" if res in ("DENY", "WOULD_DENY") else "GATEWAY")
+    # [login-audit:begin map-legacy]
+    if ev.get("action") in ("LOGIN", "SESSION_SUPERSEDED"): action = ev["action"]
+    # [login-audit:end map-legacy]
     skip = {"who", "source", "result", "reason_code", "purpose", "client_ip", "request_id", "rows_returned", "event_id", "ts", "seq", "prev_hash", "hash", "path", "event"}
     detail = {k: v for k, v in ev.items() if k not in skip}
     detail.update({"migrated_from": "acl_audit_v1.jsonl", "orig_seq": ev.get("seq"), "orig_prev_hash": ev.get("prev_hash")})

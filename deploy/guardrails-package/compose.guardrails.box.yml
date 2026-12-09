@@ -1,0 +1,13 @@
+# box test environment only (stacked after compose.m3m4.box.yml): run the guardrails DE api / bridge code from the staged copy under ./guardrails (read-only bind mounts)
+services:
+  digital-employee-api:
+    volumes:
+      - ./guardrails/de-app:/app/app:ro
+      - ./guardrails/de-migrations:/app/migrations:ro
+  digital-employee-migrate:
+    volumes:
+      - ./guardrails/de-app:/app/app:ro
+      - ./guardrails/de-migrations:/app/migrations:ro
+  de-bridge:
+    volumes:
+      - ./guardrails/de_bridge.py:/bridge/de_bridge.py:ro

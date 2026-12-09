@@ -11,7 +11,7 @@
     bridge → DE api 仍以 BRIDGE_SHARED_SECRET HMAC 簽章（含每請求 nonce，DE 端去重）。
 bridge secret 只從環境變數讀，不輸出。
 """
-import base64, hashlib, hmac, json, os, threading, time, uuid
+import base64, hashlib, hmac, http.cookiejar, json, os, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 
@@ -23,10 +23,23 @@ _gw_seen, _gw_lock = {}, threading.Lock()
 SESSION_URL = os.environ.get("OE_SESSION_URL", "https://oe.openelis.org:8443/api/OpenELIS-Global/session")
 API = os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/")
 PREFIXES = ("/api/OpenELIS-Global/rest/digital-employee", "/rest/digital-employee")
+
+
+class NoCookies(http.cookiejar.CookiePolicy):
+    """Defensive: the shared `oe` client must never keep a cookie jar (cookies are sent explicitly per request; a jar would leak one user's JSESSIONID into another user's call)."""
+    netscape, rfc2965, hide_cookie2 = True, False, False
+    def set_ok(self, cookie, request): return False
+    def return_ok(self, cookie, request): return False
+    def domain_return_ok(self, domain, request): return False
+    def path_return_ok(self, path, request): return False
+
+
 oe = httpx.Client(verify=False, timeout=15.0)
+oe.cookies.jar.set_policy(NoCookies())
 # 一般請求共用連線池；pool timeout 要短：池子滿了就快速回 503，不要讓 chat 卡到 tunnel 先回 504。
 api = httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0, pool=5.0),
                    limits=httpx.Limits(max_connections=200, max_keepalive_connections=20))
+api.cookies.jar.set_policy(NoCookies())
 # SSE（/notifications/stream）不走共用池：每條串流自己開 client，並有三道上限，避免長連線耗盡連線池
 # （2026-12-08 事故：經 tunnelmole 的 SSE 永遠不會被關閉，累積 100 條把 httpx 預設池占滿 → 所有請求 503/504、Widget 顯示離線）
 #  - SSE_MAX_STREAMS：同時最多幾條串流，超過直接 503（前端會改用 30 秒輪詢）
@@ -37,6 +50,11 @@ SSE_READ_TIMEOUT = float(os.environ.get("SSE_READ_TIMEOUT", "60"))
 SSE_MAX_SECONDS = float(os.environ.get("SSE_MAX_SECONDS", "300"))
 _sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
 _cache, _lock = {}, threading.Lock()
+# AI guardrails: a suspended account is refused here too (defence in depth; the DE api and the access gateway enforce it as well).  Empty URL/token = off.
+GUARD_URL = os.environ.get("GUARD_STATUS_URL", os.environ.get("DE_API_URL", "http://digital-employee-api:8000").rstrip("/") + "/internal/guard/status")
+GUARD_TOKEN = os.environ.get("GUARD_STATUS_TOKEN", "")
+GUARD_TTL = min(10, int(os.environ.get("GUARD_CACHE_SECONDS", "5")))
+_guard_cache = {}
 
 
 def get_session(cookie):
@@ -59,6 +77,27 @@ def get_session(cookie):
         if len(_cache) > 500:
             _cache.clear()
     return s
+
+
+def guard_status(login, now=None):
+    """Suspension status from the DE api (cached <=10 s).  Lookup failure -> None (fail-open: the DE api itself still refuses a suspended account)."""
+    if not (GUARD_TOKEN and login):
+        return None
+    now = time.time() if now is None else now
+    with _lock:
+        hit = _guard_cache.get(login)
+        if hit and now - hit[0] < GUARD_TTL:
+            return hit[1]
+    try:
+        r = api.get(GUARD_URL, params={"login": login}, headers={"X-Guard-Token": GUARD_TOKEN}, timeout=3.0)
+        st = r.json() if r.status_code == 200 else None
+    except Exception:
+        st = None
+    with _lock:
+        _guard_cache[login] = (now, st)
+        if len(_guard_cache) > 2000:
+            _guard_cache.clear()
+    return st
 
 
 def _unmask(tok):
@@ -152,12 +191,24 @@ class H(BaseHTTPRequestHandler):
         body = self.rfile.read(n) if n else b""
         sess = get_session(self.headers.get("Cookie", ""))
         if not sess:
-            return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital Employee endpoints.",
-                             "需要登入 OpenELIS 才能使用數位員工服務。", rid)
+            return self._err(401, "UNAUTHORIZED", "Authentication is required to access Digital MT endpoints.",
+                             "需要登入 OpenELIS 才能使用數位醫檢師服務。", rid)
         if GW_REQUIRED:
             ok, code = gateway_identity_ok(self.headers, sess)
             if not ok:
                 return self._err(401, code, "Gateway identity verification failed.", "閘道身分驗證失敗。", rid)
+        gst = guard_status(sess.get("loginName") or "")
+        if gst and gst.get("suspended"):
+            body = json.dumps({"error": {"code": "GUARD_SUSPENDED", "message": gst.get("message_en") or "Account suspended for prompt abuse.",
+                                         "localized_message": gst.get("message_zh") or "帳號因濫用提示詞停權中。", "request_id": rid,
+                                         "details": {"suspended_until": gst.get("suspended_until"), "strike_count": gst.get("strike_count"),
+                                                     "remaining_seconds": gst.get("remaining_seconds")}}}, ensure_ascii=False).encode()
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.command not in ("GET", "HEAD"):
             csrf = sess.get("csrf") or sess.get("CSRF") or ""
             if not csrf_ok(csrf, self.headers.get("X-CSRF-Token", "")):
@@ -187,8 +238,8 @@ class H(BaseHTTPRequestHandler):
                 stream_client.close()
                 _sse_slots.release()
             return self._err(503, "AGENT_UNAVAILABLE",
-                             "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
-                             "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
+                             "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                             "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
         try:
             ct = r.headers.get("content-type", "")
             streaming = sse or "text/event-stream" in ct
@@ -197,8 +248,8 @@ class H(BaseHTTPRequestHandler):
                     data = r.read()  # 先讀完上游；失敗時還沒送 header，可以回 503
                 except httpx.HTTPError:
                     return self._err(503, "AGENT_UNAVAILABLE",
-                                     "Digital Employee service is currently unavailable. OpenELIS core workflows remain unaffected.",
-                                     "數位員工服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
+                                     "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
+                                     "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
             self.send_response(r.status_code)
             for k in ("content-type", "content-disposition", "x-request-id"):
                 if k in r.headers:
