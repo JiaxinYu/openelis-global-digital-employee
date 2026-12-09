@@ -35,6 +35,7 @@ SIDECAR_APP = [
     ("proxy", "after", "        content, rh = r.content, r.headers.multi_items()\n", "        ", [
         'if getattr(self, "_la", None) is not None:',
         "    login_audit.after_login(self._la, r.status_code, rh)"]),
+    ("fwd-headers", "before", '        fwd = Headers((k, v) for k, v in hdrs.items() if k not in HOP and k != "accept-encoding")\n', "        ", ["hdrs = login_audit.forward_safe(hdrs)"]),
     ("start", "after", "    audit_db.start()\n", "    ", ["login_audit.start()"]),
 ]
 AUDIT_TOOL = [

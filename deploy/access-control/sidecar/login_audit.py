@@ -139,6 +139,18 @@ def _clean(s, n):
     return _UNSAFE_CHARS.sub("", str(s or ""))[:n]
 
 
+def forward_safe(hdrs):
+    """NF-2: header values that cannot be sent upstream (httpx encodes values as ASCII: U+200B / U+202E / U+0085 in a User-Agent made ValidateLogin return 502 upstream_unreachable).
+    Strip the unsafe characters (same set as _clean), then replace what is still non-ASCII with '?'.  Returns the same type as `hdrs`; ASCII values are untouched, so a normal login is unchanged."""
+    try:
+        items = list(hdrs.items())
+        if all(str(v).isascii() for _k, v in items):
+            return hdrs
+        return type(hdrs)((k, v if str(v).isascii() else _UNSAFE_CHARS.sub("", str(v)).encode("ascii", "replace").decode("ascii")) for k, v in items)
+    except Exception:
+        return hdrs
+
+
 # ───────────── state (hashes only) ─────────────
 def _state_path():
     return STATE_FILE or os.path.join(os.path.dirname(_A.AUDIT_FILE), ".login_sessions_v1.json")
