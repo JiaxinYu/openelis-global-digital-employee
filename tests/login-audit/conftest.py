@@ -63,7 +63,7 @@ class FakeOE(BaseHTTPRequestHandler):
                 FakeOE.sessions[sid] = {"login": form["loginName"], "csrf": "csrf-" + sid}
                 return self._out(200, {"success": True}, [("Set-Cookie", "JSESSIONID=%s; Path=/; HttpOnly" % sid)])
             if p == API + "/Logout":
-                FakeOE.sessions.pop(self._sid(), None); return self._out(200)
+                FakeOE.sessions.pop(self._sid(), None); return self._out(302, b"", [("Location", "/LoginPage")])   # real OE: 302 -> LoginPage
         self._out(200, {"ok": True})
 
     def do_GET(self):

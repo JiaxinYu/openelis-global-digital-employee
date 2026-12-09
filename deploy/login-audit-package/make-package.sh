@@ -5,7 +5,7 @@
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"; OUT="${1:?out dir}"; V="$(cat "$HERE/VERSION")"
 W="$(mktemp -d)"; P="$W/deploy-login-audit"; mkdir -p "$P/payload/sidecar" "$P/payload/de" "$P/payload/frontend" "$P/docs" "$P/e2e"
-cp "$HERE/apply.sh" "$HERE/rollback-login-audit.sh.tpl" "$HERE/patch_app.py" "$HERE/compose.loginaudit.yml" "$HERE/check_login_audit.py" "$HERE/VERSION" "$P/"
+cp "$HERE/apply.sh" "$HERE/rollback-login-audit.sh.tpl" "$HERE/patch_app.py" "$HERE/fix_spool_purpose.py" "$HERE/compose.loginaudit.yml" "$HERE/check_login_audit.py" "$HERE/VERSION" "$P/"
 cp "$REPO/deploy/guardrails-package/zhtw_lib.sh" "$REPO/deploy/guardrails-package/check_home_lang.py" "$P/"
 cp "$REPO/deploy/access-control/sidecar/login_audit.py" "$P/payload/sidecar/"
 cp "$REPO/services/digital-employee/app/api/session_alert_routes.py" "$P/payload/de/"

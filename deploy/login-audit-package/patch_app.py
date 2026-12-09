@@ -2,7 +2,7 @@
 """patch_app.py - idempotent, anchor-based hooks for files the login-audit package does not own (stdlib only, python 3.6+; the Mac ships 3.9).
 
   patch_app.py apply|remove|check|lint <kind> <file>      (lint: nginx-server only - offline brace / semicolon / quote balance check, NOT a replacement for nginx -t)
-         kind = sidecar-app | audit-tool | de-main | nginx-server | dockerfile
+         kind = sidecar-app | audit-tool | de-main | nginx-server | dockerfile | de-store-purpose
   apply   inserts each hook ONCE, wrapped in  `# [login-audit:begin <id>]` ... `# [login-audit:end <id>]`  lines right before/after an EXACT anchor text
           (the anchor must occur exactly once, otherwise the run fails and the file is left untouched).  Already present -> skipped (idempotent).
   remove  deletes exactly the marker blocks (insert-only patches => the original bytes come back).  check prints  <id>=present|absent|anchor-missing  and exits 0 when
@@ -61,7 +61,40 @@ NGINX_SERVER = [
 DOCKERFILE = [
     ("copy", "after", "COPY app.py audit.py audit_db.py guard_client.py ./\n", "", ["COPY login_audit.py ./"]),
 ]
-KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN, "nginx-server": NGINX_SERVER, "dockerfile": DOCKERFILE}
+KINDS = {"sidecar-app": SIDECAR_APP, "audit-tool": AUDIT_TOOL, "de-main": DE_MAIN, "nginx-server": NGINX_SERVER, "dockerfile": DOCKERFILE, "de-store-purpose": None}
+
+# DE tree hot-fix (v1.0.3) - guardrails/store.py mirrors guard events to oe_audit with purpose="SECURITY", which audit.events' CHECK constraint rejects
+# (allowed: REGISTRATION RESULT_ENTRY VALIDATION REPORTING QA UNSPECIFIED BREAK_GLASS) -> the event is spooled and the poisoned spool blocks every later DE audit write.
+# A REPLACEMENT hook (not insert-only): ONE exact line is rewritten and tagged with a trailing marker comment; `remove` restores the original line bit-for-bit.
+# Anchor not there and no purpose="SECURITY" left anywhere = upstream already fixed it: skipped (state upstream-fixed, counts as in place).
+STORE_OLD = 'reason_code=kind, purpose="SECURITY", detail={k: v for k, v in detail.items() if k != "excerpt"})\n'
+STORE_MARK = "  # [login-audit:store-purpose]"
+STORE_NEW = 'reason_code=kind, purpose="QA", detail={k: v for k, v in detail.items() if k != "excerpt"})' + STORE_MARK + "\n"
+OE_PURPOSES = ("REGISTRATION", "RESULT_ENTRY", "VALIDATION", "REPORTING", "QA", "UNSPECIFIED", "BREAK_GLASS")
+
+
+def store_state(src):
+    if STORE_NEW in src:
+        return "present"
+    n = src.count(STORE_OLD)
+    if n == 1:
+        return "absent"
+    if n == 0 and 'purpose="SECURITY"' not in src:
+        return "upstream-fixed"
+    return "anchor-missing"
+
+
+def store_apply(src):
+    st = store_state(src)
+    if st in ("present", "upstream-fixed"):
+        return src
+    if st != "absent":
+        raise SystemExit("patch_app: anchor for 'store-purpose' not usable (purpose=\"SECURITY\" occurs but not as the expected single line) - file not changed")
+    return src.replace(STORE_OLD, STORE_NEW, 1)
+
+
+def store_remove(src):
+    return src.replace(STORE_NEW, STORE_OLD)
 
 
 def copies_login_audit(src):
@@ -173,6 +206,15 @@ def main(argv):
         return 1 if pr else 0
     patches = KINDS[kind]
     src = open(path, encoding="utf-8", newline="").read()
+    if kind == "de-store-purpose":
+        if mode == "check":
+            st = store_state(src); print("store-purpose=%s" % st); return 0 if st in ("present", "upstream-fixed") else 1
+        new = store_apply(src) if mode == "apply" else store_remove(src)
+        if new != src:
+            with open(path, "r+", encoding="utf-8", newline="") as f:
+                f.seek(0); f.write(new); f.truncate()
+        print("%s %s: %s%s" % (mode, kind, "changed" if new != src else "no change", " (upstream already fixed: INFO, skipped)" if mode == "apply" and store_state(src) == "upstream-fixed" else ""))
+        return 0
     if mode == "check":
         sts = [(p[0], state(src, p[0], p[2])) for p in patches]
         print(" ".join("%s=%s" % x for x in sts))

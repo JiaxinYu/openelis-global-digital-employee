@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Offline simulation of deploy-login-audit-v1.0.2 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
+# Offline simulation of deploy-login-audit-v1.0.3 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
 # Fake docker / docker-compose / curl, a fake edge (python http.server on 127.0.0.1) that plays OE + the sidecar's audit writer for the live login check, temp target dirs;
 # no sudo, no real docker, no external network, synthetic data only.  The "deployed v1.6.1 stack" is built from the repo files of the guardrails v1.6.1 commit (tests/login-audit/fixtures/base_v161).
-# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.2.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
+# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.3.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
 # section 11 runs the REAL guardrails packages: GR161_TGZ (default /workspace/llm-judge/out/deploy-guardrails-v1.6.1.tgz) and GR162_TGZ (default .../deploy-guardrails-v1.6.2.tgz) with the same fake docker/curl/OE edge
 #        output: stdout; the last line is "RESULT pass=N fails=M"
 set -u
@@ -78,6 +78,10 @@ case "$*" in
   *"exec"*"psql"*" -c "*) echo "${FAKE_DB_OUT:-1}"; exit 0;;
   *"exec -i"*"psql"*) cat >/dev/null; exit 0;;
   *"exec"*"pg_database"*) echo 1; exit 0;;
+  *"exec"*"store-purpose-state"*) f="$ASTAI_DIR/guardrails/de-app/guardrails/store.py"; [ -f "$f" ] || f="$ASTAI_DIR/de-service/app/guardrails/store.py"      # what the DE container sees = the DE tree (box: bind mount; mac: image built from it)
+     if [ -n "${FAKE_STORE_STATE:-}" ]; then echo "store-purpose-state=$FAKE_STORE_STATE"; elif grep -q 'purpose="SECURITY"' "$f" 2>/dev/null; then echo "store-purpose-state=buggy"; else echo "store-purpose-state=fixed"; fi; exit 0;;
+  *"exec -i"*"python -"*"--spool-purpose"*) case "$*" in *--check*) c=--check;; *) c=;; esac; [ -n "${FAKE_SPOOL_BROKEN:-}" ] && { cat >/dev/null; echo "Traceback: boom"; exit 1; }
+     exec python3 - $c "${FAKE_SPOOL:-$ASTAI_DIR/no-such-spool}";;           # the real fix_spool_purpose.py on stdin, run against FAKE_SPOOL (stands for the container's /tmp spool)
   *"exec -i"*"python -"*) cat >/dev/null; echo 200; exit 0;;
   *"exec"*"internal/guard/status"*) echo 200; exit 0;;
 esac
@@ -155,7 +159,7 @@ base_sidecar(){  # $1 dest: the v1.6.1 sidecar tree (what the guardrails package
 }
 base_nginx(){ mkdir -p "$1"; cp "$REPO/deploy/access-control/nginx/auth_request.inc" "$REPO/deploy/access-control/nginx/de_identity.inc" "$1/"; cp "$FIX/server.inc" "$1/server.inc"; }
 base_de(){  # $1 dest app dir; $2 engine marker
-  rm -rf "$1"; mkdir -p "$1/api" "$1/guardrails"; cp "$FIX/main.py" "$1/main.py"; echo "# guardrails engine $2" > "$1/guardrails/engine.py"; echo "# guard routes" > "$1/api/guard_routes.py"
+  rm -rf "$1"; mkdir -p "$1/api" "$1/guardrails"; cp "$FIX/main.py" "$1/main.py"; cp "$FIX/store.py" "$1/guardrails/store.py"; echo "# guardrails engine $2" > "$1/guardrails/engine.py"; echo "# guard routes" > "$1/api/guard_routes.py"
 }
 mk_target(){  # $1 name [$2 profile mac|box] [$3 zh yes|no]
   T="$W/$1"; prof="${2:-mac}"; mkdir -p "$T/acl" "$T/logs/acl" "$T/secrets"
@@ -191,7 +195,7 @@ bad4=0; for f in "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" "$REPO/deploy/
   bash -n "$f" || bad4=1; done
 [ $bad4 = 0 ] && ok "L: no associative arrays / mapfile / case-conversion / &>> / |& / [[ =~ ]] / \${x@Q}; bash -n passes (apply, rollback tpl, make-package, this sim)" || bad "L: bash-4-only syntax or syntax error"
 grep -nE 'sed -i[^.]|sed -i$|grep -P|readlink -f|date -d|stat -c|xargs -r|cp --|find .* -printf|sort -V|\btac\b|--no-run-if-empty' "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null && bad "L: GNU-only option used" || ok "L: no GNU-only options (sed -i only with a suffix, no grep -P / readlink -f / date -d / stat -c / xargs -r)"
-[ "$(cat "$PK/VERSION")" = 1.0.2 ] && ok "L: VERSION 1.0.2" || bad "L: VERSION"
+[ "$(cat "$PK/VERSION")" = 1.0.3 ] && ok "L: VERSION 1.0.3" || bad "L: VERSION"
 ( cd "$PK" && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1 ) && ok "L: MANIFEST.sha256 verifies" || bad "L: MANIFEST.sha256"
 [ "$(basename "$(dirname "$PK/apply.sh")")" = deploy-login-audit ] && ok "L: top directory deploy-login-audit/" || bad "L: top dir"
 ! find "$PK" \( -name 'engine.py' -o -name 'rules*.py' -o -name 'classifier.py' -o -name 'grayzone.py' -o -name 'judge.py' -o -name 'de_bridge.py' -o -name 'rest_allowlist.conf' -o -name 'guard_client.py' -o -name 'app.py' \) | grep -q . && ok "L: package carries no guardrails decision file, no de_bridge.py, no policy file, no whole app.py (incremental)" || bad "L: package carries a file it must not own"
@@ -374,7 +378,8 @@ run_la GA
 [ "$(resjson GA status)" = ok ] && [ "$(resjson GA login_check)" = pass ] && [ "$(resjson GA jsonl_verify)" = ok ] && [ "$(resjson GA home_check)" = live-pass ] && ok "11a: result JSON status=ok login_check=pass jsonl_verify=ok home_check=live-pass (live /Home?lang= still reachable)" || bad "11a: result JSON ($(cut -c1-300 "$W/GA/logs/login_audit_result.json" 2>/dev/null))"
 hooks_present GA && "$PY" "$PK/patch_app.py" check audit-tool "$W/GA/acl/sidecar/tools/audit_tool.py" >/dev/null && "$PY" "$PK/patch_app.py" check de-main "$W/GA/de-service/app/main.py" >/dev/null && ok "11a: all 4 hooks present (app.py, audit_tool.py, server.inc, DE main.py)" || bad "11a: hooks"
 nomark "$W/GA/de-service/app/main.py" | cmp -s - "$DEP/main.py" && grep -q 'login-audit:begin' "$W/GA/de-service/app/main.py" && ok "11a: DE main.py = the real v1.6.2 main.py + this package's marker block (markers stripped -> byte-identical to the v1.6.2 payload)" || bad "11a: main.py content"
-diff -r -x main.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" >/dev/null 2>&1 && ok "11a: the rest of the DE tree (incl. entity_check.py, guardrails/, analytics/) is byte-identical to the v1.6.2 payload; only session_alert_routes.py added" || bad "11a: DE tree differs from the v1.6.2 payload: $(diff -rq -x main.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" | head -3)"
+diff -r -x main.py -x store.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" >/dev/null 2>&1 && ok "11a: the rest of the DE tree (incl. entity_check.py, guardrails/, analytics/) is byte-identical to the v1.6.2 payload; only session_alert_routes.py added and store.py hot-fixed (checked next)" || bad "11a: DE tree differs from the v1.6.2 payload: $(diff -rq -x main.py -x store.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" | head -3)"
+sed 's/ *# \[login-audit:store-purpose\]//; s/purpose="QA"/purpose="SECURITY"/' "$W/GA/de-service/app/guardrails/store.py" | cmp -s - "$DEP/guardrails/store.py" && grep -q 'purpose="QA"' "$W/GA/de-service/app/guardrails/store.py" && ok "11a: store.py = the real v1.6.2 store.py with exactly one line hot-fixed (purpose QA + marker); reversing that line gives the payload bit-for-bit" || bad "11a: store.py vs the v1.6.2 payload"
 nomark "$W/GA/acl/sidecar/app.py" | cmp -s - "$P162/payload/sidecar/app.py" && nomark "$W/GA/acl/sidecar/tools/audit_tool.py" | cmp -s - "$P162/payload/sidecar/tools/audit_tool.py" && nomark "$W/GA/acl/nginx/server.inc" | cmp -s - "$P162/payload/nginx/server.inc" && ok "11a: sidecar app.py / audit_tool.py / nginx server.inc = v1.6.2 payload + marker blocks only" || bad "11a: hooked files differ from the v1.6.2 payload beyond the markers"
 cmp -s "$P162/payload/sidecar/guard_client.py" "$W/GA/acl/sidecar/guard_client.py" && diff -r "$P162/payload/sidecar/policy" "$W/GA/acl/sidecar/policy" >/dev/null 2>&1 && home_ok "$W/GA/acl/sidecar/policy/rest_allowlist.conf" && ok "11a: guard_client.py + policy dir identical to v1.6.2 (not touched), GET /Home all kept" || bad "11a: policy / guard_client"
 grep -q '^GUARD_LLM_JUDGE=1$' "$W/GA/.env" && cmp -s "$P162/compose.guardrails.yml" "$W/GA/compose.guardrails.yml" && [ -x "$W/GA/judge-switch.sh" ] && ok "11a: judge flag GUARD_LLM_JUDGE=1 kept, compose.guardrails.yml + judge-switch.sh untouched" || bad "11a: judge settings"
@@ -466,6 +471,70 @@ echo "-- 12e: box profile: the route file lands in the bind-mounted tree and is 
 grep -q 'login-audit:begin copy' "$W/X/acl/sidecar/Dockerfile" && ok "12e: box apply patched the Dockerfile" || bad "12e: box Dockerfile"
 echo "-- 12f: nginx include: lint (braces / semicolons / quotes) on the patched copy; nginx -t inside the proxy container stays the real check"
 "$PY" "$PK/patch_app.py" lint nginx-server "$W/H1/acl/nginx/server.inc" >/dev/null && grep -q 'nginx syntax lint' "$PK/apply.sh" && ok "12f: patched server.inc passes the offline lint (NOT nginx itself: real nginx -t is only run by apply.sh against the proxy container on the box)" || bad "12f: lint"
+
+echo "== 13. v1.0.3: DE tree hot-fix de-store-purpose (guardrails/store.py purpose SECURITY -> QA) + poisoned oe_audit spool repair"
+unfix(){ sed 's/ *# \[login-audit:store-purpose\]//; s/purpose="QA"/purpose="SECURITY"/' "$1"; }      # reverse the one hot-fixed line
+mk_spool(){  # $1 file: 3 rows, 2 of them poisoned (purpose=SECURITY), one bad line, mode 0600
+  printf '%s\n' '{"seq":1,"action":"GUARD_STRIKE","purpose":"SECURITY","detail":{"k":"v"}}' '{"seq":2,"action":"DE_TEMPLATE","purpose":"REPORTING"}' 'not json at all' '{"seq":4,"action":"GUARD_SUSPENDED_BLOCK","purpose":"SECURITY"}' > "$1"; chmod 600 "$1"; }
+echo "-- 13a: clean apply (mac) with a poisoned spool in the DE container"
+mk_target S1; mk_spool "$W/S1.spool"; ino="$(ls -i "$W/S1.spool" | cut -d' ' -f1)"; run S1 FAKE_SPOOL="$W/S1.spool"; cp_t S1
+SF="$(de_dir S1)/guardrails/store.py"
+[ "$(rcof S1)" = 0 ] && grep -q 'purpose="QA"' "$SF" && ! grep -q 'purpose="SECURITY"' "$SF" && grep -q 'login-audit:store-purpose' "$SF" && ok "13a: apply rc=0; store.py now purpose=\"QA\" (marker-tagged line)" || { bad "13a: rc=$(rcof S1) / store.py"; tail -8 "$W/S1.log"; }
+"$PY" -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$SF" && ok "13a: patched store.py still compiles" || bad "13a: store.py syntax"
+grep -q 'DE guardrails/store.py: purpose fixed' "$W/S1.log" && [ "$(resjson S1 store_purpose)" = "fixed (present)" ] && ok "13a: apply verification prints that the file is fixed (host + container); result JSON store_purpose=fixed (present)" || bad "13a: verify line / result ($(resjson S1 store_purpose))"
+[ "$(resjson S1 spool_fix)" = repaired ] && grep -q 'spool repaired' "$W/S1.log" && ok "13a: spool repaired (result spool_fix=repaired)" || bad "13a: spool_fix=$(resjson S1 spool_fix)"
+"$PY" - "$W/S1.spool" <<'PY' && ok "13a: spool: both SECURITY rows -> QA; other rows / the unparsable line / order untouched; 0600 and inode kept" || bad "13a: spool content"
+import json, os, sys
+L = open(sys.argv[1]).read().split("\n")
+assert L[-1] == "" and len(L) == 5, L
+r = [json.loads(L[0]), json.loads(L[1]), json.loads(L[3])]
+assert L[2] == "not json at all"
+assert r[0] == {"seq": 1, "action": "GUARD_STRIKE", "purpose": "QA", "detail": {"k": "v"}} and r[1] == {"seq": 2, "action": "DE_TEMPLATE", "purpose": "REPORTING"} and r[2] == {"seq": 4, "action": "GUARD_SUSPENDED_BLOCK", "purpose": "QA"}
+assert oct(os.stat(sys.argv[1]).st_mode & 0o777) == "0o600"
+PY
+[ "$(ls -i "$W/S1.spool" | cut -d' ' -f1)" = "$ino" ] && ok "13a: spool rewritten in place (same inode)" || bad "13a: spool inode changed"
+grep -q 'de-store-purpose present' "$W/S1/backups/"login-audit-*/pre.hooks 2>/dev/null && bad "13a: pre.hooks says present before the first apply" || ok "13a: pre.hooks recorded de-store-purpose as absent before the first apply"
+echo "-- 13b: idempotent re-run: store.py unchanged, spool clean"
+cp "$SF" "$W/S1.store1"; run S1 FAKE_SPOOL="$W/S1.spool"
+[ "$(rcof S1)" = 0 ] && cmp -s "$W/S1.store1" "$SF" && [ "$(grep -c 'login-audit:store-purpose' "$SF")" = 1 ] && [ "$(resjson S1 spool_fix)" = clean ] && ok "13b: re-run rc=0, store.py unchanged (one marker), spool_fix=clean" || bad "13b: rc=$(rcof S1) spool_fix=$(resjson S1 spool_fix)"
+echo "-- 13c: rollback restores store.py bit-for-bit (pre-first-apply state); repaired spool rows stay repaired"
+mk_target S2; run S2 FAKE_SPOOL="$W/S2.nospool"; cp_t S2; rb_la S2; snap S2 cur
+cmp -s "$W/S2.pre/de/guardrails/store.py" "$(de_dir S2)/guardrails/store.py" && grep -q 'purpose="SECURITY"' "$(de_dir S2)/guardrails/store.py" && same_snap S2 pre && ok "13c: rollback: store.py byte-identical to before (purpose=\"SECURITY\" back) and the whole snapshot identical" || bad "13c: after rollback: $(diff -rq "$W/S2.pre" "$W/S2.cur" | head -3 | tr '\n' ' ')"
+grep -q 'DE guardrails/store.py byte-identical to the backup' "$W/S2.larb.log" && ok "13c: rollback log says store.py byte-identical to the backup" || bad "13c: rollback log"
+echo "-- 13d: upstream already fixed purpose (anchor absent, no SECURITY left): INFO + skip, counts as fixed, rollback never un-fixes it"
+mk_target S3; sed 's/purpose="SECURITY"/purpose="QA"/' "$(de_dir S3)/guardrails/store.py" > "$W/S3.st" && cat "$W/S3.st" > "$(de_dir S3)/guardrails/store.py"; snap S3 pre; cp_t S3; run S3
+[ "$(rcof S3)" = 0 ] && ! grep -q 'login-audit:store-purpose' "$(de_dir S3)/guardrails/store.py" && grep -q 'upstream' "$W/S3.log" && [ "$(resjson S3 store_purpose)" = "fixed (upstream-fixed)" ] && ok "13d: upstream-fixed: no marker added, result store_purpose=fixed (upstream-fixed)" || { bad "13d: rc=$(rcof S3) $(resjson S3 store_purpose)"; tail -6 "$W/S3.log"; }
+rb_la S3; cmp -s "$W/S3.pre/de/guardrails/store.py" "$(de_dir S3)/guardrails/store.py" && ok "13d: rollback left the upstream fix alone" || bad "13d: rollback changed an upstream-fixed store.py"
+echo "-- 13e: unusable anchor (purpose=SECURITY present but the line differs): WARN, hot-fix skipped, apply still succeeds (login audit independent)"
+mk_target S4; sed 's/reason_code=kind, purpose=/reason_code=kind,  purpose=/' "$(de_dir S4)/guardrails/store.py" > "$W/S4.st" && cat "$W/S4.st" > "$(de_dir S4)/guardrails/store.py"; cp "$W/S4.st" "$W/S4.store0"; cp_t S4; run S4
+[ "$(rcof S4)" = 0 ] && cmp -s "$W/S4.store0" "$(de_dir S4)/guardrails/store.py" && grep -q 'WARN cannot patch .*de-store-purpose' "$W/S4.log" && grep -q 'NOT fixed' "$W/S4.log" && [[ "$(resjson S4 store_purpose)" == NOT-fixed* ]] && ok "13e: anchor missing: WARN, file untouched, rc=0, result store_purpose=NOT-fixed..." || { bad "13e: rc=$(rcof S4) $(resjson S4 store_purpose)"; grep -E 'WARN|FAILED' "$W/S4.log" | head -4; }
+echo "-- 13f: spool repair failure is a WARN (never a rollback)"
+mk_target S5; run S5 FAKE_SPOOL_BROKEN=1
+[ "$(rcof S5)" = 0 ] && [ "$(resjson S5 spool_fix)" = unknown ] && grep -q 'WARN DE oe_audit spool not repaired' "$W/S5.log" && ok "13f: broken spool helper: WARN, rc=0, spool_fix=unknown" || bad "13f: rc=$(rcof S5) $(resjson S5 spool_fix)"
+echo "-- 13g: MODE=check reports the hook, the Dockerfile-style in-place state, and a poisoned spool"
+chk_la S1; [ "$(rc_of S1 chk)" = 0 ] && grep -q 'hook  de-store-purpose: in place' "$W/S1.chk.log" && ok "13g: check after apply: rc=0, 'hook  de-store-purpose: in place'" || { bad "13g: check rc=$(rc_of S1 chk)"; grep -E 'store|CHECK' "$W/S1.chk.log"; }
+mk_spool "$W/S1.spool2"; ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/S1" HOME="$W/home_S1" PROFILE=mac PUBLIC_URL="$EDGEURL" FAKE_SPOOL="$W/S1.spool2" FAKE_IMPORT_FILE="$W/S1/acl/sidecar/login_audit.py" MODE=check bash "$PK/apply.sh" > "$W/S1.chk2.log" 2>&1; echo $? > "$W/S1.chk2.rc" )
+[ "$(rc_of S1 chk2)" = 1 ] && grep -q 'spool is POISONED' "$W/S1.chk2.log" && grep -q 'poisoned=2' "$W/S1.chk2.log" && grep -q '"purpose":"SECURITY"' "$W/S1.spool2" && ok "13g: check with a poisoned spool: rc=1, reported, and READ-ONLY (spool still has SECURITY rows)" || bad "13g: poisoned-spool check rc=$(rc_of S1 chk2)"
+rm -f "$W/S1.spool2"
+echo "-- 13h: REAL guardrails tgz: v1.6.1 -> login-audit -> v1.6.2 (replaces store.py with its own copy) -> MODE=check must see the hook gone; re-apply fixes it"
+mk_gr_target GH; run_gr "$P161" GH; run_la GH
+GS="$W/GH/de-service/app/guardrails/store.py"
+[ "$(rcof GH)" = 0 ] && unfix "$GS" | cmp -s - "$P161/payload/digital-employee-app/app/guardrails/store.py" && grep -q 'purpose="QA"' "$GS" && ok "13h: real v1.6.1 store.py + hook: purpose=QA; one line reversed = byte-identical to the payload" || bad "13h: la on real v1.6.1 rc=$(rcof GH)"
+sed 's/ *# \[login-audit:store-purpose\]//; s/purpose="QA"/purpose="SECURITY"/' "$GS" | cmp -s - "$P161/payload/digital-employee-app/app/guardrails/store.py" && ok "13h: reversing the one line gives the real v1.6.1 store.py bit-for-bit" || bad "13h: not reversible"
+run_gr "$P162" GH
+grep -q 'purpose="SECURITY"' "$GS" && ! grep -q 'login-audit:store-purpose' "$GS" && ok "13h: guardrails v1.6.2 replaced store.py (purpose=SECURITY is back)" || bad "13h: v1.6.2 did not replace store.py?"
+chk_la GH; [ "$(rc_of GH chk)" = 1 ] && grep -q 'hook  de-store-purpose: NOT in place' "$W/GH.chk.log" && ok "13h: MODE=check rc=1: hook overwritten by the guardrails apply is DETECTED" || { bad "13h: check rc=$(rc_of GH chk)"; grep -E 'store|CHECK' "$W/GH.chk.log"; }
+run_la GH; chk_la GH
+[ "$(rcof GH)" = 0 ] && [ "$(rc_of GH chk)" = 0 ] && unfix "$GS" | cmp -s - "$P162/payload/digital-employee-app/app/guardrails/store.py" && grep -q 'purpose="QA"' "$GS" && ok "13h: re-apply: v1.6.2 store.py hot-fixed (one line reversed = real v1.6.2 payload), MODE=check rc=0" || bad "13h: re-apply rc=$(rcof GH) chk=$(rc_of GH chk)"
+echo "-- 13i: box layout: the hook lands in guardrails/de-app/guardrails/store.py"
+grep -q 'purpose="QA"' "$W/X/guardrails/de-app/guardrails/store.py" && grep -q 'login-audit:store-purpose' "$W/X/guardrails/de-app/guardrails/store.py" && ok "13i: box apply fixed the bind-mounted DE tree's store.py" || bad "13i: box store.py"
+echo "-- 13j: REGRESSION - fix_spool_purpose.py leaves nothing but the allowed purposes: the allowed list equals audit.events' CHECK in m4_10_schema.sql"
+"$PY" - "$REPO/deploy/access-control/sql/m4_10_schema.sql" "$PK/fix_spool_purpose.py" <<'PY' && ok "13j: allowed purposes in fix_spool_purpose.py == CHECK list in m4_10_schema.sql" || bad "13j: allowed purpose list differs from the schema CHECK"
+import re, sys
+sql = open(sys.argv[1]).read(); m = re.search(r"purpose\s+text.*?CHECK \(purpose IN \(([^)]*)\)\)", sql, re.S)
+a = set(re.findall(r"'([A-Z_]+)'", m.group(1))); b = set(re.findall(r'"([A-Z_]+)"', re.search(r"ALLOWED = \(([^)]*)\)", open(sys.argv[2]).read()).group(1)))
+assert a == b, (a, b)
+PY
 
 echo
 echo "RESULT pass=$PASS fails=$FAIL"

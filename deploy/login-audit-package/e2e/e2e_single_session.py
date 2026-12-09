@@ -24,7 +24,7 @@ except ImportError:
 
 API = "/api/OpenELIS-Global"
 DE = API + "/rest/digital-employee"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 MSG_ZH, MSG_EN = "您的帳號已在其他地方登入", "Your account was signed in elsewhere"
 RESULTS, SECRETS = [], []
 IP_A, IP_B, IP_C = "198.51.100.11", "198.51.100.22", "198.51.100.33"
@@ -259,7 +259,8 @@ def main():
             if os.path.exists(aud):
                 rr = [x for x in audit_rows(aud, seqS) if x.get("action") == "LOGIN" and x.get("login_result") == "suspended" and (x["who"]["login_name"] or "").lower() == sus.lower()]
                 check("ip: the refused login has an audit row (login_result=suspended, IP, User-Agent)", bool(rr) and rr[-1].get("client_ip") == "198.51.100.99" and "S2-suspended" in rr[-1].get("user_agent", ""), "rows=%d" % len(rr))
-            check("Logout is still reachable while suspended", S.c.post(API + "/Logout", headers={"X-CSRF-Token": S.csrf}).status_code == 200)
+            lo = S.c.post(API + "/Logout", headers={"X-CSRF-Token": S.csrf}).status_code
+            check("Logout is still reachable while suspended (200/302/303, not 401/403)", lo in (200, 302, 303) and lo not in (401, 403), "http %s" % lo)   # real OE answers POST /Logout with 302 -> LoginPage
 
     print("== 7. cleanup")
     if os.path.exists(gadm):
@@ -271,11 +272,13 @@ def main():
     ids = []
     for c in cleanup:
         if isinstance(c, tuple): ids += c[1]
+    # order matters: clear the test alerts with the admin's STILL VALID session first, then log everybody out (admin included, once)
+    if admin is not None and ids:
+        rc = admin.post_json(DE + "/admin/guard/alerts/clear", {"ids": ids}); ok_c = rc.status_code == 200
+        check("test alerts cleared", ok_c, str(rc.status_code))
+        if not ok_c: print("  residual test alert ids (clear them manually): %s" % sorted(ids), flush=True)
     for c in cleanup:
         if isinstance(c, Browser): c.logout()
-    if admin is not None and ids:
-        rc = admin.post_json(DE + "/admin/guard/alerts/clear", {"ids": ids}); check("test alerts cleared", rc.status_code == 200, str(rc.status_code))
-    if admin is not None: admin.logout()
     npass, nfail, nskip = (sum(1 for r in RESULTS if r["status"] == s) for s in ("PASS", "FAIL", "SKIP"))
     out = os.path.join(a.out_dir, "e2e_single_session_result_v%s_%s.json" % (VERSION, T0))
     os.makedirs(a.out_dir, exist_ok=True)

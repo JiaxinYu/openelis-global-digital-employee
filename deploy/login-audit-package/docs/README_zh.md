@@ -1,4 +1,4 @@
-# deploy-login-audit v1.0.2：登入稽核 + 單一有效 session（新登入勝出）
+# deploy-login-audit v1.0.3：登入稽核 + 單一有效 session（新登入勝出）
 
 適用：Mac mini 正式站（PROFILE=mac，預設）與 box 測試站（PROFILE=box）。前提：guardrails v1.6.1（含）以上已部署（sidecar 的 `guard_client.py`、`.env` 的 `GUARD_STATUS_TOKEN`、DE api 的 guardrails）。
 本包是**增量**：不帶任何 guardrails 判斷檔、不帶 `de_bridge.py`、不覆蓋 `policy/*`（`GET /Home all` 原封不動）。
@@ -6,7 +6,7 @@
 ## 一行指令
 
 ```bash
-cd ~ && tar xzf deploy-login-audit-v1.0.2.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
+cd ~ && tar xzf deploy-login-audit-v1.0.3.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
 DRY_RUN=1 /bin/bash deploy-login-audit/apply.sh                                                  # 只做唯讀 preflight 並印計畫（不取鎖、不改任何檔）
 PROFILE=box /bin/bash deploy-login-audit/apply.sh                                                # box：T=/workspace/trial-site-full、sudo docker、PUB=https://127.0.0.1:18443、與 guardrails 同一組 compose／env 檔
 MODE=check /bin/bash deploy-login-audit/apply.sh                                                 # 唯讀檢查鉤子是否在位（rc 0＝在位；1＝要重跑 apply；不取鎖、不寫檔、不重啟）
@@ -127,6 +127,30 @@ node ui_superseded.mjs --insecure --creds /workspace/trial-site-full/secrets/acl
 * widget 是預建資產：本區塊攔截的是 `window.fetch`／`XMLHttpRequest`，widget 的請求同樣會觸發導向登入頁並顯示提示；widget 自己不另外顯示一個訊息框（API body 已含 `message`／`message_zh`／`message_en`，若 widget 日後要自行顯示可直接取用）。
 * 被取代 session 的「被擋請求」稽核列每個舊 session 每 5 分鐘最多一列（避免開著的舊分頁每幾秒寫一列）。
 * guard-live 工具：只有 `diagnose_dead`（失敗後的診斷）會用新 client 登入同帳號；該診斷動作本身會把原 client 取代（只影響診斷，不影響判定）。
+
+## v1.0.3 變更
+
+### A. e2e 腳本修正（產品行為不變）
+
+1. 「Logout is still reachable while suspended」：真實 OE 的 `POST /Logout` 回 302（Location …/LoginPage），不是 200；改為接受 200／302／303，且不得為 401／403。
+2. 清理順序：先用仍有效的 admin 會話清測試告警，再登出所有瀏覽器（admin 只登出一次）。以前 admin 先被登出，`alerts/clear` 得 401，測試告警殘留；現在清除失敗會印出殘留告警 id（不含秘密）。
+3. 回歸測試（`tests/login-audit/test_e2e_script.py`）：假 OE 的 Logout 回 302；假 DE 的 `alerts/clear` 要求 admin 仍有有效會話；兩個獨立測試，修前失敗、修後通過。
+
+### B. sidecar 狀態檔競態（`login_audit.py` `_persist()`）
+
+* 症狀（box 日誌）：`login-audit: state file not written: FileNotFoundError`。原因：tmp 檔名只含 pid，`ThreadingHTTPServer` 多執行緒同時寫狀態時共用同一 tmp，一個 `os.replace` 後另一個找不到檔案。
+* 修法：persist 專用 lock 序列化（快照在 lock 內取，最後寫入者必為最新狀態）；tmp 名含 pid、執行緒 id、uuid；失敗時清掉 tmp、**保持 dirty 旗標**，之後任何已驗證請求（`touch`，最多每 5 秒一次）會重試，狀態不會被吞掉。
+* 測試：12 執行緒×8 次並行 persist（把 `os.replace` 放慢以放大視窗）、失敗後 dirty 與重試；修前皆失敗。patch_app 的 round-trip／bit-exact remove 測試不受影響（本修正不在 hook 錨點內）。
+
+### C. DE 樹 hot-fix `de-store-purpose` 與 spool 毒藥列處理（既有 guardrails v1.6.1／v1.6.2 錯誤）
+
+* 問題：`guardrails/store.py:94` 的 `_event()` 把 guard 事件鏡像到 oe_audit 時用 `purpose="SECURITY"`，但 `audit.events` 的 CHECK 只允許 `REGISTRATION RESULT_ENTRY VALIDATION REPORTING QA UNSPECIFIED BREAK_GLASS`（`deploy/access-control/sql/m4_10_schema.sql`）→ 寫入失敗 → DE 把事件放進 spool（`OE_AUDIT_SPOOL_FILE`）；`_flush_spool()` 每次寫入前重送**整個** spool，一個壞列使整批失敗 → 第一個 strike 之後所有 DE 稽核事件都進不了 oe_audit。
+* hook（`patch_app.py` kind `de-store-purpose`，作用於 `<DE_TREE>/guardrails/store.py`）：以**精確整行錨點**把 `purpose="SECURITY"` 改為 `purpose="QA"`，該行尾加註解 marker `# [login-audit:store-purpose]`；冪等；`remove` 逐位元還原原行；錨點不存在且檔內已無 `purpose="SECURITY"`＝上游已修 → 略過並印 INFO（視為在位，rollback 也不會「改回去」）；`purpose="SECURITY"` 還在但行形狀不同 → WARN、不動檔案、apply 仍成功（此 hot-fix 與登入稽核互相獨立，不因它回滾）。
+* apply 驗證步驟印出「DE guardrails/store.py: purpose fixed」（主機檔案狀態＋DE 容器內實際看到的檔案）；結果 JSON 新增 `store_purpose`、`spool_fix`。
+* spool 毒藥列：apply 在 DE api 容器健康後，以容器內 python（`fix_spool_purpose.py`，經 stdin 傳入）把 spool 檔中 purpose 不在允許清單的列改為 `QA`；其他欄位、列順序、無法解析的行、檔案模式 0600、inode 都不變（就地改寫）；下次 DE 寫入時 `_flush_spool()` 即可重送成功。非致命（失敗只 WARN）。注意：apply 會 recreate DE api 容器；spool 預設在容器 `/tmp`（compose.m3m4.yml：`/tmp/oe_de_audit_spool.jsonl`；該路徑是否掛 volume：**未確認**），若沒有 volume，recreate 本身就會清掉舊 spool（那些已失敗的事件也隨之遺失，非本包造成）；若 spool 在 volume／倖存則由本步修復。
+* `MODE=check`：回報 `hook  de-store-purpose`；若 DE 容器在跑，也唯讀回報 spool 是否仍有毒藥列（有 → rc=1，重跑 apply 會修）。**套用 guardrails 後 store.py 被整檔換回（`purpose="SECURITY"` 回來）→ `MODE=check` 會報 NOT in place；請重跑本包 apply。**
+* rollback：外科式還原該行（bit-exact；注意這會把 guardrails 錯誤帶回來）；已修好的 spool 列不會改回去。
+* 與 guardrails v1.6.1／v1.6.2 tgz 相容：sim 以真 tgz 的 `store.py` 驗證（套用、反向還原逐位元一致、v1.6.2 覆蓋後 check 發現、重跑後恢復）。
 
 ## v1.0.2 變更（box 真實套用 v1.0.0 失敗後的修正）
 

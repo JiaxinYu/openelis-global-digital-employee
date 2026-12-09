@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll back the login-audit deployment to the state captured in the backup dir (installed by apply.sh as $T/rollback-login-audit.sh).  bash 3.2 compatible.
 # usage: rollback-login-audit.sh [backup_dir]      (default: the newest $T/backups/login-audit-*)
-# Removes ONLY what this package added (v1.0.2, surgical: marker hooks in app.py / audit_tool.py / server.inc / Dockerfile / DE main.py, login_audit.py, session_alert_routes.py unless they existed before) - never copies old files over live ones, so a guardrails
+# Removes ONLY what this package added (v1.0.2, surgical: marker hooks in app.py / audit_tool.py / server.inc / Dockerfile / DE main.py, login_audit.py, session_alert_routes.py unless they existed before; v1.0.3: the de-store-purpose line in guardrails/store.py goes back to the original text; spool rows already repaired stay repaired) - never copies old files over live ones, so a guardrails
 # apply/rollback done in between can not be mixed with stale files; compared with the backup afterwards (identical = bit-for-bit, printed).  Also: images re-tagged only if still the ones this run produced;
 # compose.loginaudit.yml / check_login_audit.py / check_home_lang.py (restored or removed), start.sh, and removes exactly the .env keys this run added.
 # fe-dist/index.html: manual rollback removes ONLY the <!-- astai-session-notice:begin/end --> block (everything injected by other packages stays); the automatic rollback inside apply.sh (lock held,
@@ -60,6 +60,12 @@ fi
 # DE api tree: hook out of main.py; the routes file is removed unless it was there before (idempotent re-apply)
 if [ -d "$DE_TREE" ]; then
   unhook de-main "$DE_TREE/main.py"
+  unhook de-store-purpose "$DE_TREE/guardrails/store.py"      # v1.0.3: the marker-tagged line goes back to the original text (bit-exact); no-op when absent/upstream-fixed.  NOTE: this re-introduces purpose="SECURITY" (the guardrails bug)
+  if [ -f "$B/de-store.py" ] && [ -f "$DE_TREE/guardrails/store.py" ]; then
+    if cmp -s "$B/de-store.py" "$DE_TREE/guardrails/store.py"; then say "DE guardrails/store.py byte-identical to the backup"
+    elif [ "${LA_LOCK_HELD:-0}" = 1 ]; then say "WARN DE guardrails/store.py differs from the backup after the automatic rollback"; RBFAIL=1
+    else say "NOTE DE guardrails/store.py differs from the pre-run backup (another package changed it since): only our marker line was reverted"; fi
+  fi
   if [ -f "$B/pre.session_alert_routes.py" ]; then cat "$B/pre.session_alert_routes.py" > "$DE_TREE/api/session_alert_routes.py"; say "session_alert_routes.py existed before: restored"; else rm -f "$DE_TREE/api/session_alert_routes.py"; say "session_alert_routes.py removed"; fi
   if [ -f "$B/de-main.py" ]; then
     if cmp -s "$B/de-main.py" "$DE_TREE/main.py"; then say "DE main.py byte-identical to the backup"

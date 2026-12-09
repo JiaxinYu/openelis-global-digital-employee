@@ -343,3 +343,42 @@ def test_memory_is_bounded(gw, monkeypatch):
         gw.la._raw["r%d" % i] = "x"
     gw.la._prune(time.time())
     assert len(gw.la._users) <= 50 and len(gw.la._sup) <= 50 and len(gw.la._raw) <= 50
+
+
+# ───────────── state persistence race (v1.0.3) ─────────────
+def test_concurrent_persist_never_collides_on_the_tmp_file(gw, monkeypatch, capsys):
+    """box log: 'state file not written: FileNotFoundError' - two request threads shared one tmp name (pid only) and the second os.replace found it gone."""
+    la = gw.la
+    real_replace = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (time.sleep(0.01), real_replace(a, b))[1])      # widen the window: every writer sits between write and rename
+    two_places(gw)
+    capsys.readouterr()
+    errs = []
+    def work():
+        try:
+            for _ in range(8): la._persist()
+        except BaseException as e:      # noqa: BLE001
+            errs.append(e)
+    ts = [threading.Thread(target=work) for _ in range(12)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    out = capsys.readouterr()
+    assert not errs and "state file not written" not in out.err + out.out
+    sf = os.path.join(gw.tmp, "audit", ".login_sessions_v1.json")
+    assert json.load(open(sf))["users"]["alice"]["sid"]                                   # complete, parsable
+    assert [f for f in os.listdir(os.path.dirname(sf)) if ".tmp" in f] == []              # no tmp leftovers
+    assert la._dirty is False
+
+
+def test_failed_persist_keeps_state_dirty_and_is_retried(gw, monkeypatch):
+    la = gw.la
+    a, b = two_places(gw)
+    sf = os.path.join(gw.tmp, "audit", ".login_sessions_v1.json")
+    real_replace = os.replace
+    def boom(*x): raise OSError("disk full")
+    monkeypatch.setattr(os, "replace", boom)
+    la._persist()
+    assert la._dirty is True and [f for f in os.listdir(os.path.dirname(sf)) if ".tmp" in f] == []     # state not dropped, tmp cleaned up
+    monkeypatch.setattr(os, "replace", real_replace)
+    la._last_try[0] = 0.0
+    la.touch("JSESSIONID=" + b.sid, "alice", "/x", True)   # any authenticated request retries
+    assert la._dirty is False and json.load(open(sf))["users"]["alice"]

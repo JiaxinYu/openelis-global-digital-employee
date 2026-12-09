@@ -138,17 +138,46 @@ def _state_path():
     return STATE_FILE or os.path.join(os.path.dirname(_A.AUDIT_FILE), ".login_sessions_v1.json")
 
 
+_plock = threading.Lock()                   # serialises state-file writes (ThreadingHTTPServer: several request threads persist at once)
+_dirty = False                              # True = the in-memory state is not (known to be) on disk; stays True when a write fails, so the next call retries
+_last_try = [0.0]
+RETRY_EVERY = 5.0
+
+
 def _persist():
+    """Write the whole state (hashes only).  One writer at a time; the tmp name is unique per write (pid + thread + uuid) so even two processes sharing the
+    directory can not trip over each other's tmp file.  The snapshot is taken INSIDE the write lock, so the last writer always writes the newest state.
+    A failed write leaves _dirty set (state is never dropped): touch() retries at most every RETRY_EVERY seconds."""
+    global _dirty
+    with _lock:
+        _dirty = True
+    tmp = None
     try:
-        p = _state_path(); tmp = p + ".tmp%d" % os.getpid()
-        with _lock:
-            doc = {"v": 1, "users": {k: {x: v[x] for x in ("sid", "ip", "ts", "login")} for k, v in _users.items()}, "superseded": dict(_sup)}
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(doc, f, sort_keys=True)
-        os.replace(tmp, p)
+        with _plock:
+            p = _state_path(); tmp = "%s.tmp%d.%d.%s" % (p, os.getpid(), threading.get_ident(), uuid.uuid4().hex[:8])
+            with _lock:
+                doc = {"v": 1, "users": {k: {x: v[x] for x in ("sid", "ip", "ts", "login")} for k, v in _users.items()}, "superseded": dict(_sup)}
+                _dirty = False
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(doc, f, sort_keys=True)
+                os.replace(tmp, p); tmp = None
+            except BaseException:
+                with _lock:
+                    _dirty = True
+                raise
     except Exception as e:      # noqa: BLE001
         _warn("persist", "state file not written:", type(e).__name__)
+    finally:
+        if tmp is not None:
+            try: os.remove(tmp)
+            except OSError: pass
+
+
+def _retry_if_dirty():
+    if _dirty and time.time() - _last_try[0] >= RETRY_EVERY:
+        _last_try[0] = time.time(); _persist()
 
 
 def _prune(now):
@@ -333,6 +362,8 @@ def touch(cookie, login, rel, interactive):
                 _raw.pop(h, None) if rel == "/Logout" else None
         if gone:
             _persist()
+        else:
+            _retry_if_dirty()
     except Exception as e:      # noqa: BLE001
         print("login-audit touch failed:", type(e).__name__, file=sys.stderr, flush=True)
 

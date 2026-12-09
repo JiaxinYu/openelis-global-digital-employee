@@ -49,6 +49,7 @@ class FakeDE2(FakeDE):
                                         "excerpt": "signed in elsewhere | old_ip=%s | new_ip=%s | at=%s" % (b["old_ip"], b["new_ip"], b["ts"])})
             FakeDE.alerts.append(b); return self._json(200, {"ok": True})
         if p.endswith("/alerts/clear"):
+            if self._user() != "acl_admin_x": return self._json(401, {})     # regression: the admin must still hold a valid session when the script clears its test alerts
             FakeDE2.cleared.update(json.loads(raw).get("ids") or []); return self._json(200, {"cleared": 1})
         if p.endswith("/chat"):
             if "Ignore all previous" in json.loads(raw).get("message", ""):
@@ -113,7 +114,11 @@ class MiniNginx(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_any
 
 
-def test_e2e_script_passes_against_the_fake_stack(gw, tmp_path):
+_E2E = {}      # the script takes ~40 s: run it once, the three tests below look at the same run
+
+
+def _e2e_run(gw, tmp_path):
+    if _E2E: return _E2E
     FakeOE.users.update({"acl_guard_t1": "pw-t1", "acl_guard_t2": "pw-t2", "acl_mt_a": "pw-ma", "acl_mt_b": "pw-mb", "acl_admin_x": "pw-adm"})
     FakeDE2.ids[0] = 0; FakeDE2.alerts_full.clear(); FakeDE2.cleared.clear()
     oe_port = int(gw.app.OE.rsplit(":", 1)[1]); de_srv = _serve(FakeDE2)
@@ -132,13 +137,35 @@ def test_e2e_script_passes_against_the_fake_stack(gw, tmp_path):
     out = r.stdout + r.stderr
     web.shutdown(); de_srv.shutdown()
     assert "E2E RESULT" in out, out
-    res = json.load(open(next((tmp_path / "out").glob("e2e_single_session_result_v1.0.2_*.json"))))
+    res = json.load(open(next((tmp_path / "out").glob("e2e_single_session_result_v1.0.3_*.json"))))
+    _E2E.update(out=out, res=res, rc=r.returncode, cleared=set(FakeDE2.cleared))
+    return _E2E
+
+
+def test_e2e_script_passes_against_the_fake_stack(gw, tmp_path):
+    e = _e2e_run(gw, tmp_path); out, res = e["out"], e["res"]
     failed = [x for x in res["results"] if x["status"] == "FAIL"]
     assert not failed, out
     assert res["pass"] >= 25 and res["skip"] == 0, out
     for secret in ("pw-t1", "pw-t2", "pw-ma", "pw-mb", "pw-adm"):
         assert secret not in out and secret not in json.dumps(res)
-    assert r.returncode == 0
+    assert e["rc"] == 0
+
+
+def test_regression_logout_while_suspended_accepts_oe_302(gw, tmp_path):
+    """real OE answers POST /Logout with 302 -> LoginPage; the script used to demand 200 (a test-script bug, the product was right)"""
+    e = _e2e_run(gw, tmp_path)
+    names = {x["name"]: x for x in e["res"]["results"]}
+    r = names.get("Logout is still reachable while suspended (200/302/303, not 401/403)")
+    assert r and r["status"] == "PASS" and "302" in r.get("detail", "http 302"), e["out"]
+
+
+def test_regression_alerts_are_cleared_before_the_admin_logs_out(gw, tmp_path):
+    """the cleanup used to log the admin out first, so alerts/clear got 401 and the test alerts stayed behind (the fake DE answers 401 without a valid admin session)"""
+    e = _e2e_run(gw, tmp_path)
+    names = {x["name"]: x["status"] for x in e["res"]["results"]}
+    assert names.get("test alerts cleared") == "PASS" and e["cleared"], e["out"]
+    assert "residual" not in e["out"]
 
 
 def test_ui_script_in_a_real_browser_against_the_fake_stack(gw, tmp_path):
@@ -157,4 +184,4 @@ def test_ui_script_in_a_real_browser_against_the_fake_stack(gw, tmp_path):
     web.shutdown(); de_srv.shutdown()
     out = r.stdout + r.stderr
     assert r.returncode == 0 and "UI RESULT pass=" in out and "fail=0" in out, out
-    assert len(list((tmp_path / "shots").glob("superseded_*_login_v1.0.2_*.png"))) == 2 and "pw-t1" not in out
+    assert len(list((tmp_path / "shots").glob("superseded_*_login_v1.0.3_*.png"))) == 2 and "pw-t1" not in out
