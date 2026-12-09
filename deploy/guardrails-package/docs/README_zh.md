@@ -1,12 +1,20 @@
-# deploy-guardrails v1.6.1（完整包：防護邊界 + 每週評分 + gray-zone LLM judge）
+# deploy-guardrails v1.6.2（完整包：防護邊界 + 每週評分 + gray-zone LLM judge）
 
 ## 一行部署（Mac mini）
 ```
-cd ~ && tar xzf deploy-guardrails-v1.6.1.tgz && /bin/bash deploy-guardrails/apply.sh
+cd ~ && tar xzf deploy-guardrails-v1.6.2.tgz && /bin/bash deploy-guardrails/apply.sh
 ```
 - 環境變數：`PROFILE=mac|box`、`DRY_RUN=1`（只列計畫＋唯讀檢查）、`JUDGE=on|off`、`ASTAI_DIR`。
 - **套用順序**：M3/M4 v4 → 改名 Digital MT v2 → 本包。preflight 會檢查 M3/M4 已上線，並印出「/Home allowlist 現況」。
 - 這是完整包（非 delta）：DE app 全樹、migrations、sidecar、nginx、de_bridge.py、compose、apply/rollback、guard-admin、judge-switch、check_home_lang.py、前端 payload（沿用已驗證的 v1.5.1）。
+
+## v1.6.2 修正
+- **指名不存在的實體不再拿整體統計當答案**（R1-H2：「檢驗項目 ZZQ-NOTEST-77 的最新結果與參考範圍」曾被回成整體 TAT 統計）。伺服器端確定性檢查（`app/analytics/entity_check.py` + orchestrator）：
+  在執行 analytics 模板／受限 SQL 前，從使用者訊息擷取被指名的實體（檢驗項目／檢體 accession／病人編號／儀器／科別，引號或含數字的代碼），以使用者自己的 lab-unit 範圍（de_scope 唯讀 view）判斷存在與否；
+  不存在（含範圍外，文字一致、不洩漏他科）→ 回覆以「查無…」開頭（en：`Not found:`）並點名，不執行也不顯示整體統計；病人代碼／儀器沒有對應的範圍內 view → 「無法確認…」。
+  DB 查詢失敗／無引擎／非 PostgreSQL → 退回原行為；guardrails 拒答／strike 不受影響（在其之前就 return）；無指名實體的一般統計問題、問候不受影響。
+  限制：只看當輪訊息（不看歷史代名詞）；只擷取有型別關鍵字+引號／含數字代碼，或獨立的「大寫-連字號-數字」代碼；純中文名稱需加引號；僅改寫 analytics 工具產生的答案（LLM 直接文字作答不改寫）；
+  病人代碼（非數字）與儀器無法驗證 → 一律「無法確認」，不代表一定不存在。
 
 ## v1.6.1 修正
 1. **allowlist 不再被蓋掉**：stage 時線上 policy 與新 payload 比對（去註解、空白正規化、含 section），線上有而包內沒有的規則行附加到新檔結尾的
