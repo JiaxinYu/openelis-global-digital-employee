@@ -24,7 +24,7 @@ except ImportError:
 
 API = "/api/OpenELIS-Global"
 DE = API + "/rest/digital-employee"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 MSG_ZH, MSG_EN = "您的帳號已在其他地方登入", "Your account was signed in elsewhere"
 RESULTS, SECRETS = [], []
 IP_A, IP_B, IP_C = "198.51.100.11", "198.51.100.22", "198.51.100.33"

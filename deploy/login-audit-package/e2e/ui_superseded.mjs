@@ -10,7 +10,7 @@ import fs from "fs";
 import path from "path";
 import { createRequire } from "module";
 
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const argv = process.argv.slice(2);
 const opt = (k, d = "") => { const i = argv.indexOf("--" + k); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : d; };
 const BASE = (opt("base", process.env.OE_BASE || "https://127.0.0.1:18443")).replace(/\/$/, "");

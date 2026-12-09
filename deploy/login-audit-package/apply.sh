@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Login audit + single active session ("new login wins") deployment, v1.0.0.   cd ~ && tar xzf deploy-login-audit-v1.0.0.tgz && /bin/bash deploy-login-audit/apply.sh
-# bash 3.2 / BSD userland compatible.  Never prints secrets.  Env: PROFILE=mac|box (default mac)  DRY_RUN=1 (plan + read-only preflight only)  ASTAI_DIR (default ~/astai-trial; box /workspace/trial-site-full)
+# Login audit + single active session ("new login wins") deployment, v1.0.1.   cd ~ && tar xzf deploy-login-audit-v1.0.1.tgz && /bin/bash deploy-login-audit/apply.sh
+# bash 3.2 / BSD userland compatible.  Never prints secrets.  Env: PROFILE=mac|box (default mac)  DRY_RUN=1 (plan + read-only preflight only)  MODE=check (or CHECK_ONLY=1: READ-ONLY report whether every hook is in place; exit 0 = in place, 1 = re-run apply.sh, 2 = cannot check)  ASTAI_DIR (default ~/astai-trial; box /workspace/trial-site-full)
 #   LOGIN_ACCT=acl_guard_t1 (synthetic non-admin account used for the live login check)  ACL_SINGLE_SESSION=true|false  ACL_LOGIN_AUDIT=true|false  ACL_TRUSTED_PROXIES=<cidr,...>   (only written to .env when the key is missing)
 # INCREMENTAL: only added / patched, never whole-file copies of files that other packages own:
 #   sidecar    login_audit.py (new file) + marker hooks in app.py / tools/audit_tool.py (patch_app.py, exact anchors, insert-only)   -> policy/*, guard_client.py, audit*.py untouched
@@ -62,6 +62,28 @@ block_remove(){ awk 'index($0,"<!-- astai-session-notice:begin -->"){skip=1} !sk
 block_install(){ awk -v blk="$BLOCK" '/<\/head>/ && !done { while ((getline l < blk) > 0) print l; done=1 } { print }' "$1" > "$1.la.new" && cat "$1.la.new" > "$1"; rm -f "$1.la.new"; }
 W1="$(mktemp "${TMPDIR:-/tmp}/la.XXXXXX")"; trap 'rm -f "$W1" "$W1".*; release' EXIT
 
+# ---- 0. MODE=check / CHECK_ONLY=1: strictly read-only (no lock, no backup, no result file, no restart, no write).  Use it after ANY guardrails apply / rollback.
+if [ "${MODE:-}" = check ] || [ "${CHECK_ONLY:-0}" = 1 ]; then
+  say "CHECK (read-only) profile=$PROFILE target=$T"
+  [ -d "$T" ] || { say "CHECK: target dir $T missing"; exit 2; }
+  command -v "$PY3" >/dev/null 2>&1 || { say "CHECK: $PY3 not found"; exit 2; }
+  MISS=""
+  chk_hook(){ if [ ! -f "$2" ]; then say "hook  $1: file missing ($2)"; MISS="$MISS $1"; return; fi
+    out="$(pa check "$1" "$2" 2>/dev/null)"; if [ $? = 0 ]; then say "hook  $1: in place ($out)"; else say "hook  $1: NOT in place ($out)"; MISS="$MISS $1"; fi; }
+  chk_file(){ if [ ! -f "$2" ]; then say "file  $1: missing"; MISS="$MISS $1"; elif cmp -s "$2" "$3"; then say "file  $1: in place (identical to this package)"; else say "file  $1: present but DIFFERS from this package (older/newer version)"; MISS="$MISS $1"; fi; }
+  chk_hook sidecar-app "$T/acl/sidecar/app.py"; chk_hook audit-tool "$T/acl/sidecar/tools/audit_tool.py"; chk_hook nginx-server "$T/acl/nginx/server.inc"; chk_hook de-main "$DE_TREE/main.py"
+  chk_file login_audit.py "$T/acl/sidecar/login_audit.py" "$HERE/payload/sidecar/login_audit.py"
+  chk_file session_alert_routes.py "$DE_TREE/api/session_alert_routes.py" "$HERE/payload/de/session_alert_routes.py"
+  FS="$(block_state "$FE/index.html")"; case "$FS" in current) say "front-end notice block: in place (current)" ;; *) say "front-end notice block: $FS"; MISS="$MISS fe-notice" ;; esac
+  for k in ACL_SINGLE_SESSION ACL_LOGIN_AUDIT; do say "flag  $k=$(sed -n "s/^$k=//p" "$T/.env" 2>/dev/null | tail -1) (empty = key absent: compose default true)"; done
+  if [ -f "$T/compose.loginaudit.yml" ] && grep -q 'compose.loginaudit.yml' "$T/start.sh" 2>/dev/null; then say "overlay compose.loginaudit.yml: present and in start.sh"; else say "overlay compose.loginaudit.yml / start.sh entry: missing"; MISS="$MISS overlay"; fi
+  if [ "$($D inspect -f '{{.State.Running}}' "$GW_CT" 2>/dev/null | tail -1 | tr -d '[:space:]')" = true ]; then
+    if $D exec "$GW_CT" python -c "import sys;sys.path.insert(0,'/srv/acl');import login_audit" >/dev/null 2>&1; then say "runtime: login_audit importable inside $GW_CT"; else say "runtime: login_audit NOT importable inside $GW_CT (image built before the hooks / without them)"; MISS="$MISS runtime-gateway"; fi
+  else say "runtime: $GW_CT not running - runtime not checked (file state above is what counts)"; fi
+  if [ -n "$MISS" ]; then say "CHECK RESULT: NOT in place:$MISS  ->  re-run: PROFILE=$PROFILE bash $HERE/apply.sh"; exit 1; fi
+  say "CHECK RESULT: in place (all hooks, files, front-end block, overlay)"; exit 0
+fi
+
 # ---- 1. lock (mkdir is atomic; wait <= 10 min)
 if [ "$DRY_RUN" = 1 ]; then say "DRY_RUN=1 PROFILE=$PROFILE: no lock taken, no change will be made"
 else
@@ -116,8 +138,10 @@ cp -p "$DE_TREE/main.py" "$BK/de-main.py"; [ -f "$DE_TREE/api/session_alert_rout
 [ -f "$FE/index.html" ] && { zh_snapshot "$FE" "$BK/zhtw" || say "WARN zh-TW snapshot failed"; }
 for f in compose.loginaudit.yml check_login_audit.py check_home_lang.py; do [ -f "$f" ] && cp -p "$f" "$BK/pre.$f"; done
 : > "$BK/env-added.txt"
+{ echo "sidecar-app $(pa check sidecar-app acl/sidecar/app.py >/dev/null 2>&1 && echo present || echo absent)"; echo "audit-tool $(pa check audit-tool acl/sidecar/tools/audit_tool.py >/dev/null 2>&1 && echo present || echo absent)"; echo "nginx-server $(pa check nginx-server acl/nginx/server.inc >/dev/null 2>&1 && echo present || echo absent)"; echo "de-main $(pa check de-main "$DE_TREE/main.py" >/dev/null 2>&1 && echo present || echo absent)"; } > "$BK/pre.hooks"
 GW_IMG="$($D inspect -f '{{.Config.Image}}' "$GW_CT" 2>/dev/null)"; API_IMG="$($D inspect -f '{{.Config.Image}}' "$API_CT" 2>/dev/null)"
 for img in "$GW_IMG" "$API_IMG"; do [ -n "$img" ] && $D tag "$img" "${img%%:*}:pre-loginaudit-$TS" 2>/dev/null; done
+grep -q 'compose.loginaudit.yml' start.sh 2>/dev/null && echo 1 > "$BK/pre.start-has-overlay"
 printf '{"ts":"%s","gateway_image":"%s","api_image":"%s","profile":"%s","build_de":%s,"de_tree":"%s"}\n' "$TS" "$GW_IMG" "$API_IMG" "$PROFILE" "$BUILD_DE" "$DE_TREE" > "$BK/state.json"
 sed -e "s|@TARGET@|$T|" -e "s|@PROFILE@|$PROFILE|" "$HERE/rollback-login-audit.sh.tpl" > "$T/rollback-login-audit.sh"; chmod 755 "$T/rollback-login-audit.sh"
 CHANGED=1
@@ -167,6 +191,8 @@ dc up -d --no-deps --force-recreate access-gateway >"$BK/up1.log" 2>&1 || rollba
 $D exec "$NGX_CT" sh -c "envsubst '\$OE_HTTPS_PORT' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && nginx -t && nginx -s reload" >/dev/null 2>&1 || rollback "nginx -t / reload"
 dc up -d --no-deps --force-recreate digital-employee-api >"$BK/up2.log" 2>&1 || rollback "compose up digital-employee-api"
 
+# image ids AFTER this run's build/recreate: a manual rollback re-tags the pre-run images only if the running image is still the one recorded here (else another package replaced it since)
+{ echo "gateway $($D inspect -f '{{.Image}}' "$GW_CT" 2>/dev/null | tail -1)"; echo "api $($D inspect -f '{{.Image}}' "$API_CT" 2>/dev/null | tail -1)"; } > "$BK/post-images.txt"
 # ---- 6. verification
 step "health"
 ok=0; i=0
@@ -193,7 +219,7 @@ case "$lc" in
   0) LOGIN_CHECK="pass"; JSONL_VERIFY="ok" ;;
   1) rollback "live login check: no proper LOGIN audit row / broken hash chain" ;;
   *) LOGIN_CHECK="skipped"; say "WARN live login check could not run (no credential / login failed): verifying the JSONL chain only"
-     if "$PY3" "$T/acl/sidecar/audit.py" verify "$AUDF" >/dev/null 2>&1; then JSONL_VERIFY="ok"; else [ -f "$AUDF" ] && rollback "JSONL hash chain broken"; JSONL_VERIFY="no-file"; fi ;;
+     if "$PY3" -B "$T/acl/sidecar/audit.py" verify "$AUDF" >/dev/null 2>&1; then JSONL_VERIFY="ok"; else [ -f "$AUDF" ] && rollback "JSONL hash chain broken"; JSONL_VERIFY="no-file"; fi ;;
 esac
 if [ -n "$AUDIT_ADMIN" ]; then
   if ASTAI_DIR="$T" DOCKER="$D" bash "$AUDIT_ADMIN" verify >"$BK/db-verify-post.txt" 2>&1; then DB_VERIFY="ok"

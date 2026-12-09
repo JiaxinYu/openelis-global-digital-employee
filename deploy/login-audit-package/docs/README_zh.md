@@ -1,4 +1,4 @@
-# deploy-login-audit v1.0.0：登入稽核 + 單一有效 session（新登入勝出）
+# deploy-login-audit v1.0.1：登入稽核 + 單一有效 session（新登入勝出）
 
 適用：Mac mini 正式站（PROFILE=mac，預設）與 box 測試站（PROFILE=box）。前提：guardrails v1.6.1（含）以上已部署（sidecar 的 `guard_client.py`、`.env` 的 `GUARD_STATUS_TOKEN`、DE api 的 guardrails）。
 本包是**增量**：不帶任何 guardrails 判斷檔、不帶 `de_bridge.py`、不覆蓋 `policy/*`（`GET /Home all` 原封不動）。
@@ -6,9 +6,10 @@
 ## 一行指令
 
 ```bash
-cd ~ && tar xzf deploy-login-audit-v1.0.0.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
+cd ~ && tar xzf deploy-login-audit-v1.0.1.tgz && /bin/bash deploy-login-audit/apply.sh          # Mac
 DRY_RUN=1 /bin/bash deploy-login-audit/apply.sh                                                  # 只做唯讀 preflight 並印計畫（不取鎖、不改任何檔）
 PROFILE=box /bin/bash deploy-login-audit/apply.sh                                                # box：T=/workspace/trial-site-full、sudo docker、PUB=https://127.0.0.1:18443、與 guardrails 同一組 compose／env 檔
+MODE=check /bin/bash deploy-login-audit/apply.sh                                                 # 唯讀檢查鉤子是否在位（rc 0＝在位；1＝要重跑 apply；不取鎖、不寫檔、不重啟）
 bash ~/astai-trial/rollback-login-audit.sh                                                       # 回滾（apply 已把它安裝到 $T/，並在任何變更之前）
 ```
 
@@ -60,15 +61,31 @@ Mac `/bin/bash` 3.2 + BSD 相容（無 associative array／mapfile／`${x,,}`／
 `$T/.env`：`ACL_SINGLE_SESSION=false`（回到 v1.6.1 的多 session 行為，仍寫登入列）、`ACL_LOGIN_AUDIT=false`（不寫登入列，稽核 client_ip 回 v1.6.1 算法）、兩者皆 false＝完全回到 v1.6.1。
 改完執行 `docker compose … up -d --no-deps --force-recreate access-gateway`（Mac：`docker-compose`，stack 檔含 `-f compose.loginaudit.yml`）。`ACL_TRUSTED_PROXIES` 同理。
 
-## 與 guardrails 包的先後順序（兩種都成立）
+## 與 guardrails 包的先後順序（建議：guardrails v1.6.2 → 本包；之後任何 guardrails 動作都要重新確認）
 
-guardrails 的 apply 會**整個替換** sidecar 樹（含 `app.py`、`tools/`）、`acl/nginx/server.inc`、DE app 樹；因此：
+**建議部署順序**：① guardrails v1.6.2（`deploy-guardrails-v1.6.2.tgz`）→ ② 本包 `apply.sh` → ③ 確認 `MODE=check`（rc 0）。
+**之後每一次 guardrails 的 apply 或 rollback，都要馬上跑 `MODE=check /bin/bash deploy-login-audit/apply.sh`；回報 `NOT in place`（rc 1）就重跑 `apply.sh`**（冪等，只補回被洗掉的部分）。
 
-* **guardrails v1.6.2 → 本包**：直接成立（本包對新樹打補丁；`engine.py` 等判斷檔完全不碰，sim 內以「假 v1.6.2」驗證）。
-* **本包 → guardrails v1.6.2**：guardrails 套完後本包的鉤子會被洗掉（`.env` 的 key、`compose.loginaudit.yml`、`index.html` 區塊保留）。**請再執行一次 `apply.sh`**（冪等：preflight 會顯示 `hooks: … =to-apply`；只補回被洗掉的部分）。
-  在重跑之前 sidecar 沒有登入稽核／單一 session，DE 沒有 session-alert 路由（sidecar 端 fail-open）。
+以下行為都用**真的** guardrails v1.6.1／v1.6.2 tgz（含它自己的 `rollback-guardrails.sh`）在 sim 第 11 節實測，不是推論：
+
+* **v1.6.1 已部署 → guardrails v1.6.2 → 本包（11a）**：全部驗證通過；zh-TW 兩區塊、`GET /Home all`、judge 旗標（`GUARD_LLM_JUDGE=1`、`compose.guardrails.yml`）保留；`analytics/entity_check.py` 在 DE 樹裡；
+  DE `main.py` 去掉本包 marker 後與 v1.6.2 payload **逐位元相同**（即同時有 v1.6.2 內容與本包 marker），sidecar `app.py`／`audit_tool.py`／`server.inc` 同理；DE 樹其餘檔案與 v1.6.2 payload 逐位元相同，只多一個 `session_alert_routes.py`。
+* **本包 → guardrails v1.6.2（11b）**：guardrails apply 不會拒絕，但它整個替換 sidecar 樹（`app.py`、`tools/`）、`acl/nginx/server.inc`、DE app 樹，**本包的 4 個鉤子與 `session_alert_routes.py` 全被蓋掉**，
+  登入稽核／單一 session 靜默失效（sidecar 端 fail-open，網站照常）。留下的只有：`login_audit.py`（沒人 import，無作用）、`compose.loginaudit.yml`＋`start.sh` 項目、`.env` 的三個 key、`index.html` 區塊。
+  `MODE=check` 會回報 rc 1 並列出哪些鉤子不在位；重跑 `apply.sh` 後，sidecar／nginx／DE 樹與「v1.6.2 → 本包」的結果**逐位元相同**（兩種順序收斂到同一狀態）。
+* **本包已套 → guardrails rollback（11c）**：
+  * 情境 1（v1.6.1 → v1.6.2 → 本包 → `rollback-guardrails.sh`）：guardrails 把 sidecar／nginx／DE 樹還原成它備份的 v1.6.1 樹，本包的鉤子與檔案隨之消失，狀態＝乾淨的 v1.6.1（一致，沒有混搭）；
+    殘留的只有無作用的 `compose.loginaudit.yml`、`.env` key、`index.html` 區塊。此時再執行 `rollback-login-audit.sh` **是安全的**：v1.0.1 起它只移除自己加的東西，**不會把備份裡的 v1.6.2 舊檔蓋回去**（實測：樹仍是 v1.6.1、`entity_check.py` 不會復活、映像不會被我們的 pre-loginaudit tag 蓋掉）。
+  * 情境 2（v1.6.1 → 本包 → v1.6.2 → `rollback-guardrails.sh`）：回到「v1.6.1＋本包」，鉤子仍在位（`MODE=check` rc 0），之後本包 rollback 回到原本的 v1.6.1。
+* **本包 rollback（11d）**：`rollback-login-audit.sh` 後整個 target 樹（排除 backups／logs／鎖／rollback 腳本自身）與套本包前（guardrails v1.6.2 剛套完）的狀態逐檔 cksum 相同；`MODE=check` 之後回報 rc 1。
 * 若 guardrails 包的 `app.py` 之後改動了錨點本身，本包 preflight 會 `STOP: cannot patch …`（**不會改任何檔**），此時需更新 `patch_app.py` 的錨點。
-* box 的 DE 樹是唯讀 bind mount 的 `$T/guardrails/de-app`，本包直接補丁該樹；Mac 則補丁 `$T/de-service/app` 並重建 DE 映像（同 guardrails 的作法）。
+* box 的 DE 樹是唯讀 bind mount 的 `$T/guardrails/de-app`，本包直接補丁該樹（11e 以真 v1.6.2 的 box 版面實測）；Mac 則補丁 `$T/de-service/app` 並重建 DE 映像（同 guardrails 的作法）。
+
+### `MODE=check`（或 `CHECK_ONLY=1`）
+
+唯讀：不取鎖、不備份、不寫結果檔、不重啟、不改任何檔（sim 以整棵樹 cksum 前後比對證明）。逐項回報：4 個鉤子（sidecar-app／audit-tool／nginx-server／de-main）、`login_audit.py` 與 `session_alert_routes.py`（是否與本包相同）、
+`index.html` 區塊、兩個旗標、overlay 與 `start.sh`、以及（容器在跑時）gateway 內 `login_audit` 是否可匯入。結尾 `CHECK RESULT: in place`（rc 0）或 `NOT in place: …`（rc 1，附重跑指令）；目錄不存在等無法檢查回 rc 2。
+注意：check 只看檔案與容器內模組；guardrails apply 之後若尚未重建容器，要以 apply 重建，check 的 `runtime-gateway` 項目會提示。
 
 ## apply 流程與自動 rollback
 
@@ -77,12 +94,15 @@ guardrails 的 apply 會**整個替換** sidecar 樹（含 `app.py`、`tools/`�
 非管理者登入（`check_login_audit.py`：寫出含 UA／IP／session 雜湊的登入列、無密碼／cookie）、JSONL hash chain（`audit.py verify`）、oe_audit hash chain（`audit_admin.sh verify`，前後比對：原本就斷的只 WARN）、
 `/Home?lang=` 仍可用且 allowlist 仍有 `GET /Home all`、zh-TW 兩區塊逐位元不變。**任一失敗 → 自動 rollback**，結果 JSON `status=rolled_back`。
 
-rollback（`rollback-login-audit.sh`）：逐位元還原 sidecar 樹、nginx include、DE `main.py`（並刪除新增的 routes 檔，除非原本就有）、只移除本包新增的 `.env` key；`index.html`：自動 rollback（持鎖）整份還原，手動 rollback 只移除本包區塊；
-還原映像 tag、重建 gateway／DE api、nginx reload；最後自我驗證（diff／cmp、zh-TW 快照、登入頁 200）並印結果。已寫入的 LOGIN／SESSION_SUPERSEDED 稽核列**不刪**（append-only 鏈）。
+rollback（`rollback-login-audit.sh`，v1.0.1 起為**外科式**）：只移除本包加的東西——4 個 marker 鉤子（`patch_app.py remove`，已被洗掉就是 no-op；本次之前就存在的鉤子，依備份的 `pre.hooks` 保留）、`login_audit.py`、`session_alert_routes.py`（除非原本就有）、
+`compose.loginaudit.yml`／`check_login_audit.py`、`start.sh` 的 overlay 項目、只移除本包新增的 `.env` key；**不會把備份裡的舊檔複製回去**，所以中間若有 guardrails apply／rollback，也不會造成版本混搭。
+事後與備份比對：相同＝逐位元還原（印出）；不同＝訊息說明是別的包改過（自動 rollback 則視為錯誤）。`index.html`：自動 rollback（持鎖）整份還原，手動只移除本包區塊。
+映像：只有「目前執行中的映像仍是本次 apply 產生的那個」（`post-images.txt`）才還原 `pre-loginaudit` tag，否則保留現有映像（避免把舊映像蓋回被別的包換掉的堆疊）；之後重建 gateway／DE api、nginx reload；自我驗證並印結果。
+已寫入的 LOGIN／SESSION_SUPERSEDED 稽核列**不刪**（append-only 鏈）。
 
 ## 驗證（離線）
 
-* `bash tests/login-audit/pkg_login_audit_sim.sh <tgz>`：fake docker／curl／假 OE 邊緣；涵蓋 apply、DRY_RUN、冪等、rollback 逐位元、各種驗證失敗自動 rollback、zh-TW 保留、allowlist 保留、judge 旗標保留、與假 v1.6.2 的兩種順序、box profile、鎖、bash 3.2 語法檢查。
+* `bash tests/login-audit/pkg_login_audit_sim.sh <tgz>`：fake docker／curl／假 OE 邊緣；涵蓋 apply、DRY_RUN、冪等、rollback 逐位元、各種驗證失敗自動 rollback、zh-TW 保留、allowlist 保留、judge 旗標保留、與假 v1.6.2 的兩種順序、box profile、鎖、bash 3.2 語法檢查；**第 11 節用真的 guardrails v1.6.1／v1.6.2 tgz**（`GR161_TGZ`／`GR162_TGZ` 可指定路徑）跑 11a–11e：兩種順序、guardrails rollback 前後、`MODE=check`、box 版面。
 * `pytest tests/login-audit -q`（sidecar 整合測試＋DE 端點＋補丁測試；含一個用 `initdb` 起的暫存 PostgreSQL 套真正的 `m4_10_schema.sql` 驗證 DB 端 hash chain）、`node --test tests/login-audit/session_notice.test.mjs`。
 
 ## box 上的 E2E（由你執行；本包 `e2e/` 內）

@@ -77,6 +77,7 @@ def main(argv=None):
         if ip != FWD_IP:
             print("NOTE client_ip is %s, not the forwarded %s: the edge peer is not in ACL_TRUSTED_PROXIES (set ACL_TRUSTED_PROXIES if nginx sits behind another proxy)" % (ip, FWD_IP))
             if not ip: bad.append("client_ip empty")
+    sys.dont_write_bytecode = True       # never leave __pycache__ in the sidecar tree (rollback compares it byte-for-byte)
     sys.path.insert(0, a.sidecar_dir)
     try:
         import audit

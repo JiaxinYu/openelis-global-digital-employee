@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Offline simulation of deploy-login-audit-v1.0.0 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
+# Offline simulation of deploy-login-audit-v1.0.1 (apply.sh / rollback-login-audit.sh / patch hooks / front-end block).
 # Fake docker / docker-compose / curl, a fake edge (python http.server on 127.0.0.1) that plays OE + the sidecar's audit writer for the live login check, temp target dirs;
 # no sudo, no real docker, no external network, synthetic data only.  The "deployed v1.6.1 stack" is built from the repo files of the guardrails v1.6.1 commit (tests/login-audit/fixtures/base_v161).
-# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.0.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
+# usage: pkg_login_audit_sim.sh [<deploy-login-audit-v1.0.1.tgz> [<fe-dist dir>]]      (no tgz: one is built from this tree into a temp dir)
+# section 11 runs the REAL guardrails packages: GR161_TGZ (default /workspace/llm-judge/out/deploy-guardrails-v1.6.1.tgz) and GR162_TGZ (default .../deploy-guardrails-v1.6.2.tgz) with the same fake docker/curl/OE edge
 #        output: stdout; the last line is "RESULT pass=N fails=M"
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"; PY="${PY:-/workspace/llm-judge/.venv/bin/python}"; FEBASE="${2:-/workspace/branding-cleanup/sim-v2/astai-trial/fe-dist}"
@@ -13,29 +14,45 @@ trap 'kill $EDGEPID 2>/dev/null; rm -rf "$W"' EXIT
 if [ -n "${1:-}" ]; then TGZ="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; else TGZ="$(bash "$REPO/deploy/login-audit-package/make-package.sh" "$W/built")"; fi
 mkdir -p "$W/bin" "$W/pkg"; tar xzf "$TGZ" -C "$W/pkg"; PK="$W/pkg/deploy-login-audit"
 # ---------------- fakes
+export FAKE_IMG="$W/img"; mkdir -p "$FAKE_IMG"      # stateful fake image tags: <tag> -> image id (docker tag copies, compose build writes a new id)
 cat > "$W/bin/docker" <<'D'
 #!/bin/sh
+idf(){ echo "$FAKE_IMG/$(echo "$1" | tr '/:' '__')"; }
+id_of(){ if [ -f "$(idf "$1")" ]; then cat "$(idf "$1")"; else echo "orig:$1"; fi; }
+if [ "$1" = tag ]; then id_of "$2" > "$(idf "$3")"; exit 0; fi
 case "$*" in
   *"exec"*"_acl/health"*) echo "${FAKE_GW_HEALTH:-200}"; exit 0;;
-  *"exec"*"import login_audit"*) [ -n "${FAKE_IMPORT_FAIL:-}" ] && exit 1; exit 0;;
+  *"exec"*"import login_audit"*) [ -n "${FAKE_IMPORT_FAIL:-}" ] && exit 1; [ -n "${FAKE_IMPORT_FILE:-}" ] && { [ -f "$FAKE_IMPORT_FILE" ] || exit 1; }; exit 0;;
   *"exec"*"session-alert"*) echo "${FAKE_ALERT_ROUTE:-422}"; exit 0;;
   *"exec"*"nginx -t"*) [ -n "${FAKE_NGINX_FAIL:-}" ] && [ ! -e "$FAKE_NGINX_FAIL.done" ] && exit 1; exit 0;;
   *"exec"*"envsubst"*) [ -n "${FAKE_NGINX_FAIL:-}" ] && [ ! -e "$FAKE_NGINX_FAIL.done" ] && { : > "$FAKE_NGINX_FAIL.done"; exit 1; }; exit 0;;
+  *"{{.Image}}"*) case "$*" in *gateway*) id_of astai/access-gateway:1;; *) id_of astai/digital-employee:1;; esac; exit 0;;
   *"Config.Image"*) case "$*" in *gateway*) echo "astai/access-gateway:1";; *) echo "astai/digital-employee:1";; esac; exit 0;;
   *"State.Health"*) echo healthy; exit 0;;
   *"State.Running"*) echo true; exit 0;;
+  *"exec"*"NONREST_RULES"*) echo "${FAKE_OFFLINE_HOME-OK}"; exit 0;;       # ---- what the REAL guardrails apply.sh asks (copied from tests/guardrails/pkg_v162_sim.sh)
+  *"exec"*"['judge']"*) echo "${FAKE_JUDGE_LIVE:-enabled=true active=false provider=mock}"; exit 0;;
+  *"exec"*"psql"*"lab_unit_roles"*) echo "${FAKE_UNIT-1}"; exit 0;;
+  *"exec"*"psql"*" -c "*) echo "${FAKE_DB_OUT:-1}"; exit 0;;
+  *"exec -i"*"psql"*) cat >/dev/null; exit 0;;
+  *"exec"*"pg_database"*) echo 1; exit 0;;
+  *"exec -i"*"python -"*) cat >/dev/null; echo 200; exit 0;;
+  *"exec"*"internal/guard/status"*) echo 200; exit 0;;
 esac
 exit 0
 D
 cat > "$W/bin/docker-compose" <<'D'
 #!/bin/sh
 echo "$*" >> "${COMPOSE_LOG:-/dev/null}"
+case " $* " in *" build "*) n=$(cat "$FAKE_IMG/.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_IMG/.n"
+  case "$*" in *access-gateway*) echo "built-$n" > "$FAKE_IMG/astai_access-gateway_1";; esac
+  case "$*" in *digital-employee*) echo "built-$n" > "$FAKE_IMG/astai_digital-employee_1";; esac;; esac
 exit 0
 D
 cat > "$W/bin/curl" <<'D'
 #!/bin/sh
 case "$*" in
-  *"/admin/guard/alerts"*) echo 401;;
+  *"/admin/guard/alerts"*|*"/rating/status"*) echo 401;;
   *) echo 200;;
 esac
 D
@@ -129,7 +146,7 @@ bad4=0; for f in "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" "$REPO/deploy/
   bash -n "$f" || bad4=1; done
 [ $bad4 = 0 ] && ok "L: no associative arrays / mapfile / case-conversion / &>> / |& / [[ =~ ]] / \${x@Q}; bash -n passes (apply, rollback tpl, make-package, this sim)" || bad "L: bash-4-only syntax or syntax error"
 grep -nE 'sed -i[^.]|sed -i$|grep -P|readlink -f|date -d|stat -c|xargs -r|cp --|find .* -printf|sort -V|\btac\b|--no-run-if-empty' "$PK/apply.sh" "$PK/rollback-login-audit.sh.tpl" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null && bad "L: GNU-only option used" || ok "L: no GNU-only options (sed -i only with a suffix, no grep -P / readlink -f / date -d / stat -c / xargs -r)"
-[ "$(cat "$PK/VERSION")" = 1.0.0 ] && ok "L: VERSION 1.0.0" || bad "L: VERSION"
+[ "$(cat "$PK/VERSION")" = 1.0.1 ] && ok "L: VERSION 1.0.1" || bad "L: VERSION"
 ( cd "$PK" && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1 ) && ok "L: MANIFEST.sha256 verifies" || bad "L: MANIFEST.sha256"
 [ "$(basename "$(dirname "$PK/apply.sh")")" = deploy-login-audit ] && ok "L: top directory deploy-login-audit/" || bad "L: top dir"
 ! find "$PK" \( -name 'engine.py' -o -name 'rules*.py' -o -name 'classifier.py' -o -name 'grayzone.py' -o -name 'judge.py' -o -name 'de_bridge.py' -o -name 'rest_allowlist.conf' -o -name 'guard_client.py' -o -name 'app.py' \) | grep -q . && ok "L: package carries no guardrails decision file, no de_bridge.py, no policy file, no whole app.py (incremental)" || bad "L: package carries a file it must not own"
@@ -178,7 +195,7 @@ cp_t A; snap A cur; diff -r "$W/A.pre/acl" "$W/A.cur/acl" >/dev/null && cmp -s "
 [ ! -f "$W/A/compose.loginaudit.yml" ] && [ ! -f "$W/A/check_login_audit.py" ] && ok "4: overlay + helper removed" || bad "4: overlay left"
 grep -q 'astai-session-notice' "$W/A/fe-dist/index.html" && bad "4: notice block still in index.html" || ok "4: notice block removed from index.html"
 cmp -s "$W/A.pre/index.html" "$W/A/fe-dist/index.html" && ok "4: index.html byte-identical to the pre-apply file (zh-TW blocks included)" || bad "4: index.html differs"
-grep -q 'zh-TW locale preserved after rollback' "$W/A.rb.log" && grep -q 'restored byte-identical' "$W/A.rb.log" && ok "4: rollback self-verification printed" || bad "4: self-verification lines"
+grep -q 'zh-TW locale preserved after rollback' "$W/A.rb.log" && grep -q 'byte-identical to the backup' "$W/A.rb.log" && ok "4: rollback self-verification printed" || bad "4: self-verification lines"
 [ ! -d "$W/A/.deploy.lock" ] && ok "4: rollback released its lock" || bad "4: lock left by rollback"
 
 echo "== 5. verification failure -> automatic rollback (state identical to before)"
@@ -265,6 +282,110 @@ python3 - "$W/Z/fe-dist/index.html" <<'PY'
 import sys; p = sys.argv[1]; s = open(p).read(); s = s.replace("astai-session-notice v1", "astai-session-notice v0 (stale)", 1); open(p, "w").write(s)
 PY
 run Z; [ "$(rcof Z)" = 0 ] && grep -q 'front-end notice block: stale' "$W/Z.log" && grep -q 'astai-session-notice v1' "$W/Z/fe-dist/index.html" && ! grep -q 'v0 (stale)' "$W/Z/fe-dist/index.html" && [ "$(grep -c -F '<!-- astai-session-notice:begin -->' "$W/Z/fe-dist/index.html")" = 1 ] && ok "10: a stale block is replaced in place (still exactly one)" || bad "10: stale block update"
+
+echo "== 11. REAL guardrails packages (v1.6.1 tgz, v1.6.2 tgz incl. its own rollback-guardrails.sh) together with this package (mac profile, fake docker/curl, fake OE edge)"
+GR161="${GR161_TGZ:-/workspace/llm-judge/out/deploy-guardrails-v1.6.1.tgz}"; GR162="${GR162_TGZ:-/workspace/llm-judge/out/deploy-guardrails-v1.6.2.tgz}"
+if [ ! -f "$GR161" ] || [ ! -f "$GR162" ]; then bad "11: guardrails tgz not found ($GR161 / $GR162)"
+else
+mkdir -p "$W/g161" "$W/g162"; tar xzf "$GR161" -C "$W/g161"; tar xzf "$GR162" -C "$W/g162"; P161="$W/g161/deploy-guardrails"; P162="$W/g162/deploy-guardrails"
+[ "$(cat "$P161/VERSION")" = 1.6.1 ] && [ "$(cat "$P162/VERSION")" = 1.6.2 ] && ok "11: real tgz versions 1.6.1 and 1.6.2 extracted" || bad "11: guardrails tgz versions"
+POLICY_LIVE="$REPO/deploy/access-control/sidecar/policy"
+mk_gr_target(){  # $1 name: the deployed M3/M4 state (same as tests/guardrails/pkg_v162_sim.sh) + synthetic zh-TW v3 blocks
+  T="$W/$1"; mkdir -p "$T/acl/sidecar" "$T/acl/nginx" "$T/logs/acl" "$T/secrets" "$T/de-service/app" "$T/de-service/migrations"; : > "$T/compose.m3m4.yml"; echo "# bridge" > "$T/de_bridge.py"
+  echo "m3m4-app" > "$T/de-service/app/marker.py"; echo "-- 003" > "$T/de-service/migrations/003_bridge_nonces.sql"; echo "# de_identity" > "$T/acl/nginx/de_identity.inc"; echo "m3m4-server" > "$T/acl/nginx/server.inc"; echo "# auth" > "$T/acl/nginx/auth_request.inc"
+  printf '{"status":"success"}\n' > "$T/logs/deploy_m3m4_result.json"; printf 'STATE=1\nOTHER=keep\n' > "$T/.env"; chmod 600 "$T/.env"
+  printf '#!/bin/sh\ndocker-compose -f compose.m3m4.yml up\n' > "$T/start.sh"; cp -R "$FEBASE" "$T/fe-dist"; mk_zh "$T/fe-dist"
+  echo "app-m3m4" > "$T/acl/sidecar/app.py"; echo "# tools" > "$T/acl/sidecar/old_marker.txt"; cp -R "$POLICY_LIVE" "$T/acl/sidecar/policy"
+  printf 'acl_guard_t1=SimOnly1!x\n' > "$T/secrets/acl_test_accounts.creds"; chmod 600 "$T/secrets/acl_test_accounts.creds"
+  rm -rf "$FAKE_IMG"; mkdir -p "$FAKE_IMG"
+}
+run_gr(){ pk="$1"; n="$2"; shift 2; echo "$W/$n/logs/acl/acl_audit_v1.jsonl" > "$W/edge_audit_path"; echo ok > "$W/edge_mode"
+  ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/$n" HOME="$W/home_$n" PROFILE=mac COMPOSE_LOG="$W/$n.compose" PUBLIC_URL="$EDGEURL" "$@" bash "$pk/apply.sh" > "$W/$n.gr.log" 2>&1; echo $? > "$W/$n.gr.rc" ); }
+rb_gr(){ n="$1"; ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/$n" PROFILE=mac PUBLIC_URL="$EDGEURL" bash "$W/$n/rollback-guardrails.sh" > "$W/$n.grrb.log" 2>&1; echo $? > "$W/$n.grrb.rc" ); }
+rb_la(){ n="$1"; ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/$n" PROFILE=mac PUBLIC_URL="$EDGEURL" bash "$W/$n/rollback-login-audit.sh" > "$W/$n.larb.log" 2>&1; echo $? > "$W/$n.larb.rc" ); }
+chk_la(){ n="$1"; ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/$n" HOME="$W/home_$n" PROFILE=mac PUBLIC_URL="$EDGEURL" FAKE_IMPORT_FILE="$W/$n/acl/sidecar/login_audit.py" MODE=check bash "$PK/apply.sh" > "$W/$n.chk.log" 2>&1; echo $? > "$W/$n.chk.rc" ); }
+run_la(){ n="$1"; shift; echo ok > "$W/edge_mode"; run "$n" FAKE_IMPORT_FILE="$W/$n/acl/sidecar/login_audit.py" "$@"; }
+rc_of(){ cat "$W/$1.$2.rc" 2>/dev/null; }
+tsum(){ ( cd "$W/$1" && find . \( -path ./backups -o -path ./logs -o -path ./.deploy.lock \) -prune -o -type f ! -name rollback-login-audit.sh -print | sort | xargs cksum ) ; }    # whole target tree (backups, logs, lock and the installed rollback-login-audit.sh itself excluded)
+nomark(){ sed -E '/^[[:space:]]*# \[login-audit:begin /,/^[[:space:]]*# \[login-audit:end /d' "$1"; }
+DEP="$P162/payload/digital-employee-app/app"
+
+echo "-- 11a: guardrails v1.6.1 (deployed) -> guardrails v1.6.2 -> login-audit (all three REAL packages)"
+mk_gr_target GA; snap GA base; run_gr "$P161" GA
+[ "$(rc_of GA gr)" = 0 ] && ok "11a: real guardrails v1.6.1 apply rc=0" || { bad "11a: v1.6.1 apply rc=$(rc_of GA gr)"; tail -6 "$W/GA.gr.log"; }
+snap GA v161; tsum GA > "$W/GA.ts161"
+run_gr "$P162" GA
+[ "$(rc_of GA gr)" = 0 ] && ok "11a: real guardrails v1.6.2 apply rc=0" || { bad "11a: v1.6.2 apply rc=$(rc_of GA gr)"; tail -6 "$W/GA.gr.log"; }
+[ -f "$W/GA/de-service/app/analytics/entity_check.py" ] && cmp -s "$W/GA/de-service/app/analytics/entity_check.py" "$DEP/analytics/entity_check.py" && ok "11a: v1.6.2 state: analytics/entity_check.py is in the DE tree" || bad "11a: entity_check.py missing after v1.6.2"
+snap GA g162; tsum GA > "$W/GA.ts162"; cp -R "$W/GA/fe-dist/index.html" "$W/GA.idx162"
+run_la GA
+[ "$(rcof GA)" = 0 ] && ok "11a: login-audit apply rc=0 on top of the real v1.6.2 state" || { bad "11a: la apply rc=$(rcof GA)"; tail -8 "$W/GA.log"; }
+[ "$(resjson GA status)" = ok ] && [ "$(resjson GA login_check)" = pass ] && [ "$(resjson GA jsonl_verify)" = ok ] && [ "$(resjson GA home_check)" = live-pass ] && ok "11a: result JSON status=ok login_check=pass jsonl_verify=ok home_check=live-pass (live /Home?lang= still reachable)" || bad "11a: result JSON ($(cut -c1-300 "$W/GA/logs/login_audit_result.json" 2>/dev/null))"
+hooks_present GA && "$PY" "$PK/patch_app.py" check audit-tool "$W/GA/acl/sidecar/tools/audit_tool.py" >/dev/null && "$PY" "$PK/patch_app.py" check de-main "$W/GA/de-service/app/main.py" >/dev/null && ok "11a: all 4 hooks present (app.py, audit_tool.py, server.inc, DE main.py)" || bad "11a: hooks"
+nomark "$W/GA/de-service/app/main.py" | cmp -s - "$DEP/main.py" && grep -q 'login-audit:begin' "$W/GA/de-service/app/main.py" && ok "11a: DE main.py = the real v1.6.2 main.py + this package's marker block (markers stripped -> byte-identical to the v1.6.2 payload)" || bad "11a: main.py content"
+diff -r -x main.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" >/dev/null 2>&1 && ok "11a: the rest of the DE tree (incl. entity_check.py, guardrails/, analytics/) is byte-identical to the v1.6.2 payload; only session_alert_routes.py added" || bad "11a: DE tree differs from the v1.6.2 payload: $(diff -rq -x main.py -x session_alert_routes.py -x __pycache__ "$DEP" "$W/GA/de-service/app" | head -3)"
+nomark "$W/GA/acl/sidecar/app.py" | cmp -s - "$P162/payload/sidecar/app.py" && nomark "$W/GA/acl/sidecar/tools/audit_tool.py" | cmp -s - "$P162/payload/sidecar/tools/audit_tool.py" && nomark "$W/GA/acl/nginx/server.inc" | cmp -s - "$P162/payload/nginx/server.inc" && ok "11a: sidecar app.py / audit_tool.py / nginx server.inc = v1.6.2 payload + marker blocks only" || bad "11a: hooked files differ from the v1.6.2 payload beyond the markers"
+cmp -s "$P162/payload/sidecar/guard_client.py" "$W/GA/acl/sidecar/guard_client.py" && diff -r "$P162/payload/sidecar/policy" "$W/GA/acl/sidecar/policy" >/dev/null 2>&1 && home_ok "$W/GA/acl/sidecar/policy/rest_allowlist.conf" && ok "11a: guard_client.py + policy dir identical to v1.6.2 (not touched), GET /Home all kept" || bad "11a: policy / guard_client"
+grep -q '^GUARD_LLM_JUDGE=1$' "$W/GA/.env" && cmp -s "$P162/compose.guardrails.yml" "$W/GA/compose.guardrails.yml" && [ -x "$W/GA/judge-switch.sh" ] && ok "11a: judge flag GUARD_LLM_JUDGE=1 kept, compose.guardrails.yml + judge-switch.sh untouched" || bad "11a: judge settings"
+for m in astai-zh-tw astai-zh-tw-b; do zhblk $m "$W/GA.base/index.html" > "$W/zh.pre"; zhblk $m "$W/GA/fe-dist/index.html" > "$W/zh.post"; cmp -s "$W/zh.pre" "$W/zh.post" && [ -s "$W/zh.post" ] || bad "11a: zh-TW block $m changed"; done; ok "11a: both zh-TW blocks byte-identical to the state before guardrails + login-audit"
+[ "$(grep -c -F '<!-- astai-session-notice:begin -->' "$W/GA/fe-dist/index.html")" = 1 ] && ok "11a: one notice block in index.html" || bad "11a: notice block"
+chk_la GA; [ "$(rc_of GA chk)" = 0 ] && grep -q 'CHECK RESULT: in place' "$W/GA.chk.log" && ok "11a: MODE=check reports in place (rc=0)" || { bad "11a: check rc=$(rc_of GA chk)"; tail -8 "$W/GA.chk.log"; }
+cp -R "$W/GA/acl" "$W/GA.final.acl"; cp -R "$W/GA/de-service/app" "$W/GA.final.de"; cp "$W/GA/.env" "$W/GA.final.env"
+
+echo "-- 11d: login-audit rollback -> bit-for-bit the real guardrails v1.6.2 state"
+rb_la GA
+[ "$(rc_of GA larb)" = 0 ] && ok "11d: rollback-login-audit.sh rc=0" || { bad "11d: rc=$(rc_of GA larb)"; tail -8 "$W/GA.larb.log"; }
+tsum GA > "$W/GA.tsafter"; cmp -s "$W/GA.ts162" "$W/GA.tsafter" && ok "11d: every file of the target (cksum of the whole tree minus backups/logs) identical to the state right after guardrails v1.6.2" || { bad "11d: tree differs: $(diff "$W/GA.ts162" "$W/GA.tsafter" | head -4 | tr '\n' ' ')"; }
+T="$W/GA"; snap GA cur; diff -r "$W/GA.g162/acl" "$W/GA.cur/acl" >/dev/null && diff -r "$W/GA.g162/de" "$W/GA.cur/de" >/dev/null && cmp -s "$W/GA.g162/env" "$W/GA.cur/env" && cmp -s "$W/GA.g162/start.sh" "$W/GA.cur/start.sh" && cmp -s "$W/GA.idx162" "$W/GA/fe-dist/index.html" && ok "11d: sidecar tree + nginx + DE tree + .env + start.sh + index.html (zh-TW blocks) byte-identical to guardrails v1.6.2; entity_check.py still there" && [ -f "$W/GA/de-service/app/analytics/entity_check.py" ] || bad "11d: snapshot differs"
+grep -q 'byte-identical to the backup' "$W/GA.larb.log" && ok "11d: rollback printed its own byte-identical verification" || bad "11d: verification line"
+chk_la GA; [ "$(rc_of GA chk)" = 1 ] && ok "11d: MODE=check now reports NOT in place (rc=1)" || bad "11d: check after rollback rc=$(rc_of GA chk)"
+
+echo "-- 11b: login-audit first, THEN guardrails v1.6.2 (does the hook survive?) -> check -> re-apply"
+mk_gr_target GB; run_gr "$P161" GB; [ "$(rc_of GB gr)" = 0 ] || bad "11b: v1.6.1 apply rc=$(rc_of GB gr)"; snap GB v161
+run_la GB; [ "$(rcof GB)" = 0 ] && ok "11b: login-audit applied on v1.6.1" || { bad "11b: la rc=$(rcof GB)"; tail -5 "$W/GB.log"; }
+chk_la GB; [ "$(rc_of GB chk)" = 0 ] && ok "11b: check: in place (rc=0)" || bad "11b: check rc=$(rc_of GB chk)"
+run_gr "$P162" GB
+[ "$(rc_of GB gr)" = 0 ] && ok "11b: real guardrails v1.6.2 apply rc=0 over a login-audit-patched stack (it does not refuse)" || { bad "11b: v1.6.2 apply rc=$(rc_of GB gr)"; tail -6 "$W/GB.gr.log"; }
+! hooks_present GB && ! grep -q 'login-audit:begin' "$W/GB/acl/sidecar/app.py" "$W/GB/acl/nginx/server.inc" "$W/GB/de-service/app/main.py" "$W/GB/acl/sidecar/tools/audit_tool.py" 2>/dev/null && [ ! -f "$W/GB/de-service/app/api/session_alert_routes.py" ] && ok "11b: RESULT: guardrails v1.6.2 OVERWRITES the hooks (sidecar app.py / audit_tool.py, nginx server.inc, DE main.py + session_alert_routes.py are gone); login-audit is silently OFF" || bad "11b: hooks unexpectedly survived"
+[ -f "$W/GB/acl/sidecar/login_audit.py" ] && [ -f "$W/GB/compose.loginaudit.yml" ] && grep -q '^ACL_SINGLE_SESSION=true' "$W/GB/.env" && grep -q 'astai-session-notice:begin' "$W/GB/fe-dist/index.html" && ok "11b: leftovers that survive: login_audit.py (inert, nothing imports it), compose.loginaudit.yml + start.sh entry, .env keys, index.html notice block" || bad "11b: leftovers"
+[ -f "$W/GB/de-service/app/analytics/entity_check.py" ] && ok "11b: v1.6.2 content is complete (entity_check.py present)" || bad "11b: v1.6.2 content"
+chk_la GB; [ "$(rc_of GB chk)" = 1 ] && grep -q 'CHECK RESULT: NOT in place' "$W/GB.chk.log" && grep -q 'hook  sidecar-app: NOT in place' "$W/GB.chk.log" && grep -q 'hook  de-main: NOT in place' "$W/GB.chk.log" && ok "11b: MODE=check detects it (rc=1, names the hooks) and is read-only" || { bad "11b: check rc=$(rc_of GB chk)"; cat "$W/GB.chk.log" | tail -12; }
+tsum GB > "$W/GB.t1"; chk_la GB; tsum GB > "$W/GB.t2"; cmp -s "$W/GB.t1" "$W/GB.t2" && ok "11b: MODE=check changed no file (whole tree cksum before == after)" || bad "11b: check modified the tree"
+run_la GB; [ "$(rcof GB)" = 0 ] && ok "11b: login-audit re-apply rc=0" || { bad "11b: re-apply rc=$(rcof GB)"; tail -6 "$W/GB.log"; }
+chk_la GB; [ "$(rc_of GB chk)" = 0 ] && ok "11b: check: in place again" || bad "11b: check after re-apply"
+diff -r "$W/GA.final.acl" "$W/GB/acl" >/dev/null 2>&1 && diff -r "$W/GA.final.de" "$W/GB/de-service/app" >/dev/null 2>&1 && ok "11b: after re-apply the sidecar/nginx/DE trees are byte-identical to the order guardrails v1.6.2 -> login-audit (11a): both orders converge" || bad "11b: order B final tree differs from order A: $(diff -rq "$W/GA.final.acl" "$W/GB/acl" | head -3 | tr '\n' ' ') $(diff -rq "$W/GA.final.de" "$W/GB/de-service/app" | head -3 | tr '\n' ' ')"
+
+echo "-- 11c1: login-audit applied on v1.6.2, then guardrails v1.6.2 ROLLBACK (its own rollback-guardrails.sh)"
+mk_gr_target GC; run_gr "$P161" GC; snap GC v161; tsum GC > "$W/GC.ts161"; run_gr "$P162" GC; run_la GC; [ "$(rcof GC)" = 0 ] && ok "11c1: setup: v1.6.1 -> v1.6.2 -> login-audit applied" || { bad "11c1: setup rc=$(rcof GC)"; tail -5 "$W/GC.log"; }
+gw_after_la="$(cat "$FAKE_IMG/astai_access-gateway_1")"
+rb_gr GC; [ "$(rc_of GC grrb)" = 0 ] && ok "11c1: rollback-guardrails.sh (v1.6.2) rc=0" || { bad "11c1: guardrails rollback rc=$(rc_of GC grrb)"; tail -6 "$W/GC.grrb.log"; }
+T="$W/GC"; snap GC cur; diff -r "$W/GC.v161/acl" "$W/GC.cur/acl" >/dev/null && diff -r "$W/GC.v161/de" "$W/GC.cur/de" >/dev/null && ok "11c1: after the guardrails rollback the sidecar tree, nginx includes and DE tree are exactly the v1.6.1 ones (our hooks, login_audit.py and session_alert_routes.py went with them: consistent v1.6.1, no mix)" || bad "11c1: tree not v1.6.1: $(diff -rq "$W/GC.v161/acl" "$W/GC.cur/acl" | head -3 | tr '\n' ' ')"
+[ ! -f "$W/GC/acl/sidecar/login_audit.py" ] && [ -f "$W/GC/compose.loginaudit.yml" ] && grep -q '^ACL_SINGLE_SESSION=' "$W/GC/.env" && ok "11c1: inert leftovers of login-audit: compose.loginaudit.yml, .env keys, index.html notice block (nothing of it is active)" || bad "11c1: leftover state unexpected"
+chk_la GC; [ "$(rc_of GC chk)" = 1 ] && ok "11c1: MODE=check reports NOT in place (rc=1)" || bad "11c1: check rc=$(rc_of GC chk)"
+gw_before_larb="$(cat "$FAKE_IMG/astai_access-gateway_1")"
+rb_la GC; [ "$(rc_of GC larb)" = 0 ] && ok "11c1: login-audit rollback after the guardrails rollback: rc=0" || { bad "11c1: la rollback rc=$(rc_of GC larb)"; tail -8 "$W/GC.larb.log"; }
+snap GC cur; diff -r "$W/GC.v161/acl" "$W/GC.cur/acl" >/dev/null && diff -r "$W/GC.v161/de" "$W/GC.cur/de" >/dev/null && ok "11c1: it did NOT put the old v1.6.2 files back: sidecar/nginx/DE trees still exactly v1.6.1 (no mix; entity_check.py absent: $( [ -f "$W/GC/de-service/app/analytics/entity_check.py" ] && echo NO-PRESENT || echo yes))" || bad "11c1: la rollback mixed the trees: $(diff -rq "$W/GC.v161/acl" "$W/GC.cur/acl" | head -3 | tr '\n' ' ')"
+[ ! -f "$W/GC/de-service/app/analytics/entity_check.py" ] && ok "11c1: v1.6.2-only file entity_check.py not resurrected" || bad "11c1: entity_check.py resurrected"
+grep -q 'NOT re-tagged' "$W/GC.larb.log" && [ "$(cat "$FAKE_IMG/astai_access-gateway_1")" = "$gw_before_larb" ] && [ "$gw_before_larb" != "$gw_after_la" ] && ok "11c1: images: the gateway image the guardrails rollback restored was NOT replaced by our pre-login-audit (v1.6.2) image" || bad "11c1: image guard (before=$gw_before_larb after_la=$gw_after_la now=$(cat "$FAKE_IMG/astai_access-gateway_1"))"
+cmp -s "$W/GC.v161/env" "$W/GC/.env" && cmp -s "$W/GC.v161/start.sh" "$W/GC/start.sh" && [ ! -f "$W/GC/compose.loginaudit.yml" ] && ok "11c1: .env and start.sh identical to v1.6.1, overlay removed" || bad "11c1: env/start/overlay: $(diff "$W/GC.v161/env" "$W/GC/.env" | head -3 | tr '\n' ' ')"
+tsum GC > "$W/GC.tsend"; if cmp -s "$W/GC.ts161" "$W/GC.tsend"; then ok "11c1: whole target tree identical to the v1.6.1 state"; else ok "11c1: whole-tree compare vs v1.6.1 differs only in: $(diff "$W/GC.ts161" "$W/GC.tsend" | grep '^[<>]' | awk '{print $4}' | sort -u | tr '\n' ' ')(informational: files other packages own)"; fi
+
+echo "-- 11c2: guardrails v1.6.2 applied AFTER login-audit, then rolled back -> back to 'v1.6.1 + login-audit', hooks still in place"
+mk_gr_target GD; run_gr "$P161" GD; snap GD v161; tsum GD > "$W/GD.ts161"; run_la GD; snap GD la; run_gr "$P162" GD; rb_gr GD
+[ "$(rc_of GD grrb)" = 0 ] && ok "11c2: guardrails v1.6.2 rollback rc=0" || { bad "11c2: rc=$(rc_of GD grrb)"; tail -5 "$W/GD.grrb.log"; }
+T="$W/GD"; snap GD cur; diff -r "$W/GD.la/acl" "$W/GD.cur/acl" >/dev/null && diff -r "$W/GD.la/de" "$W/GD.cur/de" >/dev/null && ok "11c2: sidecar / nginx / DE trees byte-identical to 'v1.6.1 + login-audit' (guardrails restored its pre-apply copy, which had our hooks)" || bad "11c2: tree differs: $(diff -rq "$W/GD.la/acl" "$W/GD.cur/acl" | head -3 | tr '\n' ' ')"
+chk_la GD; [ "$(rc_of GD chk)" = 0 ] && ok "11c2: MODE=check: in place (rc=0)" || { bad "11c2: check rc=$(rc_of GD chk)"; tail -6 "$W/GD.chk.log"; }
+rb_la GD; snap GD cur; [ "$(rc_of GD larb)" = 0 ] && diff -r "$W/GD.v161/acl" "$W/GD.cur/acl" >/dev/null && diff -r "$W/GD.v161/de" "$W/GD.cur/de" >/dev/null && ok "11c2: login-audit rollback afterwards -> sidecar/nginx/DE trees byte-identical to the original v1.6.1" || bad "11c2: la rollback result (rc=$(rc_of GD larb)): $(diff -rq "$W/GD.v161/acl" "$W/GD.cur/acl" | head -3 | tr '\n' ' ')"
+
+echo "-- 11e: box profile with the REAL v1.6.2 package: guardrails/de-app is the bind-mounted DE tree"
+mk_gr_target GX; run_gr "$P161" GX PROFILE=box DOCKER="$W/bin/docker" COMPOSE_CMD="docker-compose" ISO="$W/iso"; run_gr "$P162" GX PROFILE=box DOCKER="$W/bin/docker" COMPOSE_CMD="docker-compose" ISO="$W/iso"
+if [ "$(rc_of GX gr)" = 0 ] && [ -d "$W/GX/guardrails/de-app" ]; then
+  tsum GX > "$W/GX.ts162"; run_la GX PROFILE=box DOCKER="$W/bin/docker" COMPOSE_CMD="docker-compose" ISO="$W/iso"
+  [ "$(rcof GX)" = 0 ] && nomark "$W/GX/guardrails/de-app/main.py" | cmp -s - "$DEP/main.py" && [ -f "$W/GX/guardrails/de-app/analytics/entity_check.py" ] && grep -q 'login-audit:begin' "$W/GX/guardrails/de-app/main.py" && ok "11e: box: login-audit applied on the real v1.6.2 box layout: main.py = v1.6.2 + marker, entity_check.py in guardrails/de-app" || { bad "11e: box apply rc=$(rcof GX)"; tail -5 "$W/GX.log"; }
+  ( cd "$W" && env PATH="$W/bin:$PATH" ASTAI_DIR="$W/GX" PROFILE=box DOCKER="$W/bin/docker" COMPOSE_CMD="docker-compose" ISO="$W/iso" PUBLIC_URL="$EDGEURL" bash "$W/GX/rollback-login-audit.sh" > "$W/GX.larb.log" 2>&1 ); tsum GX > "$W/GX.tsend"
+  cmp -s "$W/GX.ts162" "$W/GX.tsend" && ok "11e: box: rollback -> whole tree identical to the v1.6.2 state" || bad "11e: box tree differs: $(diff "$W/GX.ts162" "$W/GX.tsend" | head -3 | tr '\n' ' ')"
+else bad "11e: box guardrails apply failed (rc=$(rc_of GX gr))"; tail -5 "$W/GX.gr.log"; fi
+fi
 
 echo
 echo "RESULT pass=$PASS fails=$FAIL"

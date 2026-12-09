@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Roll back the login-audit deployment to the state captured in the backup dir (installed by apply.sh as $T/rollback-login-audit.sh).  bash 3.2 compatible.
 # usage: rollback-login-audit.sh [backup_dir]      (default: the newest $T/backups/login-audit-*)
-# Restores bit-for-bit (verified with diff/cmp and printed): the sidecar tree, acl/nginx includes, the DE api main.py (+ removes session_alert_routes.py unless it existed before),
+# Removes ONLY what this package added (v1.0.1, surgical: marker hooks in app.py / audit_tool.py / server.inc / DE main.py, login_audit.py, session_alert_routes.py unless they existed before) - never copies old files over live ones, so a guardrails
+# apply/rollback done in between can not be mixed with stale files; compared with the backup afterwards (identical = bit-for-bit, printed).  Also: images re-tagged only if still the ones this run produced;
 # compose.loginaudit.yml / check_login_audit.py / check_home_lang.py (restored or removed), start.sh, and removes exactly the .env keys this run added.
 # fe-dist/index.html: manual rollback removes ONLY the <!-- astai-session-notice:begin/end --> block (everything injected by other packages stays); the automatic rollback inside apply.sh (lock held,
 # nothing else touched the file) puts the whole pre-run file back.  Either way the zh-TW locale blocks are verified against the snapshot apply.sh took.
@@ -31,20 +32,47 @@ if [ "${LA_LOCK_HELD:-0}" != 1 ]; then      # apply.sh already holds the lock wh
 fi
 say "restoring from $B"; RBFAIL=0
 STATE_DE_TREE="$(sed -n 's/.*"de_tree":"\([^"]*\)".*/\1/p' "$B/state.json" 2>/dev/null)"; DE_TREE="${STATE_DE_TREE:-$T/de-service/app}"
-# sidecar (build context only): replace the tree; nginx includes are a bind-mounted DIRECTORY: restore the files IN PLACE
-if [ -d "$B/acl-sidecar" ]; then rm -rf "$T/acl/sidecar"; cp -R "$B/acl-sidecar" "$T/acl/sidecar"; if diff -r "$B/acl-sidecar" "$T/acl/sidecar" >/dev/null 2>&1; then say "sidecar tree restored byte-identical (verified with diff -r)"; else say "WARN restored sidecar tree differs from the backup"; RBFAIL=1; fi; fi
-if [ -d "$B/acl-nginx" ]; then cp -Rp "$B/acl-nginx/." "$T/acl/nginx/"; if cmp -s "$B/acl-nginx/server.inc" "$T/acl/nginx/server.inc"; then say "nginx server.inc restored byte-identical"; else say "WARN nginx server.inc differs from the backup"; RBFAIL=1; fi; fi
-# DE api tree: main.py in place; the new routes file is removed unless it was there before (idempotent re-apply)
-if [ -f "$B/de-main.py" ] && [ -d "$DE_TREE" ]; then
-  cat "$B/de-main.py" > "$DE_TREE/main.py"; cmp -s "$B/de-main.py" "$DE_TREE/main.py" && say "DE main.py restored byte-identical" || { say "WARN DE main.py differs"; RBFAIL=1; }
+# SURGICAL (v1.0.1): nothing from the backup is copied over a live tree.  Another package (guardrails apply / rollback) may have replaced the sidecar tree, the nginx include or the DE app tree
+# since this run; copying the old files back would mix versions.  So only OUR additions are taken out: the marker hook blocks (patch_app.py remove: no-op when they are not there any more),
+# login_audit.py and session_alert_routes.py (unless they existed before this run).  Hooks that were already present BEFORE this run (re-apply) stay (pre.hooks).
+# Afterwards the result is compared with the backup: identical = proven bit-for-bit; different = reported (an error only for the automatic rollback inside apply.sh, where nothing else can have changed it).
+PA="${PY3:-python3}"; PAPY="$B/patch_app.py"; [ -f "$PAPY" ] || PAPY="$T/patch_app.py"
+pre_state(){ sed -n "s/^$1 //p" "$B/pre.hooks" 2>/dev/null | tail -1; }
+unhook(){   # $1 kind $2 file
+  [ -f "$2" ] || { say "hook $1: $2 not there (nothing to remove)"; return; }
+  if [ "$(pre_state "$1")" = present ]; then say "hook $1: was already in place before this run: kept"; return; fi
+  o="$("$PA" "$PAPY" remove "$1" "$2" 2>&1)" && say "hook $1: $o" || { say "WARN hook $1: remove failed ($o) - file left unchanged"; RBFAIL=1; }
+}
+unhook sidecar-app "$T/acl/sidecar/app.py"; unhook audit-tool "$T/acl/sidecar/tools/audit_tool.py"; unhook nginx-server "$T/acl/nginx/server.inc"
+if [ -f "$B/acl-sidecar/login_audit.py" ]; then cat "$B/acl-sidecar/login_audit.py" > "$T/acl/sidecar/login_audit.py"; say "login_audit.py existed before this run: restored"; else rm -f "$T/acl/sidecar/login_audit.py"; fi
+[ -d "$B/acl-sidecar/__pycache__" ] || rm -rf "$T/acl/sidecar/__pycache__"      # bytecode written by an import of our module / helper scripts
+if [ -d "$B/acl-sidecar" ]; then
+  if diff -r "$B/acl-sidecar" "$T/acl/sidecar" >/dev/null 2>&1; then say "sidecar tree byte-identical to the backup (verified with diff -r)"
+  elif [ "${LA_LOCK_HELD:-0}" = 1 ]; then say "WARN sidecar tree differs from the backup after the automatic rollback"; RBFAIL=1
+  else say "NOTE sidecar tree differs from the pre-run backup: another package changed it since this run (guardrails re-deploy/rollback?) - only our hooks/files were removed, nothing was overwritten"; fi
+fi
+if [ -d "$B/acl-nginx" ]; then
+  if cmp -s "$B/acl-nginx/server.inc" "$T/acl/nginx/server.inc"; then say "nginx server.inc byte-identical to the backup"
+  elif [ "${LA_LOCK_HELD:-0}" = 1 ]; then say "WARN nginx server.inc differs from the backup"; RBFAIL=1
+  else say "NOTE nginx server.inc differs from the pre-run backup (another package changed it since): only our hook blocks were removed"; fi
+fi
+# DE api tree: hook out of main.py; the routes file is removed unless it was there before (idempotent re-apply)
+if [ -d "$DE_TREE" ]; then
+  unhook de-main "$DE_TREE/main.py"
   if [ -f "$B/pre.session_alert_routes.py" ]; then cat "$B/pre.session_alert_routes.py" > "$DE_TREE/api/session_alert_routes.py"; say "session_alert_routes.py existed before: restored"; else rm -f "$DE_TREE/api/session_alert_routes.py"; say "session_alert_routes.py removed"; fi
+  if [ -f "$B/de-main.py" ]; then
+    if cmp -s "$B/de-main.py" "$DE_TREE/main.py"; then say "DE main.py byte-identical to the backup"
+    elif [ "${LA_LOCK_HELD:-0}" = 1 ]; then say "WARN DE main.py differs from the backup after the automatic rollback"; RBFAIL=1
+    else say "NOTE DE main.py differs from the pre-run backup (another package changed it since): only our hook block was removed"; fi
+  fi
 fi
 # .env: remove exactly the keys this run appended
 if [ -f "$B/env-added.txt" ] && [ -f "$T/.env" ]; then
   while read -r k; do [ -n "$k" ] || continue; grep -v "^$k=" "$T/.env" > "$T/.env.rb$$"; cat "$T/.env.rb$$" > "$T/.env"; rm -f "$T/.env.rb$$"; done < "$B/env-added.txt"
   chmod 600 "$T/.env"; if [ -f "$B/.env" ] && cmp -s "$B/.env" "$T/.env"; then say ".env identical to the pre-deployment file"; else say ".env: keys added by the deployment removed (other changes made since were kept)"; fi
 fi
-[ -f "$B/start.sh" ] && cp -p "$B/start.sh" "$T/start.sh"
+if [ -f "$T/start.sh" ] && [ ! -f "$B/pre.start-has-overlay" ]; then sed 's| -f compose.loginaudit.yml||g' "$T/start.sh" > "$T/start.sh.rb$$" && cat "$T/start.sh.rb$$" > "$T/start.sh"; rm -f "$T/start.sh.rb$$"
+  if [ -f "$B/start.sh" ] && cmp -s "$B/start.sh" "$T/start.sh"; then say "start.sh identical to the pre-run file"; else say "start.sh: overlay entry removed (other changes kept)"; fi; fi
 # front end
 if [ -f "$B/zhtw_lib.sh" ]; then . "$B/zhtw_lib.sh"; fi
 IDX="$T/fe-dist/index.html"
@@ -64,16 +92,23 @@ fi
 rm -f "$T/compose.loginaudit.yml" "$T/check_login_audit.py" "$T/check_home_lang.py"
 for f in compose.loginaudit.yml check_login_audit.py check_home_lang.py; do [ -f "$B/pre.$f" ] && { cp -p "$B/pre.$f" "$T/$f"; say "restored $f (existed before this run)"; }; done
 [ -f "$B/pre.compose.loginaudit.yml" ] && PRE_FILES="$PRE_FILES -f compose.loginaudit.yml"
-# images: retag the pre-deployment images (no rebuild); rebuild from the restored trees when a tag is missing
+# images: retag the pre-run images only when the running image is still the one THIS run produced (post-images.txt); if another package replaced it since (guardrails apply/rollback), keep it:
+# the sidecar/DE trees were cleaned above and the stack is recreated WITHOUT the overlay, so nothing of ours is needed in it and no stale image can be mixed in.  The automatic rollback inside apply.sh retags unconditionally.
 if [ -f "$B/state.json" ]; then
   "${PY3:-python3}" - "$B/state.json" > "$B/.retag.txt" <<'PY'
 import json, sys
 st = json.load(open(sys.argv[1]))
 for k in ("gateway_image", "api_image"):
     img = st.get(k)
-    if img: print(img.split(":")[0] if ":" in img.split("/")[-1] else img, img, st["ts"])
+    if img: print(k.split("_")[0], img.split(":")[0] if ":" in img.split("/")[-1] else img, img, st["ts"])
 PY
-  while read -r name full ts; do [ -n "$name" ] && { $D tag "$name:pre-loginaudit-$ts" "$full" 2>/dev/null && say "image $full <- $name:pre-loginaudit-$ts" || { say "WARN no pre-loginaudit tag for $name: rebuilding from restored files"; case "$name" in *gateway*) dcp build access-gateway >/dev/null 2>&1;; *) dcp build digital-employee-migrate digital-employee-api >/dev/null 2>&1;; esac; }; }; done < "$B/.retag.txt"
+  while read -r kind name full ts; do [ -n "$name" ] || continue
+    post="$(sed -n "s/^$kind //p" "$B/post-images.txt" 2>/dev/null | tail -1)"
+    case "$kind" in gateway) ct="$GW_CT";; *) ct="$API_CT";; esac
+    cur="$($D inspect -f '{{.Image}}' "$ct" 2>/dev/null | tail -1)"
+    if [ "${LA_LOCK_HELD:-0}" != 1 ] && { [ -z "$post" ] || [ "$cur" != "$post" ]; }; then say "image $full: NOT re-tagged - it is no longer the image this run produced (another package replaced it, or none was recorded); keeping the running one"; continue; fi
+    $D tag "$name:pre-loginaudit-$ts" "$full" 2>/dev/null && say "image $full <- $name:pre-loginaudit-$ts" || { say "WARN no pre-loginaudit tag for $name: rebuilding from restored files"; case "$kind" in gateway) dcp build access-gateway >/dev/null 2>&1;; *) dcp build digital-employee-migrate digital-employee-api >/dev/null 2>&1;; esac; }
+  done < "$B/.retag.txt"
   rm -f "$B/.retag.txt"
 fi
 dcp up -d --no-deps --no-build --force-recreate access-gateway >/dev/null 2>&1

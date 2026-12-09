@@ -132,7 +132,7 @@ def test_e2e_script_passes_against_the_fake_stack(gw, tmp_path):
     out = r.stdout + r.stderr
     web.shutdown(); de_srv.shutdown()
     assert "E2E RESULT" in out, out
-    res = json.load(open(next((tmp_path / "out").glob("e2e_single_session_result_v1.0.0_*.json"))))
+    res = json.load(open(next((tmp_path / "out").glob("e2e_single_session_result_v1.0.1_*.json"))))
     failed = [x for x in res["results"] if x["status"] == "FAIL"]
     assert not failed, out
     assert res["pass"] >= 25 and res["skip"] == 0, out
@@ -157,4 +157,4 @@ def test_ui_script_in_a_real_browser_against_the_fake_stack(gw, tmp_path):
     web.shutdown(); de_srv.shutdown()
     out = r.stdout + r.stderr
     assert r.returncode == 0 and "UI RESULT pass=" in out and "fail=0" in out, out
-    assert len(list((tmp_path / "shots").glob("superseded_*_login_v1.0.0_*.png"))) == 2 and "pw-t1" not in out
+    assert len(list((tmp_path / "shots").glob("superseded_*_login_v1.0.1_*.png"))) == 2 and "pw-t1" not in out
