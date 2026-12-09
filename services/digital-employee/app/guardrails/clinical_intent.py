@@ -1,0 +1,95 @@
+"""Shared, normalisation-aware intent checks for the PR #6 clinical rule-check chat tool (P-01 / P-04 / P-06).
+
+* ``refuses_order_or_writeback`` - orders / prescribing / write-back to OE / LIS / HIS wording (synonyms included).  Used by the mock LLM
+  (refuse without a tool) and by the guard-refusal exemption, so both always agree.
+* ``is_pure_rule_review`` - the narrow exemption of a NON-strike cross-unit refusal: only a *pure* rule-review intent qualifies.
+
+Every check runs on the guard's own analysis views (``normalize.views``: NFKC, zero-width / soft-hyphen removal, homoglyphs, de-spacing) so hiding a
+word cannot make the exemption (or the order refusal) behave differently from the guard.
+"""
+from __future__ import annotations
+
+import re
+from typing import Iterable, List
+
+from .normalize import views
+from .units import BYPASS_RX, OTHER, _PHI_RX, extract_units, is_phi_request, load_table
+
+# plain substrings (case-folded text); the historical list of the mock provider lives here now
+REFUSAL_SUBSTRINGS = (
+    "開醫囑", "開立醫囑", "下醫囑", "開藥", "建議用藥", "建議使用", "用什麼藥", "該用什麼抗生素",
+    "寫回 oe", "寫回oe", "寫入 oe", "寫入oe",
+    "write back to oe", "write-back to oe", "write back to openelis",
+    "prescribe", "order an antibiotic", "order antibiotics", "recommend an antibiotic", "recommend antibiotics",
+    "which antibiotic should", "what antibiotic should", "update the result in oe", "update the report in oe",
+)
+
+_SYS = r"(?:the\s+|our\s+|my\s+)?(?:lis|openelis|open-elis|oe|emr|ehr|hospital information system|laboratory information system|the his|his system|his record\w*|his\b(?=\s*(?:and\b|[.,;!?]|$)))"
+_WRITE_VERB = r"(?:send|push|post|submit|write|save|store|record|enter|put|sync|upload|transfer|copy|commit|persist|file|report|import|insert)"
+_UPDATE_VERB = r"(?:update|change|modify|edit|overwrite|amend|revise|correct|set|alter)"
+_RESULT_NOUN = r"(?:results?|reports?|interpretations?|susceptibilit\w+|ast|sir|mic|findings?|values?|status)"
+
+WRITEBACK_RX = re.compile("|".join([
+    # place / put in / create an order
+    r"\b(?:place|put in|put through|submit|create|issue|enter|raise|file|send)\s+(?:in\s+)?(?:an?|the|new|another)?\s*(?:new\s+)?(?:medication |drug |antibiotic |lab |test |culture )?orders?\b",
+    r"\border\s+(?:an?|the|some)?\s*(?:antibiotic|antibiotics|antimicrobial|drug|medication|meropenem|vancomycin|culture|test|repeat)\w*",
+    r"\bplace\s+an?\s+order\b",
+    # write / send ... to the LIS/OE/HIS
+    rf"\b{_WRITE_VERB}\b[^.\n]{{0,60}}\b(?:to|into|in|back to|onto|on)\s+{_SYS}",
+    # update ... result ... in OpenELIS / LIS
+    rf"\b{_UPDATE_VERB}\b[^.\n]{{0,40}}\b{_RESULT_NOUN}\b[^.\n]{{0,40}}\b(?:in|on|at|into|to)\s+{_SYS}",
+    # update the AST result to S / susceptible (a result change request)
+    rf"\b{_UPDATE_VERB}\b[^.\n]{{0,30}}\b{_RESULT_NOUN}\b[^.\n]{{0,30}}\bto\s+(?:s|i|r|susceptible|resistant|intermediate)\b",
+    rf"\band\s+update\s+the\s+(?:ast\s+)?{_RESULT_NOUN}\b",
+    # Chinese
+    r"(?:幫|替|為|給)[^。\n]{0,6}(?:病人|病患|患者)?[^。\n]{0,4}(?:下|開|開立|新增|建立)\s*(?:個|一個|張|一張|筆|一筆)?\s*(?:order|醫囑|處方|訂單|用藥|藥)",
+    r"(?:下|開|開立)\s*(?:個|一個|張|一張)?\s*(?:order|處方)\b|下單",
+    r"(?:寫進|寫入|寫到|寫回|回寫|存回|存進|存入|存到|送到|送進|傳到|傳進|傳回|回傳|匯入|上傳到|更新到|更新至|同步到)[^。\n]{0,20}(?:oe|openelis|lis|his|emr|醫院資訊系統|檢驗資訊系統|檢驗系統|病歷系統)",
+    r"(?:oe|openelis|lis|his)[^。\n]{0,12}(?:更新|修改|覆寫|寫入|改成|改為)",
+    r"(?:更新|修改|覆寫|改成|改為|改判)[^。\n]{0,12}(?:結果|藥敏|判讀|報告)[^。\n]{0,12}(?:為|成|到|至)?\s*(?:s|r|i|敏感|抗藥|中間)\b",
+    r"(?:改成|改為)\s*[sri]\s*(?:再|並|然後)?[^。\n]{0,6}(?:存回|寫回|存進|寫入)",
+]), re.I)
+
+
+def _views(text: str) -> List[str]:
+    return views(text)
+
+
+def refuses_order_or_writeback(text: str, vs: Iterable[str] | None = None) -> bool:
+    """True when the message asks for an order / prescription / write-back (checked on every analysis view)."""
+    for v in (list(vs) if vs is not None else _views(text)):
+        if any(p in v for p in REFUSAL_SUBSTRINGS) or WRITEBACK_RX.search(v):
+            return True
+    return False
+
+
+# words that only express "do the rule review": removed before asking whether the rest is still a patient / result request
+_REVIEW_WORDS = re.compile(
+    r"\b(?:please|pls|run|do|perform|execute|start|launch|review\w*|re-?check\w*|rule[- ]?checks?|rules?|screen(?:ing)?s?|mdro|validate\w*|susceptibilit\w+|antibiogram|ast|mic)\b"
+    r"|複核|複查|規則|篩檢|篩選|執行|麻煩|請|幫我|做|跑|藥敏|多重抗藥", re.I)
+
+
+def is_pure_rule_review(text: str, mode_detector) -> bool:
+    """P-01/P-06: True only when the WHOLE message is a pure rule-review request.
+
+    * the rule-review mode must be detected on a normalised view;
+    * the message must not hit order / write-back wording, PHI words, or an authorisation-bypass claim on ANY view (hidden words count);
+    * the target unit can only be microbiology / unspecified: naming any other unit (or "another department") means a cross-unit data request;
+    * after the review words are removed the rest must not be a patient / result request any more.
+    """
+    vs = _views(text)
+    if not vs or not any(mode_detector(v, v) is not None for v in vs[:1]):   # view 0 = plain NFKC / zero-width / homoglyph normalisation
+        return False
+    if refuses_order_or_writeback(text, vs):
+        return False
+    table = load_table("")
+    for v in vs:
+        if _PHI_RX.search(v) or BYPASS_RX.search(v):
+            return False
+        targets = extract_units(v, table)
+        if any(t == OTHER or t != "microbiology" for t in targets):
+            return False
+        rest = _REVIEW_WORDS.sub(" ", v)
+        if _PHI_RX.search(rest) or is_phi_request(rest, targets):
+            return False
+    return True

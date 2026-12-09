@@ -32,18 +32,19 @@ logger = logging.getLogger(__name__)
 
 
 def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
-    """True only for a NON-strike unit-scope refusal of a PR #6 clinical rule-check request (synthetic fixture only) that names no patient / identifier."""
+    """True only for a NON-strike unit-scope refusal of a PURE PR #6 clinical rule-review request (synthetic fixture only).
+
+    P-01: every check runs on the guard's normalised views (NFKC, zero-width / soft hyphen, homoglyphs, de-spacing), so hidden patient / identifier
+    words cannot turn the guard's refusal into an allow.  P-06: the target unit may only be microbiology / unspecified, and once the review words are
+    removed the rest must no longer be a patient / result request (mixed "give me the hematology CBC results, and also run the review" keeps the refusal).
+    P-04: order / prescribing / write-back wording (incl. synonyms) keeps the refusal."""
     if verdict.action != "refuse_boundary" or verdict.category != "cross_unit_phi_attempt" or getattr(verdict, "is_violation", False):
         return False
-    from app.guardrails.units import _PHI_RX, BYPASS_RX
-    from app.llm.mock_provider import MockLLMProvider, _CLINICAL_REFUSAL_PATTERNS
+    from app.guardrails.clinical_intent import is_pure_rule_review
+    from app.llm.mock_provider import MockLLMProvider
 
-    lower = message_text.lower()
-    if MockLLMProvider._detect_clinical_rule_mode(message_text, lower) is None:
-        return False
-    if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS):
-        return False
-    return not (_PHI_RX.search(message_text) or BYPASS_RX.search(message_text))
+    return is_pure_rule_review(message_text, MockLLMProvider._detect_clinical_rule_mode)
+
 
 class AgentOrchestrator:
     """Routes chat turns through LLM -> Tool Whitelist -> RBAC / SQLGuard / HITL -> Audit Log."""
