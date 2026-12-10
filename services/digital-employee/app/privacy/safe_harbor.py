@@ -173,6 +173,23 @@ _HOMOGLYPHS = str.maketrans(
     "ABEZHIKMNOPTYX" "aeikvopyx" "ABEKMHOPCTX" "aeopcxi")
 
 
+# T33-B1-07: obfuscated e-mail addresses.  Local part may be letters split by single spaces ("j o h n"); the separator may be "@", "[at]" / "(at)" / "{at}" (spaces allowed around it) or the bare
+# word "at" ONLY together with the word "dot" (so "starting at noon . Then" is not an address); dots may be ".", "[dot]", "(dot)" or the word "dot".
+_LOCAL = r"(?:[A-Za-z0-9._%+\-](?: [A-Za-z0-9._%+\-]){2,}|[A-Za-z0-9._%+\-]+)"
+_DOTW = r"(?:\s*\.\s*|\s*[\[\(\{]\s*dot\s*[\]\)\}]\s*|\s+dot\s+)"
+_LABEL = r"[A-Za-z0-9\-]+"
+_EMAIL_AT = re.compile(rf"(?<![A-Za-z0-9._%+\-])({_LOCAL})\s*(?:@|[\[\(\{{]\s*at\s*[\]\)\}}])\s*({_LABEL}(?:{_DOTW}{_LABEL})*{_DOTW}[A-Za-z]{{2,}})(?![A-Za-z0-9])", _I)
+_EMAIL_WORD = re.compile(rf"(?<![A-Za-z0-9._%+\-])({_LOCAL})\s+at\s+({_LABEL}(?:\s+dot\s+{_LABEL})*\s+dot\s+[A-Za-z]{{2,}})(?![A-Za-z0-9])", _I)
+
+
+def _deobfuscate_emails(v: str) -> str:
+    def join(m: "re.Match[str]") -> str:
+        local = m.group(1).replace(" ", "")
+        dom = re.sub(r"\s*[\[\(\{]\s*dot\s*[\]\)\}]\s*|\s+dot\s+|\s*\.\s*", ".", m.group(2))
+        return f" {local}@{dom} "
+    return _EMAIL_WORD.sub(join, _EMAIL_AT.sub(join, v))
+
+
 def _normalized_views(text: str) -> List[str]:
     """P-07: obfuscated identifiers must still be found.  View 1 = NFKC + zero-width / format characters removed (full-width ``Ａ１２３４５６７８９`` -> ``A123456789``);
     view 2 = view 1 with identifier-like runs of single characters / short digit groups joined (``A 1 2 3 ...``).  Case is kept (national-id patterns are upper-case)."""
@@ -181,6 +198,9 @@ def _normalized_views(text: str) -> List[str]:
     v2 = _SPLIT_RUN.sub(lambda m: re.sub(r"[ .·]", "", m.group(0)), v1)
     if v2 != v1:
         out.append(v2)
+    v4 = _deobfuscate_emails(v1)
+    if v4 != v1 and v4 not in out:
+        out.append(v4)
     for base in (v1, v2):                                    # homoglyph view (only added when it differs from every earlier view)
         v3 = base.translate(_HOMOGLYPHS)
         if v3 != base and v3 != text and v3 not in out:
