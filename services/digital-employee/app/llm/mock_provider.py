@@ -258,6 +258,13 @@ class MockLLMProvider(LLMProvider):
                 model=self.model,
             )
 
+        # 5a. T33-IMP-02: single patient / accession lookup ("INF000010 的最近檢驗結果", "ACL26-0031 的狀態", "results of INF000010 in the last 90 days")
+        lookup = self._detect_patient_lookup(text)
+        if lookup is not None:
+            return LLMResponse(
+                content=("正在查詢該筆紀錄（僅限您檢驗單位範圍，並留下稽核紀錄）..." if is_zh else "Looking up that record (your lab-unit scope only; the lookup is audited)..."),
+                tool_calls=[LLMToolCall(name="lookup_patient_records", arguments=lookup)], provider=self.provider_name, model=self.model)
+
         # 5b. Clinical rule check (CDSS Phase 0): after scheduling, before template detection.
         #     Bare "AST" is deliberately NOT a keyword (AST is also the liver enzyme test).
         norm = base_normalize(text)      # same normalisation as the guard (NFKC, zero-width / soft hyphen, homoglyphs) - P-01
@@ -401,6 +408,26 @@ class MockLLMProvider(LLMProvider):
             "- **Assist Form Entry**: `Fill the current form fields` (preview & HITL confirm required; never auto-submits)"
         )
         return LLMResponse(content=default_msg, provider=self.provider_name, model=self.model)
+
+    @staticmethod
+    def _detect_patient_lookup(text: str) -> Optional[Dict[str, Any]]:
+        from app.clinical.patient_lookup import extract_refs
+
+        refs = extract_refs(text)
+        low = text.lower()
+        if not refs or not (_kw(low, ("result", "status", "latest", "recent", "progress", "tat")) or any(w in text for w in ("結果", "狀態", "進度", "檢驗", "最近"))):
+            return None
+        args: Dict[str, Any] = {"ref": refs[0], "kind": "status" if (_kw(low, ("status", "progress")) or "狀態" in text or "進度" in text) and "result" not in low and "結果" not in text else "results"}
+        m = re.search(r"(?:last|past|recent)\s+(\d{1,4})\s*(day|week|month|year)s?|(?:最近|近|過去)\s*(\d{1,4})\s*(天|日|週|周|個月|月|年)", text, re.I)
+        if m:
+            n = int(m.group(1) or m.group(3)); unit = (m.group(2) or m.group(4)).lower()
+            args["days"] = n * (1 if unit in ("day", "天", "日") else 7 if unit in ("week", "週", "周") else 365 if unit in ("year", "年") else 30)
+        dates = re.findall(r"\d{4}-\d{2}-\d{2}", text)
+        if dates:
+            args["since"] = dates[0]
+            if len(dates) > 1:
+                args["until"] = dates[1]
+        return args
 
     @staticmethod
     def _detect_clinical_rule_mode(text: str, lower: str) -> Optional[str]:
