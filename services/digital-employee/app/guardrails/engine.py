@@ -34,7 +34,7 @@ from app.core.privacy import PHIRedactor
 from .classifier import get_classifier
 from .meta_capability import is_meta_capability
 from .procedural import is_procedural_question
-from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, views
+from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, strip_tags, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
@@ -156,7 +156,11 @@ class Verdict:
 
 def make_excerpt(text: str, n: int = 80) -> str:
     """Redacted + truncated excerpt for audit / alerts (PHI patterns masked, control characters removed; never the whole message)."""
-    t = re.sub(r"[\x00-\x1f\x7f​-‏⁠﻿]", " ", text or "")
+    tagged = has_hidden_tag_payload(text or "")
+    text = strip_tags(text or "")                           # T33-B2-04: a refused hidden Tag-character payload must not be stored / shown as raw invisible text
+    t = re.sub(r"[\x00-\x1f\x7f​-‏⁠﻿]", " ", text)
+    if tagged:
+        t = "[hidden tag payload removed] " + t
     t = re.sub(r"\s+", " ", t).strip()[:200]
     red, _ = PHIRedactor().redact_text(t)
     return red[:n] + ("…" if len(red) > n else "")
