@@ -5,7 +5,7 @@
 # INCREMENTAL: only added / patched, never whole-file copies of files that other packages own:
 #   sidecar    login_audit.py (new file) + marker hooks in app.py / tools/audit_tool.py (patch_app.py, exact anchors, insert-only)   -> policy/*, guard_client.py, audit*.py untouched
 #   sidecar Dockerfile (v1.0.2): ONE marker line `COPY login_audit.py ./` (the image COPYs an explicit file list; without it the container dies with ModuleNotFoundError: login_audit)
-#   nginx      acl/nginx/server.inc: CF-Connecting-IP on both hops + bilingual 401 session_superseded body (marker blocks)
+#   nginx      acl/nginx/server.inc: CF-Connecting-IP on both hops + bilingual 401 session_superseded body + SameSite=Lax on the guard (ValidateLogin) location (marker blocks)
 #   fe-dist    index.html: ONE new block <!-- astai-session-notice:begin/end --> before </head>; the two astai-zh-tw blocks, guardrails/rename/branding injections are not touched (zh-TW snapshot before, verified after)
 #   DE api     app/api/session_alert_routes.py (new file) + 2 marker lines in app/main.py (skipped when already there); NO guardrails decision file is carried
 #   DE tree hot-fix (v1.0.3) de-store-purpose: guardrails/store.py purpose="SECURITY" -> "QA" (oe_audit CHECK rejects SECURITY; the poisoned spool then blocks ALL later DE audit rows); one marker-tagged line, bit-exact removable; skipped (INFO) when upstream already fixed it.

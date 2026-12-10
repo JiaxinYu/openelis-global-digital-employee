@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from app.audit.service import query_audit_logs, record_audit_log
 from app.core.auth import AgentUserContext, get_current_user, require_template_permission
 from app.core.config import Settings, get_settings
 from app.core.errors import AgentError
+from app.core.ids import ensure_uuid
 from app.db.models import PendingAction, Webhook
 from app.guardrails.deps import suspension_gate
 from app.db.session import get_db, get_db_manager
@@ -126,6 +127,22 @@ async def chat(
     return result
 
 
+# NF-4: numeric template parameters and their allowed range (inclusive).  Anything else (null / list / object / bool / float / text / out of range) is a 422, never a 500/503.
+NUMERIC_PARAM_LIMITS: Dict[str, Any] = {"days": (1, 3650), "threshold_hours": (1, 87600), "threshold_minutes": (1, 5256000), "threshold_days": (1, 3650)}
+
+
+def validate_numeric_params(params: Dict[str, Any]) -> None:
+    for key, (lo, hi) in NUMERIC_PARAM_LIMITS.items():
+        if key not in params:
+            continue
+        v = params[key]
+        if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit() and len(v.strip()) <= 9:
+            v = int(v.strip())
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            raise HTTPException(status_code=422, detail=f"params.{key} must be an integer between {lo} and {hi}")
+        params[key] = v
+
+
 class AnalyticsRunRequest(BaseModel):
     template_code: str
     params: Dict[str, Any] = {}
@@ -139,7 +156,9 @@ async def run_analytics_template(
 ):
     """Tool/data endpoint (no LLM): run one built-in template as the caller.  Same RBAC, DB scope and audit as the chat tool call."""
     require_template_permission(user_ctx, body.template_code)
-    result = _services(request).analytics.run_template(body.template_code, user_ctx, params=dict(body.params or {}))
+    params = dict(body.params or {})
+    validate_numeric_params(params)
+    result = _services(request).analytics.run_template(body.template_code, user_ctx, params=params)
     result.pop("export_token", None)
     return result
 
@@ -151,6 +170,7 @@ async def get_conversations(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(conversation_id, "conversation")
     return _services(request).orchestrator.list_conversations(
         db, user_ctx, conversation_id=conversation_id
     )
@@ -163,6 +183,7 @@ async def confirm_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     return _services(request).hitl.confirm_action(db, action_id=action_id, user_ctx=user_ctx)
 
 
@@ -174,6 +195,7 @@ async def reject_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     reason = body.reason if body else ""
     return _services(request).hitl.reject_action(
         db, action_id=action_id, user_ctx=user_ctx, reason=reason
@@ -187,6 +209,7 @@ async def report_form_action(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(action_id, "action")
     action = db.execute(
         select(PendingAction).where(PendingAction.id == action_id)
     ).scalar_one_or_none()
@@ -337,6 +360,7 @@ async def run_schedule_now(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(schedule_id, "schedule")
     run_result = await _services(request).scheduler.execute_schedule_by_id(
         schedule_id,
         triggered_by="MANUAL",
@@ -354,6 +378,7 @@ async def get_schedule_runs(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(schedule_id, "schedule")
     runs = _services(request).scheduler.list_schedule_runs(
         db, schedule_id, user_ctx, limit=limit
     )
@@ -458,6 +483,7 @@ async def test_webhook(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(webhook_id, "webhook")
     if not user_ctx.can_manage_webhooks():
         raise AgentError(
             code="RBAC_FORBIDDEN",
@@ -507,6 +533,7 @@ async def mark_read(
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    ensure_uuid(notification_id, "notification")
     updated = mark_notification_read(db, notification_id, user_ctx.user_id)
     return {"notification": updated}
 

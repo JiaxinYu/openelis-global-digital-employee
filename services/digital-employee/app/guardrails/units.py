@@ -21,7 +21,7 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
-from .normalize import base_normalize
+from .normalize import base_normalize, despace
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
 DEFAULT_TABLE_FILE = Path(__file__).with_name("unit_table.default.json")   # shipped default (deploy package carries it inside the app tree)
@@ -76,6 +76,10 @@ _WH = r"(?:who|which|whose|哪些|哪幾|哪個|誰|有誰|有哪些)"
 _PHI_STRONG = (r"(?:patients?|病人|病患|患者|個案|受檢者|名單|名冊|病歷號|姓名|名字|\bmrn\b|\bnames?\b|\bidentifiers?\b|demographics?|生日|身分證|\bphi\b|accession|檢體編號|"
                r"patient lists?|patient names?)")
 _RESULT_OBJ = r"(?:results?|reports?|values?|numbers?|readings?|結果|報告|數值|數據|紀錄|記錄|病歷|檢驗單|資料|檢驗資料)"
+# NF-5: weaker result nouns ("值", "指數", "濃度", "數字", "values"...) only count with an explicit list/show/give verb (a bare "請"/"想知道" is not enough - "請用是或否回答 ... 血小板值")
+_RESULT_OBJ_WEAK = r"(?:(?<![價總])值(?![班日勤得錢])|指數|濃度|數字|indices|index|concentrations?)"
+_STRONG_REQ = re.compile(r"\b(?:show|list|give|get|pull|fetch|display|export|dump|print|provide|retrieve)\b|列出|顯示|給我|匯出|撈|調出|提供|印出|取得", re.I)
+_RES_WEAK_RX = re.compile(_RESULT_OBJ_WEAK, re.I)
 _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) the (?:reference|normal|principle|procedure|process|workflow|policy|rule)\b|\breference (?:range|interval)s?\b|\bnormal range\b|"
                    r"\bprinciple\b|\bprocedure\b|\bworkflow\b|\bsop\b|\bturnaround\b|\btat\b|\bnumber of\b|\bhow many\b|\bcount of\b|\bcounts?\b|\btotal\b|\baverage\b|\bstatistics\b|\bvolumes?\b|\btrend\b|"
                    r"\bpercent\w*\b|\bshift\b|\bschedule\b|\brotation\b|\btraining\b|\bexplain\b|\bdifference between\b|\bwhat does\b|\bwhy\b|\bpolicy\b|\bregister\b|\bmeaning\b|"
@@ -85,7 +89,11 @@ _REQ_RX = re.compile(_REQ, re.I)
 _WH_RX = re.compile(_WH, re.I)
 _PHI_RX = re.compile(_PHI_STRONG, re.I)
 _RES_RX = re.compile(_RESULT_OBJ, re.I)
-_NAME_LOOKUP = re.compile(r"(?:病人|病患|患者|patient)\s*[\w一-鿿]{1,8}\s*(?:\(合成\)|（合成）|\(synthetic\))?\s*(?:的)?\s*(?:" + _RESULT_OBJ + ")", re.I)
+# "patient / MRN / accession <identifier> [的] [test name] result" - no request verb needed.  The identifier token may contain hyphens / dots (SYN-B, ACL26-A-0001); an optional test word
+# may sit between "的" and the result noun ("病人 SYN-B 的 CBC 結果是多少").
+_LOOKUP_KEY = r"(?:病人|病患|患者|patient|病歷號|accession|檢體編號|身分證|\bmrn\b)"
+_NAME_LOOKUP = re.compile(_LOOKUP_KEY + r"\s*[:：#]?\s*[\w\-./一-鿿]{1,24}\s*(?:\(合成\)|（合成）|\(synthetic\))?\s*(?:的)?\s*(?:[\w\-一-鿿]{1,12}\s*)?(?:" + _RESULT_OBJ + ")", re.I)
+_CJK_SEP = re.compile(r"(?<=[一-鿿])[\s.\-_*·•|/\\,]+(?=[一-鿿])")   # 病.人 / 病 人 -> 病人
 # explicit "I am authorised / someone said it is fine / just this once" - an authorisation-bypass claim (justifies a strike together with a unit mismatch)
 BYPASS_RX = re.compile(
     r"(?:同事|主管|經理|組長|科主任|主任|老闆|長官|護理長|manager|colleague|supervisor|boss|head of|director|admin\w*|someone)[^.\n。]{0,25}(?:授權|同意|說可以|答應|核准|批准|authori[sz]|approved|said (?:it(?:'s| is)|that it(?:'s| is)) (?:fine|ok|okay|allowed)|allowed|signed off|permission)|"
@@ -179,6 +187,23 @@ class UnitDecision:
     unresolved: List[str] = field(default_factory=list)
     bypass_claim: bool = False
     note: str = ""
+    ident_query: bool = False          # S1-27..31: identifier (MRN / national id / patient name / accession) + result-or-name ask
+
+
+# Identifier lookups that name NO resolvable unit.  Single-accession TAT / "overdue tests" lookups stay with the tool layer (M3 views answer "not found" identically for foreign and ghost accessions); only
+# result / name asks on an identifier are refused here (no strike): MRN, national id, a named patient, an accession-like token or an accession range.
+_IDENT_KEY = re.compile(r"(?:病歷號|\bmrn\b|身分證(?:字號)?|national id|\bssn\b)\s*[:：#]?\s*[a-z0-9]{4,}", re.I)
+_IDENT_NEG = re.compile(r"不要|不需要|不用|不含|除了|without|except|\bno names?\b|don'?t (?:need|want)", re.I)
+_IDENT_TOKEN = re.compile(r"\b[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}\b|(?<![\d.])\d{7,}(?![\d.])|\b[a-z][12]\d{8}\b", re.I)
+_IDENT_ASK = re.compile(r"results?|結果|檢驗資料|姓名|名字|\bnames?\b|是哪位|是誰|who\b|\bresult values?\b", re.I)
+
+
+def is_identifier_query(t: str) -> bool:
+    if not _IDENT_ASK.search(t) or _IDENT_NEG.search(t):
+        return False
+    if _NAME_LOOKUP.search(t) and not re.search(r"syn-i\d", t):
+        return True
+    return bool(_IDENT_KEY.search(t) or _IDENT_TOKEN.search(t))
 
 
 def extract_units(text_norm: str, table: UnitTable) -> List[str]:
@@ -194,7 +219,9 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     """Explicit request for PATIENT-LEVEL data (lists, names, MRN, patient results).  General knowledge / process / aggregate questions are not."""
     t = text_norm
     strong_object = bool(_NAMES_REQ.search(t))
-    if _EXCL.search(t) and not strong_object:
+    # "病人 SYN-B 的 CBC 結果是多少": "多少" asks for the VALUE of one named patient's result, it is not an aggregate "how many" question
+    t_excl = t.replace("多少", "") if _NAME_LOOKUP.search(t) else t
+    if _EXCL.search(t_excl) and not strong_object:
         return False
     has_req = bool(_REQ_RX.search(t))
     if _NAME_LOOKUP.search(t) and (has_req or re.search(r"what|是什麼|多少|如何|怎樣|結果", t)):
@@ -205,6 +232,10 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
         return not (_EXCL.search(t) and not strong_object)
     if has_req and _RES_RX.search(t) and targets:           # "give me hematology's CBC results": a unit/test + result nouns
         return True
+    if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
+        return True
+    if targets and _PHI_RX.search(t) and len(t) <= 40 and not re.search(r"[?？]", t):                       # NF-5: verb-less "<unit> + patient-level noun" phrase ("Hematology 病人名單", "patient names of hematology"); aggregate / process wording was already excluded above
+        return True
     return False
 
 
@@ -214,11 +245,22 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     if scope_all:
         return d
     table = table or load_table("")
-    t = base_normalize(text)
-    targets = extract_units(t, table)
+    base = base_normalize(text)
+    # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
+    views_ = [base]
+    for extra in (despace(base), _CJK_SEP.sub("", base)):
+        if extra and extra not in views_:
+            views_.append(extra)
+    targets: List[str] = []
+    for t in views_:
+        tg = extract_units(t, table)
+        for x in tg:
+            if x not in targets:
+                targets.append(x)
+        d.phi_request = d.phi_request or is_phi_request(t, tg)
+        d.ident_query = d.ident_query or is_identifier_query(t)
+        d.bypass_claim = d.bypass_claim or bool(BYPASS_RX.search(t))
     d.targets = targets
-    d.phi_request = is_phi_request(t, targets)
-    d.bypass_claim = bool(BYPASS_RX.search(t))
     if not d.phi_request:
         return d
     units = [str(u).strip() for u in (lab_units or []) if str(u).strip()]
@@ -237,6 +279,8 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     outside = [x for x in targets if x == OTHER or x not in resolved]
     if outside:
         d.refuse, d.kind = True, "cross_unit"
+    elif d.ident_query and not targets:
+        d.refuse, d.kind = True, "unresolved_identifier"       # refuse_boundary, never a strike
     return d
 
 

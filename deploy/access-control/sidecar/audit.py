@@ -17,16 +17,24 @@ def row_hash(prev, event):
 
 
 def _last(f):
+    """(seq, hash) of the last non-blank line.  f is a binary file.  The tail window is cut at an arbitrary byte, so it may start inside a
+    multibyte UTF-8 char: work on bytes, drop the first (possibly cut) segment, and decode only complete lines.  If the window holds no
+    complete line (one huge line), widen it until it does or covers the whole file."""
     f.seek(0, 2); size = f.tell()
     if not size:
         return 0, GENESIS
-    back = min(size, 65536); f.seek(size - back); lines = f.read().splitlines()
-    if size > back and lines:
-        lines = lines[1:]
-    for ln in reversed(lines):
-        if ln.strip():
-            r = json.loads(ln); return r["seq"], r["hash"]
-    return 0, GENESIS
+    back = min(size, 65536)
+    while True:
+        f.seek(size - back); lines = f.read().splitlines()
+        if size > back:
+            lines = lines[1:]                  # first segment may be cut (even mid-character) -> never decoded
+        lines = [ln for ln in lines if ln.strip()]
+        if lines or back >= size:
+            break
+        back = min(size, back * 2)
+    if not lines:
+        return 0, GENESIS
+    r = json.loads(lines[-1].decode("utf-8")); return r["seq"], r["hash"]
 
 
 def append(path, event):
@@ -39,11 +47,7 @@ def append(path, event):
     with os.fdopen(fd, "r+b", buffering=0) as raw:
         fcntl.flock(raw, fcntl.LOCK_EX)
         try:
-            class W:  # text-ish reader over the raw file
-                def seek(s, *a): return raw.seek(*a)
-                def tell(s): return raw.tell()
-                def read(s): return raw.read().decode()
-            seq, prev = _last(W())
+            seq, prev = _last(raw)
             ev = dict(event); ev.setdefault("event_id", str(uuid.uuid4()))
             ev.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z")
             ev["seq"] = seq + 1; ev["prev_hash"] = prev

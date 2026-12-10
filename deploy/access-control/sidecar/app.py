@@ -697,6 +697,9 @@ class H(BaseHTTPRequestHandler):
         return self._proxy(d, method, raw_uri, hdrs, body_bytes)
 
     def _proxy(self, d, method, uri, hdrs, body):
+        # [login-audit:begin fwd-headers]
+        hdrs = login_audit.forward_safe(hdrs)
+        # [login-audit:end fwd-headers]
         fwd = Headers((k, v) for k, v in hdrs.items() if k not in HOP and k != "accept-encoding")
         fwd["Accept-Encoding"] = "identity"
         try:

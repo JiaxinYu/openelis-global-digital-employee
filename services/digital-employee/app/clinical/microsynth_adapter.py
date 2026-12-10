@@ -13,7 +13,11 @@ from typing import Dict, Iterator, List, Tuple
 from app.clinical.ast_rules import IsolateInput, ReadingInput, SyntheticBreakpointProvider
 
 SUPPORTED_SEEDS = (42, 43, 44)
-SUPPORTED_PROFILE = "small"
+SUPPORTED_PROFILE = "small"   # deliberate (test_adapter_rejects_unsupported_profile): the committed mini set is too small for the rule coverage; generate small with `python -m microsynth generate --seed 42 --profile small`
+
+
+class FixtureIncompatible(ValueError):
+    """Fixture directory exists but is not a profile / seed this adapter can read."""
 
 
 def _jsonl(path: Path) -> Iterator[dict]:
@@ -29,7 +33,7 @@ class MicroSynthDataset:
         self.dir = Path(data_dir)
         manifest = json.loads((self.dir / "manifest.json").read_text(encoding="utf-8"))
         if manifest.get("profile") != SUPPORTED_PROFILE or int(manifest.get("seed", -1)) not in SUPPORTED_SEEDS:
-            raise ValueError("adapter supports only micro-synth small profile with seed 42/43/44")
+            raise FixtureIncompatible("adapter supports only micro-synth small profile with seed 42/43/44")
         self.seed = int(manifest["seed"])
         self.provider = SyntheticBreakpointProvider(self.dir / "breakpoints_synthetic.json")
         self._isolates = list(_jsonl(self.dir / "isolates.jsonl"))

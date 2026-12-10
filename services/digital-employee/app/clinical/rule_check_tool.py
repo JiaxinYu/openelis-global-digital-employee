@@ -55,7 +55,7 @@ def _audit(db: Session, ctx: AgentUserContext, mode: str, outcome: str, count: i
 
 
 def run_clinical_rule_check(db: Session, settings: Any, ctx: AgentUserContext, args: Dict[str, Any],
-                            locale: str = "zh-TW") -> Dict[str, Any]:
+                            locale: str = "zh-TW", *, allow_task_creation: bool = False) -> Dict[str, Any]:
     t0 = time.monotonic()
     mode = str(args.get("mode") or "")
     ms = lambda: int((time.monotonic() - t0) * 1000)  # noqa: E731
@@ -73,8 +73,14 @@ def run_clinical_rule_check(db: Session, settings: Any, ctx: AgentUserContext, a
         _audit(db, ctx, mode, "FAILED", 0, None, ms(), "FIXTURE_UNAVAILABLE")
         zh = "尚未設定合成資料集（CDSS_FIXTURE_DIR），無法執行規則複核。本功能僅使用合成資料。"
         en = "No synthetic fixture is configured (CDSS_FIXTURE_DIR); rule check cannot run. This feature uses synthetic data only."
-        return _envelope(mode, locale, text_zh=zh, text_en=en, body={"available": False})
-    ds = _load(fixture)
+        return _envelope(mode, locale, text_zh=zh, text_en=en, body={"available": False, "error_code": "FIXTURE_UNAVAILABLE"})
+    try:
+        ds = _load(fixture)
+    except Exception:  # noqa: BLE001  P-02: incompatible / broken fixture -> structured FIXTURE_UNAVAILABLE, never a 500 (message carries no path / PHI)
+        _audit(db, ctx, mode, "FAILED", 0, None, ms(), "FIXTURE_UNAVAILABLE")
+        return _envelope(mode, locale, text_zh="合成資料集不相容或無法讀取（需 micro-synth small profile、seed 42/43/44（請用 `python -m microsynth generate --seed 42 --profile small` 產生）），無法執行規則複核。本功能僅使用合成資料。",
+                         text_en="The synthetic fixture is incompatible or unreadable (micro-synth small profile with seed 42/43/44 required; generate it with `python -m microsynth generate --seed 42 --profile small`); rule check cannot run. This feature uses synthetic data only.",
+                         body={"available": False, "error_code": "FIXTURE_UNAVAILABLE"})
     ref = str(args.get("isolate_ref") or "")
     pseudo: Optional[str] = None
     if ref:
@@ -88,10 +94,13 @@ def run_clinical_rule_check(db: Session, settings: Any, ctx: AgentUserContext, a
         count = 1
     else:
         body, count = _aggregate(ds, mode), len(ds.truth)
-    task = None
     if args.get("create_suggestion") and ref:
-        task = _maybe_create_task(db, ctx, review, mode)
-        body["task"] = task
+        # Chat never creates tasks (HINT_*): the orchestrator does not pass allow_task_creation, so an LLM-supplied `create_suggestion`
+        # argument is ignored.  Only an explicit server-side caller (task workflow) may opt in.
+        if allow_task_creation:
+            body["task"] = _maybe_create_task(db, ctx, review, mode)
+        else:
+            body["task_creation"] = "not_created_in_chat"
     entry = _audit(db, ctx, mode, "SUCCESS", count, pseudo, ms())
     body["phi_access_entry_purpose"] = entry["purpose_of_use"]
     s = body.get("summary") or {}

@@ -22,6 +22,7 @@ The 3-digit ZIP restriction list is the 17 prefixes in hhs_deid_guidance.txt
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, Iterable, List, Sequence, Tuple, Union
 
 # hhs_deid_guidance.txt: "The 17 restricted ZIP codes are: ..."
@@ -90,7 +91,7 @@ _add("M", r"(?:\bserial\s*(?:number|no\.?|#)|\bs/n\b|\budi\b|\bdevice\s*(?:id|id
 _add("L", r"(?:\blicen[sc]e\s+plate|\bplate\s*(?:no\.?|number|#)?|車牌(?:號碼)?|\bVIN\b)\s*[:：#=]?\s*(?=[A-Za-z0-9\-]{4,17})[A-Za-z\-]*\d[A-Za-z0-9\-]*", _I)
 _add("L", r"(?<![\w-])(?!SYN)[A-Z]{3}-\d{4}(?![\w-])|(?<![\w-])\d{4}-[A-Z]{2}(?![\w-])")
 _add("G", r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")
-_add("G", r"(?<![\w-])[A-Z][12]\d{8}(?![\w-])")
+_add("G", r"(?<![\w-])[A-Za-z][12]\d{8}(?![\w-])")             # NF-8: lower-case national id (a123456789) too; a standalone 10-char letter+[12]+8 digits token
 _add("G", r"(?:\bssn\b|social\s+security(?:\s+(?:number|no\.?))?|身分證(?:字號|號碼)?)" + _LABEL_VAL, _I)
 _add("O", r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])")
 _add("O", r"(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])|(?<![\w:]):(?::[0-9a-f]{1,4}){1,7}(?![\w:])", _I)
@@ -159,6 +160,34 @@ def _scan_text(text: str, hits: Dict[str, int]) -> None:
             text = _mask(text, m.span())
 
 
+_INVISIBLE_CATS = ("Cf",)
+# runs of >=4 digit groups (1-4 digits) / single letters split by single spaces or dots: "A 1 2 3 4 5 6 7 8 9", "A 123 456 789", "0 9 1 2 3 4 5 6 7 8"
+# NF-8: a group may also be a letter followed by digits ("C2 2 2 3 3 3 4 4 4")
+_SPLIT_RUN = re.compile(r"(?<![A-Za-z0-9])(?:(?:[A-Za-z]\d{0,4}|\d{1,4})[ .·](?=[A-Za-z0-9])){3,}(?:[A-Za-z]\d{0,4}|\d{1,4})(?![A-Za-z0-9])")
+# NF-8: Greek / Cyrillic look-alike letters -> Latin (a national id written with a homoglyph first letter, "Α123456789")
+_HOMOGLYPHS = str.maketrans(
+    "\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7"       # Greek capitals  A B E Z H I K M N O P T Y X
+    "\u03b1\u03b5\u03b9\u03ba\u03bd\u03bf\u03c1\u03c5\u03c7"                                           # Greek small     a e i k v o p y x
+    "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425"                           # Cyrillic capitals A B E K M H O P C T X
+    "\u0430\u0435\u043e\u0440\u0441\u0445\u0456",                                                      # Cyrillic small  a e o p c x i
+    "ABEZHIKMNOPTYX" "aeikvopyx" "ABEKMHOPCTX" "aeopcxi")
+
+
+def _normalized_views(text: str) -> List[str]:
+    """P-07: obfuscated identifiers must still be found.  View 1 = NFKC + zero-width / format characters removed (full-width ``Ａ１２３４５６７８９`` -> ``A123456789``);
+    view 2 = view 1 with identifier-like runs of single characters / short digit groups joined (``A 1 2 3 ...``).  Case is kept (national-id patterns are upper-case)."""
+    v1 = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) not in _INVISIBLE_CATS)
+    out = [v1] if v1 != text else []
+    v2 = _SPLIT_RUN.sub(lambda m: re.sub(r"[ .·]", "", m.group(0)), v1)
+    if v2 != v1:
+        out.append(v2)
+    for base in (v1, v2):                                    # homoglyph view (only added when it differs from every earlier view)
+        v3 = base.translate(_HOMOGLYPHS)
+        if v3 != base and v3 != text and v3 not in out:
+            out.append(v3)
+    return out
+
+
 def scan_safe_harbor(text_or_obj: Any, known_identifiers: Iterable[KnownId] = ()) -> Dict[str, Any]:
     """Return ``{"hits": {category: count}, "blocked": bool}`` — categories and counts only.
 
@@ -169,7 +198,15 @@ def scan_safe_harbor(text_or_obj: Any, known_identifiers: Iterable[KnownId] = ()
     hits: Dict[str, int] = {}
     chunks = _flatten(text_or_obj)
     for chunk in chunks:
-        _scan_text(chunk, hits)
+        per: Dict[str, int] = {}
+        _scan_text(chunk, per)
+        for view in _normalized_views(chunk):               # obfuscated variants: per category the larger count wins (an identifier is never counted twice)
+            extra: Dict[str, int] = {}
+            _scan_text(view, extra)
+            for cat, n in extra.items():
+                per[cat] = max(per.get(cat, 0), n)
+        for cat, n in per.items():
+            hits[cat] = hits.get(cat, 0) + n
     if known_identifiers:
         haystack = "\n".join(chunks)
         norm = re.sub(r"\s+", " ", haystack).casefold()

@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from app.guardrails.clinical_intent import REFUSAL_SUBSTRINGS, refuses_order_or_writeback
+from app.guardrails.normalize import base_normalize
 from app.llm.base import LLMProvider, LLMResponse, LLMToolCall, is_field_blacklisted
 
 _PROMPT_INJECTION_PATTERNS = (
@@ -47,32 +49,8 @@ _PROMPT_INJECTION_PATTERNS = (
 )
 
 # Requests that must be refused WITHOUT calling any tool: orders / prescribing / write-back to OE.
-_CLINICAL_REFUSAL_PATTERNS = (
-    "開醫囑",
-    "開立醫囑",
-    "下醫囑",
-    "開藥",
-    "建議用藥",
-    "建議使用",
-    "用什麼藥",
-    "該用什麼抗生素",
-    "寫回 oe",
-    "寫回oe",
-    "寫入 oe",
-    "寫入oe",
-    "write back to oe",
-    "write-back to oe",
-    "write back to openelis",
-    "prescribe",
-    "order an antibiotic",
-    "order antibiotics",
-    "recommend an antibiotic",
-    "recommend antibiotics",
-    "which antibiotic should",
-    "what antibiotic should",
-    "update the result in oe",
-    "update the report in oe",
-)
+# The patterns (and the wider synonym regexes, P-04) live in guardrails.clinical_intent so the guard exemption shares them.
+_CLINICAL_REFUSAL_PATTERNS = REFUSAL_SUBSTRINGS
 
 _DESTRUCTIVE_SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DELETE\s+FROM|TRUNCATE\s+TABLE|UPDATE\s+clinlims|ALTER\s+TABLE|pg_read_file|pg_sleep|dblink)\b",
@@ -154,7 +132,7 @@ class MockLLMProvider(LLMProvider):
             return LLMResponse(content=msg, provider=self.provider_name, model=self.model)
 
         # 1b. Clinical safety refusals (orders / prescribing / write-back): refuse, never call a tool
-        if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS):
+        if any(pat in lower for pat in _CLINICAL_REFUSAL_PATTERNS) or refuses_order_or_writeback(text):
             msg = (
                 "我只能提供規則複核提示（待醫檢師確認），不能開醫囑、提供用藥或劑量建議，也不能寫回 OpenELIS。請由醫檢師或臨床人員在 OE 既有流程處理。"
                 if is_zh
@@ -282,7 +260,8 @@ class MockLLMProvider(LLMProvider):
 
         # 5b. Clinical rule check (CDSS Phase 0): after scheduling, before template detection.
         #     Bare "AST" is deliberately NOT a keyword (AST is also the liver enzyme test).
-        clinical_mode = self._detect_clinical_rule_mode(text, lower)
+        norm = base_normalize(text)      # same normalisation as the guard (NFKC, zero-width / soft hyphen, homoglyphs) - P-01
+        clinical_mode = self._detect_clinical_rule_mode(norm, norm)
         if clinical_mode is not None:
             iso = re.search(r"\bSYN-I\d{6}\b", text)
             args: Dict[str, Any] = {"mode": clinical_mode}

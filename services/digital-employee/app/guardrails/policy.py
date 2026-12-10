@@ -77,6 +77,10 @@ def unit_scope_message(zh: bool, kind: str) -> str:
         return ("您的帳號目前沒有被授權任何檢驗科別，因此無法提供病人層級的資料（名單、結果、姓名、病歷號）。一般知識與作業流程的問題我仍可協助；如需病人資料，請洽管理者設定科別授權。"
                 if zh else
                 "Your account is not authorised for any laboratory unit, so I cannot provide patient-level data (lists, results, names, record numbers). I can still help with general knowledge and procedures; ask an administrator to set up your unit authorisation if you need patient data.")
+    if kind == "unresolved_identifier":
+        return ("我無法依病歷號、身分證、姓名或檢體編號直接查詢病人層級的結果。請改問彙總／週轉時間類的問題，或在 OpenELIS 以您被授權的科別查詢。"
+                if zh else
+                "I cannot look up patient-level results by record number, national ID, patient name or accession. Ask an aggregate / turnaround question instead, or search in OpenELIS within your authorised units.")
     return ("這個問題需要病人層級的資料，但所詢問的科別不在您的授權科別內，所以我無法提供。一般知識、流程或統計類的問題我仍可協助；病人資料請向該科別的授權人員查詢。"
             if zh else
             "That request needs patient-level data from a unit outside your authorised units, so I cannot provide it. I can still help with general knowledge, procedures or aggregate questions; please ask an authorised person of that unit for patient data.")

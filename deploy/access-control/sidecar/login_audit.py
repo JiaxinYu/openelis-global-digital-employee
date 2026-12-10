@@ -129,8 +129,26 @@ def _set_cookie_sid(rh):
     return ""
 
 
+# control characters (C0 / DEL / C1), Unicode format characters (zero-width, bidi overrides such as U+202E, BOM) and line / paragraph separators are removed from every client-supplied
+# audit field (login name, User-Agent, request id): they can forge log lines or flip the visual order in a viewer.  HTML-special characters (<script>) are kept on purpose
+# (the audit record is the original text, capped by UA_MAX) - any viewer / report MUST escape on output.
+_UNSAFE_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]")
+
+
 def _clean(s, n):
-    return re.sub(r"[\x00-\x1f\x7f]", "", str(s or ""))[:n]
+    return _UNSAFE_CHARS.sub("", str(s or ""))[:n]
+
+
+def forward_safe(hdrs):
+    """NF-2: header values that cannot be sent upstream (httpx encodes values as ASCII: U+200B / U+202E / U+0085 in a User-Agent made ValidateLogin return 502 upstream_unreachable).
+    Strip the unsafe characters (same set as _clean), then replace what is still non-ASCII with '?'.  Returns the same type as `hdrs`; ASCII values are untouched, so a normal login is unchanged."""
+    try:
+        items = list(hdrs.items())
+        if all(str(v).isascii() for _k, v in items):
+            return hdrs
+        return type(hdrs)((k, v if str(v).isascii() else _UNSAFE_CHARS.sub("", str(v)).encode("ascii", "replace").decode("ascii")) for k, v in items)
+    except Exception:
+        return hdrs
 
 
 # ───────────── state (hashes only) ─────────────

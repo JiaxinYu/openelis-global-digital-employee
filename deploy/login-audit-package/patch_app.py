@@ -35,6 +35,7 @@ SIDECAR_APP = [
     ("proxy", "after", "        content, rh = r.content, r.headers.multi_items()\n", "        ", [
         'if getattr(self, "_la", None) is not None:',
         "    login_audit.after_login(self._la, r.status_code, rh)"]),
+    ("fwd-headers", "before", '        fwd = Headers((k, v) for k, v in hdrs.items() if k not in HOP and k != "accept-encoding")\n', "        ", ["hdrs = login_audit.forward_safe(hdrs)"]),
     ("start", "after", "    audit_db.start()\n", "    ", ["login_audit.start()"]),
 ]
 AUDIT_TOOL = [
@@ -51,6 +52,8 @@ _ZH, _EN = "\\u60a8\\u7684\\u5e33\\u865f\\u5df2\\u5728\\u5176\\u4ed6\\u5730\\u65
 NGINX_SERVER = [
     ("cf-auth", "after", "    proxy_set_header X-Forwarded-For $http_x_forwarded_for;\n", "    ", ["proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;"]),
     ("cf-guard", "after", "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n", "    ", ["proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;"]),
+    # NF-7 (P-11): ValidateLogin goes through this ACL regex location, not the /api/ one in nginx-full.conf, so its JSESSIONID Set-Cookie got no SameSite.  nginx 1.15 syntax (NOT proxy_cookie_flags, >= 1.19.3).
+    ("samesite", "after", "    proxy_read_timeout 300s;\n", "    ", ['proxy_cookie_path ~^(.*)$ "$1; SameSite=Lax";']),
     ("401-superseded", "before", "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"$acl_reason\",\"message\":\"Session expired. Please sign in again.\"}';\n", "    ", [
         "if ($acl_reason = session_superseded) {",
         "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"session_superseded\",\"message\":\"%s / %s\",\"message_zh\":\"%s\",\"message_en\":\"%s\"}';" % (_ZH, _EN, _ZH, _EN),

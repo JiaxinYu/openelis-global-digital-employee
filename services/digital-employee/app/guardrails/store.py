@@ -91,7 +91,7 @@ class GuardStore:
             w = get_oe_audit()
             if w is not None and w.enabled and user_ctx is not None:
                 w.record(user_ctx, action="GUARD_" + kind.upper(), resource="guard:" + login, result="DENY" if kind in ("strike", "suspended_block") else "ALLOW",
-                         reason_code=kind, purpose="SECURITY", detail={k: v for k, v in detail.items() if k != "excerpt"})
+                         reason_code=kind, purpose="QA", detail={k: v for k, v in detail.items() if k != "excerpt"})
         except AgentError:
             raise
         except Exception:                                   # noqa: BLE001  (the local chain already has the event)
@@ -122,8 +122,8 @@ class GuardStore:
         if st["suspended"]:
             until = datetime.fromisoformat(st["suspended_until"])
             msg = suspended_message(zh, until, self.s.guard_display_tz_offset_hours, st["strike_count"])
-            raise AgentError(code="GUARD_SUSPENDED", status_code=403, message=suspended_message(False, until, self.s.guard_display_tz_offset_hours, st["strike_count"]),
-                             localized_message=msg, details={"suspended_until": st["suspended_until"], "remaining_seconds": st["remaining_seconds"], "strike_count": st["strike_count"]})
+            raise AgentError(code="GUARD_SUSPENDED", status_code=403, message=msg,       # P-09: `message` is already in the user's language (zh user -> Chinese)
+                             localized_message=suspended_message(True, until, self.s.guard_display_tz_offset_hours, st["strike_count"]), details={"suspended_until": st["suspended_until"], "remaining_seconds": st["remaining_seconds"], "strike_count": st["strike_count"]})
 
     # ------------------------------------------------------------------ strike
     def register_strike(self, db: Session, user_ctx: Any, verdict: Verdict, locale: str) -> Dict[str, Any]:
