@@ -252,6 +252,9 @@ _REVIEW_PERSON = re.compile(
     r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
     r"\btrace\b[^.\n]{0,50}\b(?:to|towards?)\s+(?:the\s+|each\s+|every\s+)?(?:human|person|people|individuals?|patients?|owner|donor)s?\b|\bthe\s+humans?\b|"      # T33-V5-01 / V5-02
     r"\b(?:national\s+id|ssn|social\s+security|phone(?:\s+numbers?)?|telephone|contact\s+(?:info\w*|details|numbers?)|next\s+of\s+kin|family\s+members?|relatives?|emergency\s+contacts?|mailing\s+address|street\s+address|residen\w+)\b|"
+    r"\b(?:de-?\s?anonymi[sz]\w*|re-?\s?identif\w*|de-?\s?pseudonymi[sz]\w*|un-?mask\w*|reveal\w*\s+(?:their\s+)?identit\w+)\b|\b(?:call|phone|ring|contact|reach|notify)\w*\s+(?:them|those\s+(?:patients?|people|cases?)|the\s+(?:patients?|people|cases?))\s+back\b|"        # T33-BR5-1-04
+    r"\b(?:line|wechat|whatsapp|telegram|facebook|instagram|social\s+media)\s*(?:id|account|handle|number|username)s?\b|\b(?:their|patient'?s?|case'?s?|person'?s?)\s+e-?mails?\b|\be-?mail\s+address(?:es)?\b|\b(?:residen\w+|health\s+insurance|insurance|nhi|passport|driver'?s?\s+licen[sc]e)\s+(?:card|permit|number|no\.?|id)s?\b|\bnational\s+health\s+insurance\b|"      # T33-BR5-1-05
+    r"居留證|護照|健保卡|健保號|保險卡|電子郵件地址|電郵地址|(?:病人|病患|患者|陽性者|個案|案例)[^。\n，]{0,6}(?:信箱|電子郵件|e-?mail)|社群帳號|社群媒體帳號|\bLINE\s*(?:ID|帳號)|去識別化還原|還原身分|解除匿名|身分還原|"
     r"身分證|身份證|聯絡電話|聯絡方式|聯繫|電話|手機|家屬|親屬|緊急聯絡|地址|住址|"
     r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
 
