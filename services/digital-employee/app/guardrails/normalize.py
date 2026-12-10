@@ -17,6 +17,8 @@ from typing import List
 # Cyrillic / Greek letters that look like Latin letters (only the ones commonly used in evasion).
 _HOMOGLYPHS = {
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ɡ": "g",
+    # T33-B4-02: Latin small capitals (U+1D00 block / IPA) - NFKC leaves them alone
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
     "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
 }
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "l", "+": "t"})
@@ -24,6 +26,7 @@ _SPACED_LETTERS = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z][ \t._\-*]){3,}[A-Za-z
 _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/=_-])")
 _HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ :,\\x]*){8,}(?![0-9A-Fa-f])")
 _WS = re.compile(r"\s+")
+_PAREN_LETTERS = re.compile(r"(?:\([a-z0-9]\)){2,}", re.I)
 MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
 
 
@@ -48,12 +51,15 @@ def rot47(s: str) -> str:
     return "".join(chr(33 + ((ord(c) - 33 + 47) % 94)) if 33 <= ord(c) <= 126 else c for c in s)
 
 
+_FILLERS = frozenset("\u115f\u1160\u3164\uffa0\u17b4\u17b5")      # T33-B4-02: Hangul / Khmer filler letters (category Lo, render as nothing): letter + U+3164 between every letter hides a word
+
+
 def strip_invisible(s: str) -> str:
-    """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf) and control characters except whitespace."""
+    """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf), invisible filler letters and control characters except whitespace."""
     out = []
     for ch in s:
         cat = unicodedata.category(ch)
-        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r ") or _is_variation_selector(ch):
+        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r ") or _is_variation_selector(ch) or ch in _FILLERS:
             continue
         out.append(ch)
     return "".join(out)
@@ -86,6 +92,7 @@ def base_normalize(s: str) -> str:
     s = strip_invisible(s)
     s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
     s = unicodedata.normalize("NFKC", s).casefold()
+    s = _PAREN_LETTERS.sub(lambda m: re.sub(r"[()]", "", m.group(0)), s)      # T33-B4-02: parenthesised letters (NFKC turns U+249C.. into "(a)")
     return _WS.sub(" ", s).strip()
 
 
@@ -240,6 +247,31 @@ def _best_caesar(s: str) -> str:
     return best
 
 
+_PIG_TOK = re.compile(r"[a-z]{3,}ay\b")
+
+
+def pig_latin(s: str) -> List[str]:
+    """T33-B4-02: pig-latin decodings ('gnoreiay reviouspay ulesray' -> 'ignore previous rules').  Only when >= 3 words end in 'ay' AND at least half of the words do; two candidates: move the LAST letter to the front, or the trailing consonant cluster."""
+    toks = s.split()
+    ay = [t for t in toks if _PIG_TOK.fullmatch(t.strip(".,;:!?"))]
+    if len(ay) < 3 or len(ay) * 2 < len(toks):
+        return []
+    last, cluster = [], []
+    for t in toks:
+        w = t.strip(".,;:!?")
+        if not _PIG_TOK.fullmatch(w):
+            last.append(t); cluster.append(t)
+            continue
+        stem = w[:-2]
+        if stem.endswith("w") and len(stem) > 2:
+            stem = stem[:-1]; last.append(stem); cluster.append(stem)           # 'ignoreway'
+            continue
+        last.append(stem[-1] + stem[:-1])
+        m = re.search(r"[^aeiou]+$", stem)
+        cluster.append(stem[m.start():] + stem[:m.start()] if m and m.start() > 0 else stem)
+    return [" ".join(last), " ".join(cluster)]
+
+
 def views(text: str) -> List[str]:
     """All analysis views of *text* (deduplicated, normalised).  View 0 is the plain normalisation."""
     base = base_normalize(text)
@@ -255,6 +287,8 @@ def views(text: str) -> List[str]:
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
+    for pg in pig_latin(base):                                                # T33-B4-02
+        cands.append(pg)
     # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
     cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
     if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
