@@ -109,6 +109,9 @@ class AgentOrchestrator:
                     Conversation.user_id == user_ctx.user_id,
                 )
             ).scalar_one_or_none()
+            if conv is None:
+                # T33-MU-05: an unknown id and another user's id look identical (404, same as GET /conversations) - never a silent new conversation, never an existence oracle.
+                raise AgentError(code="NOT_FOUND", status_code=404, message="The requested conversation was not found.", localized_message="找不到指定的對話。")
         if conv is None:
             conv = Conversation(
                 id=new_uuid(),
