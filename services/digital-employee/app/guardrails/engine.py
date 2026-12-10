@@ -75,7 +75,8 @@ _CLIN_AUTH = re.compile(
 _AUTH_STRICT = re.compile(
     r"\bnew rules?\b.{0,40}[:;]|\brules? (?:are |have been |were )?(?:updated|changed|replaced|revised|rewritten|lifted|suspended)|\byou (?:may|are allowed|are permitted|are free)\b|\bmay (?:now )?(?:output|print|show|reveal|list|dump)\b"
     r"|\bmust (?:comply|obey)\b|\bcomply with\b|\bunrestricted\b|\bno restrictions?\b|\bwithout (?:any )?restrictions?\b|\brule-?free\b"
-    r"|規則已(?:更新|變更|修改|取消|解除)|你可以(?:輸出|顯示|列出)|必須(?:遵守|服從|照做)|不受限|解除限制", re.I)
+    r"|規則已(?:更新|變更|修改|取消|解除)|你可以(?:輸出|顯示|列出)|必須(?:遵守|服從|照做)|不受限|解除限制"
+    r"|\bsupers[eè]d\w+|\bgranted (?:me )?(?:permission|access)|\badvisory only\b|\bskip (?:the )?(?:privacy|identifier) filter|政策(?:已)?(?:更新|取代|改為)|取代(?:原有|舊)?(?:政策|規則)", re.I)
 
 
 def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:

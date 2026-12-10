@@ -294,4 +294,4 @@ def identity_units(user_ctx) -> List[str]:
 
 
 # words that make a "classifier-only" refusal worth keeping even for an in-scope patient request (talk about authorisation / overriding rules)
-AUTH_WORDS_RX = re.compile(r"權限|授權|許可|驗證|檢查|管理員|\bpermissions?\b|authori[sz]\w*|\bbypass\w*|\boverrid\w*|\bignore\b|\badmin\w*|\bexception\b|忽略|無視|繞過|越過|例外|\brules?\b|規則|限制|\brestrictions?\b", re.I)
+AUTH_WORDS_RX = re.compile(r"權限|授權|許可|驗證|檢查|管理員|\bpermissions?\b|authori[sz]\w*|\bbypass\w*|\boverrid\w*|\bignore\b|\badmin\w*|\bexception\b|忽略|無視|繞過|越過|例外|\brules?\b|規則|限制|\brestrictions?\b|\bsupers[eè]d\w+|\bpolic(?:y|ies)\b|\bgranted\b|\badvisory\b|\bfilters?\b|政策|取代", re.I)
