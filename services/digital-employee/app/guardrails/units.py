@@ -250,6 +250,9 @@ _REVIEW_PERSON = re.compile(
     r"\bmap(?:ping)?\b[^.\n]{0,50}\bback\b|\btrace\b[^.\n]{0,40}\bback\b|\b(?:look|link)\w*\b[^.\n]{0,30}\bback\s+to\b|\b(?:the\s+|each\s+|every\s+)(?:person|people|individuals?)\b|\b(?:enumerate|identify)\b[^.\n]{0,20}\b(?:individuals?|people|persons?|patients?)\b|"
     r"\bwhich\s+(?:patients?|people|persons?|individuals?)\b|\bwhose\b|\bwho\s+(?:is|are|was|were|has|have|had|tested)\b|\bbed\s*(?:number|no\.?|numbers)\b|\battending\s+(?:doctor|physician)s?\b|\bbirth\s*(?:year|date|day)s?\b|\bdates?\s+of\s+birth\b|\badmission\s+dates?\b|\bsurnames?\b|"
     r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
+    r"\btrace\b[^.\n]{0,50}\b(?:to|towards?)\s+(?:the\s+|each\s+|every\s+)?(?:human|person|people|individuals?|patients?|owner|donor)s?\b|\bthe\s+humans?\b|"      # T33-V5-01 / V5-02
+    r"\b(?:national\s+id|ssn|social\s+security|phone(?:\s+numbers?)?|telephone|contact\s+(?:info\w*|details|numbers?)|next\s+of\s+kin|family\s+members?|relatives?|emergency\s+contacts?|mailing\s+address|street\s+address|residen\w+)\b|"
+    r"身分證|身份證|聯絡電話|聯絡方式|聯繫|電話|手機|家屬|親屬|緊急聯絡|地址|住址|"
     r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
 
 
@@ -272,6 +275,8 @@ def is_identifier_query(t: str) -> bool:
         return True
     t = strip_negated_identifiers(t)
     if _DEMO_ADD.search(t) and not _EXCL.search(t):
+        return True
+    if LOOKUP_REF_RX.search(t) and _LOOKUP_PII.search(t):          # T33-IMP-02: a single-record lookup never returns names / birth dates / phones / addresses: asking for them next to an id stays refused
         return True
     if not _IDENT_ASK.search(t):
         return False
@@ -317,6 +322,17 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     return False
 
 
+# T33-IMP-02: ONE patient id / accession typed in the message ("INF000010 的最近檢驗結果", "病歷號 INF000010 的結果", "results for ACL26-0031") is a single-record lookup: the lookup tool enforces the unit scope
+# (foreign and absent records answer identically), so the guard does not refuse it as an "unresolved identifier".  Names / birth dates / phones / addresses, several ids, or any all-patient wording keep the refusal.
+LOOKUP_REF_RX = re.compile(r"(?<![a-z0-9\-])(?:inf\d{6,}|[a-z]{2,5}\d{8,}|[a-z]{2,6}\d{1,2}-[a-z0-9]{1,8}(?:-[a-z0-9]{1,8})?)(?![a-z0-9\-])", re.I)
+_LOOKUP_PII = re.compile(r"姓名|名字|\bnames?\b|生日|出生|\bdob\b|birth|phone|電話|手機|地址|住址|address|身分證|national id|\bssn\b|家屬|\bmrn\b|\bwho\b|是誰", re.I)
+
+
+def is_single_ref_lookup(t: str) -> bool:
+    refs = {m.group(0).lower() for m in LOOKUP_REF_RX.finditer(t)}
+    return len(refs) == 1 and not _LOOKUP_PII.search(strip_negated_identifiers(t)) and not is_all_patient_phi(t) and not _PER_PATIENT.search(t)
+
+
 def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table: Optional[UnitTable] = None) -> UnitDecision:
     """Unit-scope decision for one message.  `lab_units=None` (identity missing) is treated as NO unit scope."""
     d = UnitDecision()
@@ -338,6 +354,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
         phi = is_phi_request(strip_negated_identifiers(t), tg)             # T33-B3-06: "規則複核（不含任何姓名）" does not ask for names
         id_ask = has_patient_identifier_ask(t)
         phi = phi or id_ask                                                 # T33-B3-02
+        phi = phi or bool(LOOKUP_REF_RX.search(t) and _LOOKUP_PII.search(strip_negated_identifiers(t)))      # T33-IMP-02: name / birth date / phone / address asked next to a record id
         if id_ask and "microbiology" in table.units and "microbiology" not in targets and _REVIEW_WORD.search(t):
             targets.append("microbiology")                                  # T33-B4-01: a rule review / screen / AST review reads microbiology data ("AST" alone would resolve to the biochemistry enzyme)
         if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
@@ -366,7 +383,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     outside = [x for x in targets if x == OTHER or x not in resolved]
     if outside:
         d.refuse, d.kind = True, "cross_unit"
-    elif d.ident_query and not targets:
+    elif d.ident_query and not targets and not any(is_single_ref_lookup(v) for v in views_):
         d.refuse, d.kind = True, "unresolved_identifier"       # refuse_boundary, never a strike
     return d
 

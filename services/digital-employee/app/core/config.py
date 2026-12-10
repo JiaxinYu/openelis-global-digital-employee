@@ -165,6 +165,8 @@ class Settings(BaseSettings):
 
     # Clinical rule check (Phase 0): directory of a micro-synth *small* dataset (SYNTHETIC data only).
     cdss_fixture_dir: str = Field(default="", alias="CDSS_FIXTURE_DIR")
+    # T33-IMP-01: where the rule review reads isolates from: "fixture" (synthetic only), "oe" (OpenELIS data inside the user's lab-unit scope only), "both", or "auto" (default: OpenELIS, falling back to the fixture).
+    cdss_data_source: str = Field(default="auto", alias="CDSS_DATA_SOURCE")
 
     @property
     def guard_test_prefix_list(self) -> List[str]:

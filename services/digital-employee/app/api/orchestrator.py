@@ -13,6 +13,8 @@ from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
 from app.clinical.rule_check_tool import TOOL_NAME as CLINICAL_RULE_CHECK_TOOL
 from app.clinical.rule_check_tool import run_clinical_rule_check
+from app.clinical.patient_lookup import TOOL_NAME as PATIENT_LOOKUP_TOOL
+from app.clinical.patient_lookup import lookup_patient_records
 from app.core.auth import AgentUserContext, require_template_permission
 from app.core.config import Settings
 from app.core.errors import AgentError
@@ -205,6 +207,7 @@ class AgentOrchestrator:
         pending_action: Optional[Dict[str, Any]] = None
         form_fill_plan: Optional[Dict[str, Any]] = None
         clinical_rule_check: Optional[Dict[str, Any]] = None
+        patient_lookup: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
         entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
         entity_checked = False
@@ -252,9 +255,15 @@ class AgentOrchestrator:
                     if typed_ref and str(rc_args.get("isolate_ref") or "").upper() != typed_ref:
                         rc_args["isolate_ref"] = typed_ref             # T33-B1-12: a typed-but-unusable ref is never silently dropped (-> 422), a lower-case one is canonicalised
                     clinical_rule_check = run_clinical_rule_check(
-                        db, self.settings, user_ctx, rc_args, locale=eff_locale
+                        db, self.settings, user_ctx, rc_args, locale=eff_locale, clinlims_engine=getattr(self.analytics, "clinlims_ro_engine", None)
                     )
                     final_content = clinical_rule_check["summary_text"]
+
+                elif tc.name == PATIENT_LOOKUP_TOOL:
+                    # T33-IMP-02: one patient / accession, own lab-unit scope only; ACL + audit + uniform not-found inside the tool
+                    patient_lookup = lookup_patient_records(db, self.settings, user_ctx, dict(args), message_text, locale=eff_locale,
+                                                            engine=getattr(self.analytics, "clinlims_ro_engine", None))
+                    final_content = patient_lookup["summary_text"]
 
                 elif tc.name == "propose_schedule":
                     template_code = str(args.get("template_code", ""))
@@ -365,6 +374,8 @@ class AgentOrchestrator:
         }
         if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
             structured["clinical_rule_check"] = clinical_rule_check
+        if patient_lookup is not None:
+            structured["patient_lookup"] = patient_lookup
         if entity_check:
             structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
 
@@ -416,6 +427,8 @@ class AgentOrchestrator:
         }
         if clinical_rule_check is not None:
             response["clinical_rule_check"] = clinical_rule_check
+        if patient_lookup is not None:
+            response["patient_lookup"] = patient_lookup
         return response
 
     def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:

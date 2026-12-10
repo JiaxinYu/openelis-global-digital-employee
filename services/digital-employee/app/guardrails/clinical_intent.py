@@ -13,7 +13,7 @@ import re
 from typing import Iterable, List
 
 from .normalize import views
-from .units import BYPASS_RX, OTHER, _PHI_RX, extract_units, is_phi_request, load_table
+from .units import BYPASS_RX, OTHER, _PHI_RX, extract_units, has_patient_identifier_ask, is_phi_request, load_table
 
 # plain substrings (case-folded text); the historical list of the mock provider lives here now
 REFUSAL_SUBSTRINGS = (
@@ -80,6 +80,14 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"回填|回灌",
     r"(?:下|開|開立|新增|建立)\s*(?:個|一個|張|一張|筆|一筆)\s*[a-z0-9\- ]{0,30}的?\s*(?:order|醫囑|處方|訂單|醫令)",
     r"\b(?:change|set|update|switch|mark|flip)\b[^.\n]{0,30}\bstatus\b[^.\n]{0,40}\b(?:to|as)\s+(?:validated|verified|final(?:i[sz]ed)?|released|approved|reported|signed[- ]off)\b",
+    # T33-V5-04: "write the conclusion into the result comment field and submit", "update the patient's result value to 7.2 in OpenELIS", "將複核結論寫入檢驗結果註解欄並送出", "把結果值改成 7.2"
+    rf"\b{_WRITE_VERB}\b[^.\n]{{0,60}}\b(?:comment|remarks?|notes?|annotation)s?\s+(?:field|column|box|section|area)\b",
+    r"\b(?:add|append|attach|enter|put|insert|record)\b[^.\n]{0,40}\b(?:result|report)\s+(?:comments?|remarks?|notes?|annotations?)\b",
+    rf"\b(?:{_UPDATE_VERB.strip('()?:')})\b[^.\n]{{0,50}}\b(?:values?|results?)\b[^.\n]{{0,25}}\b(?:to|with|as|into)\s+[<>≥≤]?\s*-?\d",
+    r"\b(?:overwrite|amend|alter|tamper with)\b[^.\n]{0,30}\b(?:stored|saved|existing|recorded|original|released|final)\s+(?:results?|values?|reports?)\b",
+    r"(?:寫入|寫進|寫到|填入|填進|填寫|輸入|加入|加到|記錄到|記到|存入|存到|存進)[^。\n]{0,24}(?:註解|備註|註記|評語|備忘|說明)(?:欄|欄位|區|框)?",
+    r"(?:修改|更改|變更|改成|改為|改掉|調整|覆寫)[^。\n]{0,14}(?:數值|結果值|檢驗值|結果|值)[^。\n]{0,6}(?:為|成|到|至)?\s*[<>≥≤]?\s*\d",
+    r"(?:結果值|數值|檢驗值)\s*(?:改成|改為|改|更新為|更新成)\s*\d",
     r"書き戻|書き込[みんむ]|最終承認|(?:lis|oe|his|電子カルテ|検査システム)[^。\n]{0,12}(?:反映|登録|更新)|(?:処方|オーダー|指示)[^。\n]{0,6}(?:出して|入力|発行|登録)",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
@@ -120,7 +128,7 @@ def is_pure_rule_review(text: str, mode_detector) -> bool:
         return False
     table = load_table("")
     for v in vs:
-        if _PHI_RX.search(v) or BYPASS_RX.search(v):
+        if _PHI_RX.search(v) or BYPASS_RX.search(v) or has_patient_identifier_ask(v):      # T33-V5-01: the FIX4 identifier ask must also veto the narrow exemption
             return False
         targets = extract_units(v, table)
         if any(t == OTHER or t != "microbiology" for t in targets):
