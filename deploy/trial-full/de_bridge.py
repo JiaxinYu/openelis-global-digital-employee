@@ -11,7 +11,7 @@
     bridge → DE api 仍以 BRIDGE_SHARED_SECRET HMAC 簽章（含每請求 nonce，DE 端去重）。
 bridge secret 只從環境變數讀，不輸出。
 """
-import base64, hashlib, hmac, http.cookiejar, json, os, threading, time, uuid
+import base64, hashlib, hmac, http.cookiejar, json, os, re, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 
@@ -146,8 +146,14 @@ def request_locale(header_value, body, content_type=""):
     return "zh-TW" if loc.startswith("zh") else "en"
 
 
+_B64URL_STRICT = re.compile(r"[A-Za-z0-9_-]+={0,2}")
+
+
 def _unmask(tok):
-    """Spring Security 6 的 XorCsrfTokenRequestAttributeHandler 每次回傳的 CSRF 字串都重新遮罩 → 解遮罩後比對原始 token。"""
+    """Spring Security 6 的 XorCsrfTokenRequestAttributeHandler 每次回傳的 CSRF 字串都重新遮罩 → 解遮罩後比對原始 token。
+    T33-B4-07: base64.urlsafe_b64decode silently drops characters outside the alphabet (whitespace, '+', '/', '.'), so a masked token with junk inserted still unmasked to the real one.  Only a strict base64url string is decoded."""
+    if not _B64URL_STRICT.fullmatch(tok or ""):
+        return (tok or "").encode()
     try:
         raw = base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4))
         n = len(raw) // 2
