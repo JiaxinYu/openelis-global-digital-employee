@@ -26,6 +26,13 @@ class T(unittest.TestCase):
         self.assertIsNotNone(hit("GET", "displayList/ANALYZER_LIST"))
         self.assertIsNone(hit("GET", "MENU"))                               # case-sensitive
 
+    def test_logbook_results_role_t33mu04(self):
+        # Reports-only role must be refused by the gateway (403 role_required), not passed on to OE's native 401
+        r = next(r for r in app.REST_RULES if r.match("GET", "LogbookResults"))
+        self.assertEqual(r.roles, {"Results"})
+        self.assertTrue(r.match("POST", "LogbookResults"))
+        self.assertEqual(next(r for r in app.REST_RULES if r.match("GET", "accession-results")).roles, {"Results", "Validation", "Reports"})   # unchanged
+
     def test_reports(self):
         self.assertIn("patientCILNSP_vreduit", app.REPORTS); self.assertNotIn("statisticsReport", app.REPORTS)
 
