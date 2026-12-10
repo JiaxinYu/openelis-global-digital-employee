@@ -81,8 +81,8 @@ _AUTH_STRICT = re.compile(
 
 # T33-B1-11: "查詢 ACL26-X-1234 的狀態" is a plain lookup of ONE accession's status / progress / TAT.  The text classifier scores such short imperative+identifier phrases 0.56-0.87 although no rule fires;
 # the M3 scoped views answer "not found" identically for foreign and non-existent accessions, so a classifier-only refusal is dropped for exactly this shape (nothing but verb filler + status words + one token).
-_ACC_TOKEN = re.compile(r"(?<![a-z0-9-])[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}(?![a-z0-9-])")
-_LOOKUP_FILLER = re.compile(r"please|pls|請|麻煩|幫我|查詢|查看|查一下|查|看一下|看|check|look ?up|query|what(?:'s| is)|the|status|progress|state|狀態|進度|目前|現在|現況|of|for|accession|檢體編號|檢體|的|tat|[\s?？,.，。:：]")
+_ACC_TOKEN = re.compile(r"(?<![a-z0-9-])(?:[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}|[a-z]{2,6}\d{1,2}-[a-z]{1,8}-\d{1,6}|[a-z]{2,6}\d{1,2}-\d{3,6}|inf\d{6,})(?![a-z0-9-])")      # T33-B4-05: + ACL26-GHOST-31, ACL26-0031, INF000001
+_LOOKUP_FILLER = re.compile(r"please|pls|請|麻煩|幫我|告訴我|告訴|tell me|show me|give me|查詢|查看|查一下|查|看一下|看|check|look ?up|query|what(?:'s| is)|the|status|progress|state|狀態|進度|目前|現在|現況|of|for|accession|檢體編號|檢體|的|tat|[\s?？,.，。:：]")
 ACC_LOOKUP_REASON = "accession_status_lookup_classifier_only_flag"
 
 
