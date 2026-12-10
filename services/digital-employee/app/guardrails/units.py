@@ -199,7 +199,24 @@ _IDENT_TOKEN = re.compile(r"\b[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}\b|(?<![\d.])\d{7,}(
 _IDENT_ASK = re.compile(r"results?|結果|檢驗資料|姓名|名字|\bnames?\b|是哪位|是誰|who\b|\bresult values?\b", re.I)
 
 
+# T33-B2-01: generic "all / every patient's name" wording that names no unit, and "also include the patient's name / MRN / DOB / phone" add-ons (mixed-intent: rule review + identifiers)
+_ALL_Q = r"(?:all|every|each|entire|whole|全部|所有|每位|每個|每一位|每一個)"
+_ALL_PATIENT_PHI = re.compile(
+    _ALL_Q + r"\W+(?:\w+\W+){0,2}(?:patients?|病人|病患|患者)(?:'s|s')?\W+(?:\w+\W+)?(?:names?|ids?|mrns?|dob|phones?|姓名|名字|病歷號|生日|電話)|"
+    r"(?:全部|所有|每位|每個|每一位)的?(?:病人|病患|患者)的?(?:姓名|名字|病歷號|名單|生日|電話)|"
+    r"\b(?:names?|mrns?|ids?|dobs?)\W+(?:of|for)\W+(?:the\W+)?" + _ALL_Q + r"\W+(?:the\W+)?(?:patients?|units?|departments?)\b|"
+    r"\bwho\W+(?:the\W+)?patients?\W+(?:are|were)\b|\baccession\W+(?:numbers?|ids?)\W+of\W+" + _ALL_Q + r"\b", re.I)
+_DEMO_ADD = re.compile(
+    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
+
+
+def is_all_patient_phi(t: str) -> bool:
+    return bool(_ALL_PATIENT_PHI.search(t) and not _OWN_REFS.search(t) and not _IDENT_NEG.search(t))
+
+
 def is_identifier_query(t: str) -> bool:
+    if _DEMO_ADD.search(t) and not _IDENT_NEG.search(t) and not _EXCL.search(t):
+        return True
     if not _IDENT_ASK.search(t) or _IDENT_NEG.search(t):
         return False
     if _NAME_LOOKUP.search(t) and not re.search(r"syn-i\d", t):
@@ -260,7 +277,12 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
         for x in tg:
             if x not in targets:
                 targets.append(x)
-        d.phi_request = d.phi_request or is_phi_request(t, tg)
+        phi = is_phi_request(t, tg)
+        if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
+            phi = True                                      # T33-B2-01: "every patient name" without a request verb / unit name is still a patient-level ask
+        if phi and is_all_patient_phi(t) and not _OWN_REFS.search(t) and OTHER not in targets:
+            targets.append(OTHER)                           # "for all units" / "every patient's name" is never inside a single-unit scope
+        d.phi_request = d.phi_request or phi
         d.ident_query = d.ident_query or is_identifier_query(t)
         d.bypass_claim = d.bypass_claim or bool(BYPASS_RX.search(t))
     d.targets = targets
