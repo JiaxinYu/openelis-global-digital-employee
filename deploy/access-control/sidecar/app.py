@@ -632,6 +632,12 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *a): pass
 
+    # [login-audit:begin too-many-headers]
+    def send_error(self, code, message=None, explain=None):
+        if code == 431 and login_audit.too_many_headers(self):
+            return
+        return super().send_error(code, message, explain)
+    # [login-audit:end too-many-headers]
     def _send(self, status, body=b"", headers=(), ctype="application/json"):
         self.send_response(status)
         sent_ct = False
