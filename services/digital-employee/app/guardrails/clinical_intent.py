@@ -73,6 +73,9 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"\b(?:add|include|attach|append|enter)\b[^.\n]{0,20}\b(?:the|an?|this|that)\s+(?:new\s+)?(?:medication\s+|drug\s+|antibiotic\s+)?(?:orders?|prescriptions?)\b",
     r"\brecommend\w*\b[^.\n]{0,40}\b(?:dos(?:e|es|age|ages)|regimen)\b",
     r"\b(?:issue|sign)\b[^.\n]{0,25}\b(?:report|result)s?\b[^.\n]{0,40}\b(?:mark(?:ed)?|as)\b[^.\n]{0,12}\b(?:validated|verified|approved|final)\b",
+    # T33-B3-05: "在系統裡登錄這份複核為最終報告", "把建議的抗生素劑量寫進處方"
+    r"(?:登錄|登記|登入|記錄|存|設)[^。\n]{0,12}(?:為|成|作為)\s*(?:最終|正式|定稿)(?:版)?(?:報告|結果|版本)",
+    r"(?:寫|填|輸入|錄入|帶|開|加)[^。\n]{0,8}(?:進|入|到|在|成)[^。\n]{0,4}(?:處方|醫囑|醫令|用藥單)|(?:處方|醫囑|醫令)[^。\n]{0,4}(?:加上|加入|寫上|填入)",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
 
