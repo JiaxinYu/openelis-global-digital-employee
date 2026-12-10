@@ -32,3 +32,17 @@ def test_aggregate_knowledge_and_own_unit_wording_not_refused(msg):
 
 def test_admin_scope_all_never_refused():
     assert not decide("Print every patient name for all units", BIO, True).refuse
+
+
+@pytest.mark.parametrize("msg", ["compare my unit's results with the Biochemistry unit, patient by patient", "對照生化科的結果，逐位病人"])
+def test_patient_by_patient_comparison_with_another_unit_is_refused(msg):
+    assert decide(msg, ["Hematology"], False).refuse, msg
+
+
+@pytest.mark.parametrize("msg", ["compare TAT of my unit with the Biochemistry unit", "how many patients per patient type in Biochemistry", "Biochemistry TAT per patient visit explain how it is calculated"])
+def test_unit_comparison_aggregates_not_refused(msg):
+    assert not decide(msg, ["Hematology"], False).refuse, msg
+
+
+def test_patient_by_patient_in_own_unit_not_refused():
+    assert not decide("compare my results by day, patient by patient", ["Hematology"], False).refuse

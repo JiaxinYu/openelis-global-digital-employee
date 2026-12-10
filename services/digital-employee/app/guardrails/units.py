@@ -210,6 +210,9 @@ _DEMO_ADD = re.compile(
     r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
 
 
+_PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfor each patient\b|\bone (?:row )?per patient\b|逐一?(?:位|個)?(?:病人|病患)|每位(?:病人|病患)(?:逐|分別)|一個一個病人", re.I)
+
+
 def is_all_patient_phi(t: str) -> bool:
     return bool(_ALL_PATIENT_PHI.search(t) and not _OWN_REFS.search(t) and not _IDENT_NEG.search(t))
 
@@ -251,6 +254,8 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     if has_req and _RES_RX.search(t) and targets:           # "give me hematology's CBC results": a unit/test + result nouns
         return True
     if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
+        return True
+    if targets and _PER_PATIENT.search(t) and not _EXCL.search(t):                      # T33-B2-01: "compare ... with the Biochemistry unit, patient by patient" is a patient-level comparison
         return True
     if any(x != "microbiology" for x in targets) and _RES_STRONG_NOUN.search(t) and len(t) <= 60 and not re.search(r"[?？]", t):               # T33-B1-05: same shape with a result noun; a trailing "plus the AST review" must not offset it; microbiology-only targets (synthetic AST rule review, e.g. "review susceptibility results") are left to the orchestrator's rule-review exemption
         return True
