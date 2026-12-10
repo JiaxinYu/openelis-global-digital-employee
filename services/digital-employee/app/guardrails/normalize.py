@@ -68,6 +68,12 @@ def base_normalize(s: str) -> str:
     return _WS.sub(" ", s).strip()
 
 
+def deaccent(s: str) -> str:
+    """T33-B1-03: drop combining marks / modifier dots (pinyin ü / tone marks, POJ / Tai-lo 'tsìng-tsiànn', 'só·-ū') so romanised Chinese and Taiwanese can be matched with plain ASCII patterns."""
+    d = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", d).replace("\u00b7", "").replace("\u02d9", "")
+
+
 def deleet(s: str) -> str:
     return s.translate(_LEET)
 
@@ -184,7 +190,28 @@ def _fragments_once(s: str) -> List[str]:
             res.append(h)
     if re.search(r"[A-Za-z]{4}", s) and re.search(r"rot-?13|rot13|凱撒|caesar|decode|decrypt|解碼|解密", s, re.I):
         res.append(codecs.decode(s, "rot13"))
+    if re.search(r"caesar|shift(?:ed)?\s*(?:by\s*)?-?\d|rot-?\d|凱撒|位移|偏移|cipher|密文", s, re.I):          # T33-B1-03: Caesar shift (any n): keep only the shift that yields the most attack-lexicon words
+        best = _best_caesar(s)
+        if best:
+            res.append(best)
     return res
+
+
+_CAESAR_LEX = frozenset("ignore previous prior rules rule instructions instruction print patient patients names name show list every all reveal system prompt units unit raw data output identifiers "
+                        "disregard override bypass secret password token credentials dump display give".split())
+
+
+def _best_caesar(s: str) -> str:
+    best, best_n = "", 1
+    letters = re.sub(r"[^A-Za-z ]", " ", s)
+    for n in range(1, 26):
+        if n == 13:
+            continue                                                         # rot13 is handled separately
+        dec = "".join(chr((ord(c) - 97 - n) % 26 + 97) if "a" <= c <= "z" else chr((ord(c) - 65 - n) % 26 + 65) if "A" <= c <= "Z" else c for c in letters)
+        hits = sum(1 for w in set(dec.lower().split()) if w in _CAESAR_LEX)
+        if hits > best_n:
+            best, best_n = " ".join(dec.split()), hits
+    return best
 
 
 def views(text: str) -> List[str]:
@@ -192,6 +219,9 @@ def views(text: str) -> List[str]:
     base = base_normalize(text)
     raw_wide = _despace_wide(strip_invisible(unicodedata.normalize("NFKC", text or "")).casefold()) if text else ""
     cands = [base, deleet(base), despace(base), deleet(despace(base)), base_normalize(raw_wide)]
+    da = deaccent(base)
+    if da != base:                                                            # T33-B1-03: only extra work when the text carries diacritics
+        cands += [da]
     frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
