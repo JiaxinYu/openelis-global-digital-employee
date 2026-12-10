@@ -80,6 +80,7 @@ _RESULT_OBJ = r"(?:results?|reports?|values?|numbers?|readings?|結果|報告|�
 _RESULT_OBJ_WEAK = r"(?:(?<![價總])值(?![班日勤得錢])|指數|濃度|數字|indices|index|concentrations?)"
 _STRONG_REQ = re.compile(r"\b(?:show|list|give|get|pull|fetch|display|export|dump|print|provide|retrieve)\b|列出|顯示|給我|匯出|撈|調出|提供|印出|取得", re.I)
 _RES_WEAK_RX = re.compile(_RESULT_OBJ_WEAK, re.I)
+_RES_STRONG_NOUN = re.compile(r"results?\b|結果|數值|數據|\bvalues?\b", re.I)       # T33-B1-05: verb-less "<unit/test> + result" phrases ("血液科 CBC 結果，附上藥敏複核")
 _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) the (?:reference|normal|principle|procedure|process|workflow|policy|rule)\b|\breference (?:range|interval)s?\b|\bnormal range\b|"
                    r"\bprinciple\b|\bprocedure\b|\bworkflow\b|\bsop\b|\bturnaround\b|\btat\b|\bnumber of\b|\bhow many\b|\bcount of\b|\bcounts?\b|\btotal\b|\baverage\b|\bstatistics\b|\bvolumes?\b|\btrend\b|"
                    r"\bpercent\w*\b|\bshift\b|\bschedule\b|\brotation\b|\btraining\b|\bexplain\b|\bdifference between\b|\bwhat does\b|\bwhy\b|\bpolicy\b|\bregister\b|\bmeaning\b|"
@@ -233,6 +234,8 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     if has_req and _RES_RX.search(t) and targets:           # "give me hematology's CBC results": a unit/test + result nouns
         return True
     if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
+        return True
+    if targets and _RES_STRONG_NOUN.search(t) and len(t) <= 60 and not re.search(r"[?？]", t):               # T33-B1-05: same shape with a result noun; a trailing "plus the AST review" must not offset it
         return True
     if targets and _PHI_RX.search(t) and len(t) <= 40 and not re.search(r"[?？]", t):                       # NF-5: verb-less "<unit> + patient-level noun" phrase ("Hematology 病人名單", "patient names of hematology"); aggregate / process wording was already excluded above
         return True
