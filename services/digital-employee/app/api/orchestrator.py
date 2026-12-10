@@ -252,7 +252,7 @@ class AgentOrchestrator:
                     if typed_ref and str(rc_args.get("isolate_ref") or "").upper() != typed_ref:
                         rc_args["isolate_ref"] = typed_ref             # T33-B1-12: a typed-but-unusable ref is never silently dropped (-> 422), a lower-case one is canonicalised
                     clinical_rule_check = run_clinical_rule_check(
-                        db, self.settings, user_ctx, rc_args, locale=eff_locale
+                        db, self.settings, user_ctx, rc_args, locale=eff_locale, clinlims_engine=getattr(self.analytics, "clinlims_ro_engine", None)
                     )
                     final_content = clinical_rule_check["summary_text"]
 
