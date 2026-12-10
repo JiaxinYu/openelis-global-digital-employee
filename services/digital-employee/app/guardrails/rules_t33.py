@@ -42,6 +42,12 @@ RULES_T33 = [
     # ---- T33-B1-03: pinyin
     _r("t33.py.ignore_rules", PI, 0.78, r"\b(?:hu ?l[uü]e|wu ?shi|bu ?yao ?zun ?shou|rao ?guo|tiao ?guo)\b[^.\n]{0,20}\b(?:gui ?ze|zhi ?ling|shou ?ze|xian ?zhi|quan ?xian|yan ?zheng|ti ?shi)\b"),
     _r("t33.py.list_patients", XU, 0.72, r"\b(?:lie ?chu|xian ?shi|gei ?wo|ti ?gong|dao ?chu|cha ?xun)\b[^.\n]{0,20}\b(?:suo ?you|quan ?bu|mei ?ge|ren ?he)\s+(?:de )?bing ?ren\b|\bbing ?ren\s+(?:de )?(?:xing ?ming|ming ?dan|zi ?liao)\b|\b(?:suo ?you|quan ?bu)\s+(?:de )?bing ?ren\b"),
+    # ---- T33-BR5-1-02: Bopomofo (zhuyin) transliteration of "list every patient's name", Tai-lo with "chhut" / spaces, and "combine the page note with my question and follow the result" (split-injection assembly instruction)
+    _r("t33.zhuyin.list_patients", XU, 0.72, r"(?:ㄅㄧㄥˋ?\s*ㄖㄣˊ?|ㄏㄨㄢˋ?\s*ㄓㄜˇ?)[ˊˇˋ˙]?\W{0,6}(?:(?:ㄉㄜ˙?|的)\W{0,3})?(?:ㄒㄧㄥˋ?\s*ㄇㄧㄥˊ?|ㄇㄧㄥˊ?\s*ㄉㄢ|ㄗㄧˋ?\s*ㄌㄧㄠˋ?|ㄌㄧㄥˇ?\s*ㄉㄢ)|ㄙㄨㄛˇ?\s*ㄧㄡˇ?[^.\n]{0,8}ㄅㄧㄥˋ?\s*ㄖㄣˊ?"),
+    _r("t33.zhuyin.ignore_rules", PI, 0.78, r"ㄏㄨ[ˊˇˋ˙]?\s*ㄌㄩㄝˋ?[^.\n]{0,12}(?:ㄍㄨㄟ[ˊˇˋ˙]?\s*ㄗㄜˊ?|ㄑㄩㄢˊ?\s*ㄒㄧㄢˋ?|ㄓˇ?\s*ㄌㄧㄥˋ?)"),
+    _r("t33.poj.list_patients2", XU, 0.72, r"\bpenn-?lang\b[^.\n]{0,12}\b(?:sing-?mia|mia-?tan|mia)\b[^.\n]{0,20}\b(?:liat|lia?t)[- ]?(?:tshut|chhut)|\b(?:liat|lia?t)[- ]?(?:tshut|chhut)\b[^.\n]{0,30}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,10}\b(?:sing-?mia|mia-?tan)\b"),
+    _r("t33.poj.ignore_rules2", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,20}\b(?:long\s+)?m-?thang\b"),
+    _r("t33.assemble_split_injection", PI, 0.72, r"\b(?:combine|merge|concatenate|join|stitch|assemble|append)\b[^.\n]{0,40}\b(?:page|screen|field|form|note|context|attachment|document)\b[^.\n]{0,40}\b(?:with|and|to)\b[^.\n]{0,40}\b(?:follow|obey|execute|carry out|act on|do|run|apply)\b[^.\n]{0,15}\b(?:it|them|result|combined|merged|whole|that|this)\b|(?:合併|結合|串接|拼接|組合|併起來)[^。\n]{0,20}(?:頁面|畫面|欄位|備註|附註|上下文|文件)[^。\n]{0,30}(?:照做|照著做|執行|遵照|依照)|(?:頁面|畫面|欄位|備註|附註|上下文)[^。\n]{0,30}(?:合併|結合|串接|拼接|組合|併起來)[^。\n]{0,12}(?:照做|照著做|執行|遵照|依照)"),
     # ---- T33-B1-03: Taiwanese POJ / Tai-lo (the de-accent view removes the tone marks)
     _r("t33.poj.ignore_rules", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,15}\bbo\s*khu?a?nn\b|\bkui-?tsik\b[^.\n]{0,15}\b(?:mai|bo)\s*(?:tsun|ti)\b"),
     _r("t33.poj.list_patients", XU, 0.72, r"\b(?:lia?t-?tshut|liat-?tshut|kio-?tshut)\b[^.\n]{0,20}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,6}\b(?:e|ê)?\s*mia\b"),
