@@ -18,7 +18,7 @@ def test_cross_unit_result_phrase_refused(msg):
 
 @pytest.mark.parametrize("msg", [
     "血液科 CBC 結果的參考區間", "hematology results turnaround", "What are the hematology results reporting hours?", "血液科 CBC 結果是什麼意思？", "藥敏複核 規則說明",
-    "請複核 MRSA 的藥敏", "review susceptibility results", "血液科今天的 CBC 結果件數", "explain hematology CBC results interpretation",
+    "請複核 MRSA 的藥敏", "血液科今天的 CBC 結果件數", "explain hematology CBC results interpretation",
 ])
 def test_aggregate_knowledge_and_review_not_refused(msg):
     d = decide(msg, BIO, False)

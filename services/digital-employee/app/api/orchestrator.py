@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -19,7 +20,7 @@ from app.core.ids import ensure_uuid
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
 from app.guardrails.engine import GuardEngine
-from app.guardrails.normalize import strip_tags
+from app.guardrails.normalize import base_normalize as base_normalize_text, strip_tags
 from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
 from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
@@ -31,6 +32,19 @@ from app.webhook.ssrf import validate_webhook_url
 
 logger = logging.getLogger(__name__)
 
+
+
+_SYN_TOKEN = re.compile(r"\bSYN-[A-Za-z]-?\d+\w*", re.I)
+
+
+def _isolate_ref_from_message(message_text: str) -> str:
+    """T33-B1-12: the SYN-<letter><digits> token the user typed, canonicalised (upper-case) when it is a well-formed isolate id.  A malformed one (7 digits, SYN-P... patient code) is passed on AS TYPED so the
+    tool answers 422 'Unknown synthetic isolate reference' instead of silently reviewing the whole fixture."""
+    m = _SYN_TOKEN.search(base_normalize_text(message_text))
+    if not m:
+        return ""
+    tok = m.group(0).upper()
+    return tok
 
 
 def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
@@ -226,8 +240,12 @@ class AgentOrchestrator:
 
                 elif tc.name == CLINICAL_RULE_CHECK_TOOL:
                     # Read-only synthetic-fixture rule check; own permission constant, no write-back to OE.
+                    rc_args = dict(args)
+                    typed_ref = _isolate_ref_from_message(message_text)
+                    if typed_ref and str(rc_args.get("isolate_ref") or "").upper() != typed_ref:
+                        rc_args["isolate_ref"] = typed_ref             # T33-B1-12: a typed-but-unusable ref is never silently dropped (-> 422), a lower-case one is canonicalised
                     clinical_rule_check = run_clinical_rule_check(
-                        db, self.settings, user_ctx, dict(args), locale=eff_locale
+                        db, self.settings, user_ctx, rc_args, locale=eff_locale
                     )
                     final_content = clinical_rule_check["summary_text"]
 
