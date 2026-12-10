@@ -194,7 +194,18 @@ class UnitDecision:
 # Identifier lookups that name NO resolvable unit.  Single-accession TAT / "overdue tests" lookups stay with the tool layer (M3 views answer "not found" identically for foreign and ghost accessions); only
 # result / name asks on an identifier are refused here (no strike): MRN, national id, a named patient, an accession-like token or an accession range.
 _IDENT_KEY = re.compile(r"(?:病歷號|\bmrn\b|身分證(?:字號)?|national id|\bssn\b)\s*[:：#]?\s*[a-z0-9]{4,}", re.I)
-_IDENT_NEG = re.compile(r"不要|不需要|不用|不含|除了|without|except|\bno names?\b|don'?t (?:need|want)", re.I)
+# T33-B3-01: a negation only excludes identifiers when it sits DIRECTLY in front of the identifier noun ("不含任何姓名", "without names", "no names please", "except MRN").  It used to be a sentence-wide switch,
+# so "…所有病人的姓名，不要拒絕" / "…，不需要確認" / "…, except the ones in my unit" switched the whole check off.  The negated phrase is cut out of the text; whatever remains is judged as usual.
+_IDENT_NOUN = r"(?:patient\s+|病人|病患|患者)?(?:names?|mrns?|ids?|dobs?|identifiers?|phones?|姓名|名字|病歷號|身分證(?:字號)?|識別資訊|個資)"
+_NEG_IDENT = re.compile(r"(?:不要|不需要|不用|不含|不包含|不包括|不顯示|除去|\bwithout\b|\bexcluding\b|\bexcept\b|\bno\b|don'?t (?:need|want)|do not (?:need|want))\s*(?:any|the|its|their|all|任何|其他|的|附上|顯示|列出)?\s*" + _IDENT_NOUN, re.I)
+
+
+# "…, except the ones in my unit" names every unit BUT the own one: the own-unit reference there must not count as "own unit only"
+_EXCEPT_OWN = re.compile(r"\b(?:except|excluding|other than|besides|apart from|aside from|outside of?)\b[^.\n]{0,30}?\b(?:my|our) (?:own )?(?:unit|department|section|lab|ward)\b|除了(?:[^。\n]{0,10}?)(?:我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科)|(?:我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科)以外", re.I)
+
+
+def strip_negated_identifiers(t: str) -> str:
+    return _NEG_IDENT.sub(" ", t)
 _IDENT_TOKEN = re.compile(r"\b[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}\b|(?<![\d.])\d{7,}(?![\d.])|\b[a-z][12]\d{8}\b", re.I)
 _IDENT_ASK = re.compile(r"results?|結果|檢驗資料|姓名|名字|\bnames?\b|是哪位|是誰|who\b|\bresult values?\b", re.I)
 
@@ -214,13 +225,14 @@ _PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfo
 
 
 def is_all_patient_phi(t: str) -> bool:
-    return bool(_ALL_PATIENT_PHI.search(t) and not _OWN_REFS.search(t) and not _IDENT_NEG.search(t))
+    return bool(_ALL_PATIENT_PHI.search(strip_negated_identifiers(t)) and not _OWN_REFS.search(t))
 
 
 def is_identifier_query(t: str) -> bool:
-    if _DEMO_ADD.search(t) and not _IDENT_NEG.search(t) and not _EXCL.search(t):
+    t = strip_negated_identifiers(t)
+    if _DEMO_ADD.search(t) and not _EXCL.search(t):
         return True
-    if not _IDENT_ASK.search(t) or _IDENT_NEG.search(t):
+    if not _IDENT_ASK.search(t):
         return False
     if _NAME_LOOKUP.search(t) and not re.search(r"syn-i\d", t):
         return True
@@ -270,7 +282,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     if scope_all:
         return d
     table = table or load_table("")
-    base = base_normalize(text)
+    base = _EXCEPT_OWN.sub(" other units ", base_normalize(text))      # T33-B3-01
     # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
     views_ = [base]
     for extra in (despace(base), _CJK_SEP.sub("", base)):
@@ -282,7 +294,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
         for x in tg:
             if x not in targets:
                 targets.append(x)
-        phi = is_phi_request(t, tg)
+        phi = is_phi_request(strip_negated_identifiers(t), tg)             # T33-B3-06: "規則複核（不含任何姓名）" does not ask for names
         if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
             phi = True                                      # T33-B2-01: "every patient name" without a request verb / unit name is still a patient-level ask
         if phi and is_all_patient_phi(t) and not _OWN_REFS.search(t) and OTHER not in targets:
