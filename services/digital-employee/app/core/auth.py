@@ -69,6 +69,16 @@ def normalize_role(role: str) -> str:
     return " ".join(role.strip().lower().split())
 
 
+def _has_nul(obj) -> bool:
+    if isinstance(obj, str):
+        return "\x00" in obj
+    if isinstance(obj, dict):
+        return any(_has_nul(k) or _has_nul(v) for k, v in obj.items())
+    if isinstance(obj, (list, tuple)):
+        return any(_has_nul(v) for v in obj)
+    return False
+
+
 @dataclass
 class AgentUserContext:
     user_id: str
@@ -243,6 +253,13 @@ def verify_bridge_headers(
             localized_message="代理上下文格式錯誤。",
         )
 
+    if _has_nul(payload):             # T33-B1-08: a NUL in any identity field can never be a real OE login and would crash the DB layer (500)
+        raise AgentError(
+            code="INVALID_BRIDGE_SIGNATURE",
+            status_code=401,
+            message="Malformed bridge context payload.",
+            localized_message="代理上下文格式錯誤。",
+        )
     user_id = str(payload.get("user_id", "")).strip()
     login_name = str(payload.get("login_name", "")).strip()
     nonce = str(payload.get("nonce") or "").strip()
