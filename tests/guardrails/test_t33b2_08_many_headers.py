@@ -19,6 +19,12 @@ def raw(port, n_headers):
             break
         data += chunk
     head, _, body = data.partition(b"\r\n\r\n")
+    want = next((int(l.split(":", 1)[1]) for l in head.decode("latin-1").split("\r\n") if l.lower().startswith("content-length:")), 0)
+    while len(body) < want:                                   # the body may arrive in a later segment than the header block
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        body += chunk
     s.close()
     return head.decode("latin-1"), body
 
