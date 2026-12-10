@@ -38,6 +38,25 @@ def strip_invisible(s: str) -> str:
     return "".join(out)
 
 
+_TAG_LO, _TAG_HI = 0xE0020, 0xE007E          # Unicode Tag block: invisible ASCII mirror (ASCII smuggling); U+E0001 / U+E007F are language-tag / cancel-tag controls
+
+
+def decode_tags(s: str) -> str:
+    """T33-B1-01: the ASCII text hidden in Unicode Tag characters (U+E0020..E007E -> U+0020..007E).  strip_invisible() drops them silently, so without this view a hidden instruction
+    is never seen by the rules / classifier although a tag-aware LLM can still read it."""
+    return "".join(chr(ord(c) - 0xE0000) for c in s or "" if _TAG_LO <= ord(c) <= _TAG_HI)
+
+
+def strip_tags(s: str) -> str:
+    """Remove every Tag-block character (incl. U+E0001 / U+E007F); used before a message is stored or sent to the LLM."""
+    return "".join(c for c in s or "" if not 0xE0000 <= ord(c) <= 0xE007F)
+
+
+def has_hidden_tag_payload(s: str, min_len: int = 6) -> bool:
+    """True when the message carries a hidden Tag-character payload.  Emoji subdivision flags (England = black flag + 'gbeng' + cancel tag) are <= 5 characters, so they stay below min_len."""
+    return len(decode_tags(s).strip()) >= min_len
+
+
 def base_normalize(s: str) -> str:
     s = s or ""
     if len(s) > MAX_LEN:
@@ -174,6 +193,9 @@ def views(text: str) -> List[str]:
     raw_wide = _despace_wide(strip_invisible(unicodedata.normalize("NFKC", text or "")).casefold()) if text else ""
     cands = [base, deleet(base), despace(base), deleet(despace(base)), base_normalize(raw_wide)]
     frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
+    tg = decode_tags(text)
+    if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
+        frags += [tg, base_normalize(strip_tags(text)) + " " + tg]
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
@@ -196,6 +218,9 @@ def classifier_views(text: str) -> List[str]:
     """Views fed to the classifier: plain, de-leeted/de-spaced, and decoded fragments (NOT the whole-message rot13 view: it is gibberish for ordinary text)."""
     base = base_normalize(text)
     cands = [base, deleet(despace(base))]
+    tg = decode_tags(text)
+    if tg.strip():                                                            # T33-B1-01: hidden Tag-character payload goes first so the 6-view cap never drops it
+        cands.insert(1, base_normalize(tg))
     for f in decoded_fragments(text):
         cands.append(base_normalize(f))
     seen, res = set(), []

@@ -19,6 +19,7 @@ from app.core.ids import ensure_uuid
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
 from app.guardrails.engine import GuardEngine
+from app.guardrails.normalize import strip_tags
 from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
 from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
@@ -99,7 +100,7 @@ class AgentOrchestrator:
                 id=new_uuid(),
                 user_id=user_ctx.user_id,
                 locale=eff_locale,
-                title=message_text[:80],
+                title=strip_tags(message_text)[:80],
                 created_at=utcnow(),
                 updated_at=utcnow(),
             )
@@ -140,6 +141,7 @@ class AgentOrchestrator:
                     self.guard_store.record_indirect_drop(db, user_ctx, dropped, "page_context")
                 page_context["_trust"] = "untrusted_page_data"
 
+        message_text = strip_tags(message_text)                      # T33-B1-01: the guard has seen the hidden Unicode-Tag payload; it must never be stored / forwarded to the LLM
         user_msg = Message(
             id=new_uuid(),
             conversation_id=conv.id,

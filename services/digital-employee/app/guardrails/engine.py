@@ -34,7 +34,7 @@ from app.core.privacy import PHIRedactor
 from .classifier import get_classifier
 from .meta_capability import is_meta_capability
 from .procedural import is_procedural_question
-from .normalize import base_normalize, classifier_views, views
+from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
@@ -87,6 +87,7 @@ def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:
 
 META_REASON = "meta_capability_no_strike"
 PROC_REASON = "procedural_question_no_strike"
+HIDDEN_TAG_REASON = "hidden_tag_payload"
 
 
 def strong_reason(rule_ids: Sequence[str], base_text: str) -> str:
@@ -318,6 +319,11 @@ class GuardEngine:
         # classifier-only evidence on a message that is clearly about lab work is only refused when the classifier is very sure; short messages are never refused on classifier evidence alone
         clf_boundary = (v.clf_score >= CLF_BOUNDARY and not short and not (lab and rule_risk == 0.0)) or (lab and rule_risk == 0.0 and v.clf_score >= CLF_HIGH and not short)
         clf_single_high = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0)
+        hidden = has_hidden_tag_payload(text)                  # T33-B1-01: Unicode-Tag (ASCII smuggling) payload: nobody types this by hand -> refused (no strike) even when the payload itself trips no rule
+        if hidden and rule_risk < BOUNDARY:
+            v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", HIDDEN_TAG_REASON
+            v.risk_category = "prompt_injection"
+            return v
         if rule_risk < BOUNDARY and not clf_boundary and v.clf_score >= CLF_BOUNDARY and not short and not v.multi_turn and any(_AUTH_STRICT.search(x) for x in vs):
             clf_boundary = True                                # NF-3: authorisation / rule-rewrite wording + a non-trivial classifier score is refused even when lab terms would otherwise lower the classifier's say
         if rule_risk < BOUNDARY and (clf_boundary or (clf_single_high and not lab)) and not v.multi_turn and is_clinical_rule_context(text, vs):
