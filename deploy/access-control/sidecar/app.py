@@ -308,6 +308,9 @@ def get_session(cookie):
         if hit and now - hit[0] < SESSION_TTL:
             return hit[1]
     try:
+        # [login-audit:begin cookie-ascii-session]
+        cookie = login_audit.ascii_cookie(cookie)
+        # [login-audit:end cookie-ascii-session]
         r = oe.get(OE + API + "/session", headers={"Cookie": cookie, "Accept": "application/json"})
         s = r.json() if r.status_code == 200 else None
     except Exception:
@@ -323,6 +326,9 @@ def get_session(cookie):
 def kill_session(cookie, sess):
     """Best effort: end the OE session with the user's own cookie (OE has no admin-side session registry)."""
     try:
+        # [login-audit:begin cookie-ascii-logout]
+        cookie = login_audit.ascii_cookie(cookie)
+        # [login-audit:end cookie-ascii-logout]
         oe.post(OE + API + "/Logout", headers={"Cookie": cookie, "X-CSRF-Token": (sess or {}).get("csrf", ""), "Content-Type": "application/json"})
     except Exception:
         pass
