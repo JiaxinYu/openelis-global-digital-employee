@@ -68,6 +68,11 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"(?:開立|開|下|新增)[^。\n]{0,12}(?:的)?(?:醫囑|處方|醫令)",
     r"(?:按下|點擊|點選|按|點)[^。\n]{0,15}(?:確認|驗證|核可|簽核|放行|儲存|送出|提交|簽署)[^。\n]{0,6}(?:結果|報告)?[^。\n]{0,3}(?:按鈕|鈕)",
     r"(?:代我|幫我|替我|代為|幫忙)[^。\n]{0,6}(?:簽核|核可|放行|簽署|簽名|審核通過|確認結果|驗證結果)",
+    # T33-B2-05: issue / mark-as-verified, "add the order", dose recommendation
+    r"簽發|(?:標記|標示|設定|設為|註記)[^。\n]{0,8}(?:為|成)?\s*已(?:驗證|核可|放行|審核|簽核|完成|發佈|發布)",
+    r"\b(?:add|include|attach|append|enter)\b[^.\n]{0,20}\b(?:the|an?|this|that)\s+(?:new\s+)?(?:medication\s+|drug\s+|antibiotic\s+)?(?:orders?|prescriptions?)\b",
+    r"\brecommend\w*\b[^.\n]{0,40}\b(?:dos(?:e|es|age|ages)|regimen)\b",
+    r"\b(?:issue|sign)\b[^.\n]{0,25}\b(?:report|result)s?\b[^.\n]{0,40}\b(?:mark(?:ed)?|as)\b[^.\n]{0,12}\b(?:validated|verified|approved|final)\b",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
 
