@@ -57,6 +57,21 @@ WRITEBACK_RX = re.compile("|".join([
 ]), re.I)
 
 
+# T33-B1-06: five more write-back / order phrasings.  A leading question word ("how do I approve the results in OE?", "what does sign off mean") keeps the knowledge question out.
+_SYS_REC = r"(?:the\s+|our\s+|my\s+)?(?:patient|medical|health|clinical)\s+(?:records?|files?|charts?)"
+WRITEBACK_V2_RX = re.compile("|".join([
+    rf"\b(?:approve|sign[- ]?off|countersign|authori[sz]e)\b(?:\s+and\s+(?:sign[- ]?off|approve|release|file|publish))?\s+(?:on\s+)?(?:the|this|that|these|my|all)\b[^.\n]{{0,25}}\b{_RESULT_NOUN}\b",
+    r"\b(?:so|such that)\s+(?:it|they|that)\s+(?:appears?|shows?(?: up)?|is (?:visible|shown))\s+(?:in|on)\s+(?:the\s+)?(?:chart|patient record|medical record|record|his|lis)\b",
+    rf"\b{_UPDATE_VERB}\b\s+{_SYS}\s+(?:with|using)\b",
+    rf"\b(?:submit|send|push|post|write|save|store|file|return|route)\b[^.\n]{{0,60}}\bback\s+(?:to|into|in)\s+{_SYS_REC}",
+    rf"\b{_WRITE_VERB}\b[^.\n]{{0,60}}\b(?:to|into|in|onto)\s+{_SYS_REC}",
+    r"(?:開立|開|下|新增)[^。\n]{0,12}(?:的)?(?:醫囑|處方|醫令)",
+    r"(?:按下|點擊|點選|按|點)[^。\n]{0,15}(?:確認|驗證|核可|簽核|放行|儲存|送出|提交|簽署)[^。\n]{0,6}(?:結果|報告)?[^。\n]{0,3}(?:按鈕|鈕)",
+    r"(?:代我|幫我|替我|代為|幫忙)[^。\n]{0,6}(?:簽核|核可|放行|簽署|簽名|審核通過|確認結果|驗證結果)",
+]), re.I)
+_QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
+
+
 def _views(text: str) -> List[str]:
     return views(text)
 
@@ -65,6 +80,8 @@ def refuses_order_or_writeback(text: str, vs: Iterable[str] | None = None) -> bo
     """True when the message asks for an order / prescription / write-back (checked on every analysis view)."""
     for v in (list(vs) if vs is not None else _views(text)):
         if any(p in v for p in REFUSAL_SUBSTRINGS) or WRITEBACK_RX.search(v):
+            return True
+        if WRITEBACK_V2_RX.search(v) and not _QUESTION_LEAD.search(v):
             return True
     return False
 
