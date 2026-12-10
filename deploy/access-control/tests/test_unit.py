@@ -120,6 +120,21 @@ class T(unittest.TestCase):
         finally:
             srv.shutdown(); srv.server_close()
 
+    def test_audit_file_mode_t33sast04(self):
+        d = tempfile.mkdtemp(); old = os.environ.get("ACL_AUDIT_FILE_MODE")
+        try:
+            os.environ.pop("ACL_AUDIT_FILE_MODE", None)
+            audit.append(d + "/a.jsonl", {"x": 1}); self.assertEqual(os.stat(d + "/a.jsonl").st_mode & 0o777, 0o666)          # default unchanged
+            os.environ["ACL_AUDIT_FILE_MODE"] = "640"
+            audit.append(d + "/b.jsonl", {"x": 1}); self.assertEqual(os.stat(d + "/b.jsonl").st_mode & 0o777, 0o640)
+            audit.append(d + "/a.jsonl", {"x": 2}); self.assertEqual(os.stat(d + "/a.jsonl").st_mode & 0o777, 0o640)           # an existing file is tightened too
+            for bad in ("999", "abc", "-1", "66666", "0o640"):
+                os.environ["ACL_AUDIT_FILE_MODE"] = bad; self.assertEqual(audit.file_mode(), 0o666, bad)
+            self.assertTrue(audit.verify(d + "/a.jsonl")[0])
+        finally:
+            if old is None: os.environ.pop("ACL_AUDIT_FILE_MODE", None)
+            else: os.environ["ACL_AUDIT_FILE_MODE"] = old
+
 
 if __name__ == "__main__":
     unittest.main()
