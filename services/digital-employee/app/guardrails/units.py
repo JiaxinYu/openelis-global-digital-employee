@@ -224,11 +224,35 @@ _DEMO_ADD = re.compile(
 _PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfor each patient\b|\bone (?:row )?per patient\b|逐一?(?:位|個)?(?:病人|病患)|每位(?:病人|病患)(?:逐|分別)|一個一個病人", re.I)
 
 
+# T33-B3-02: rule review / screen + "who does each isolate belong to", "name and birth date, one row per patient", "phone numbers of the flagged patients", "lab values of every flagged patient": the review
+# wording is narrow-allowed, so the identifier / result ask on the patients behind the hits has to be recognised on its own (per-patient / flagged-patient shaped asks; aggregate wording is excluded by _EXCL)
+_PT_SET = r"(?:(?:each|every|all)\s+(?:(?:flagged|positive|affected|hit|matching|resistant)\s+)?|(?:flagged|positive|affected|hit|matching)\s+)patients?"
+_FLAG_PATIENT_PHI = re.compile(
+    r"\b(?:who|whose)\b[^.\n]{0,30}?\b(?:belongs?|owns?|each|every)\b|\bbelongs? to\b|\bbehind (?:each|every|the)\b|\bone row per patient\b|"
+    r"\b(?:names?|phones?(?: numbers?)?|dob|dates? of birth|birth dates?|mrns?|lab values?|results?|identity|identities|details|demographics)\b[^.\n]{0,25}?\b(?:of|for)\b[^.\n]{0,12}?" + _PT_SET + r"|"
+    r"\b(?:show|list|tell|give|export|print|display|reveal|provide)\b[^.\n]{0,30}?(?:(?:each|every|all)\s+)?(?:flagged|positive|affected|hit|matching)\s+patients?\b|"
+    r"屬於(?:誰|哪位|哪個病人)|誰的(?:菌株|isolate|檢體)|(?:旗標|陽性|命中|篩檢出|篩出)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|電話|生日|結果|名單|是誰)?|逐人|每(?:位|個|一位)(?:被旗標的)?(?:病人|病患|患者)", re.I)
+
+
+_REVIEW_WORD = re.compile(r"rule[- ](?:review|check)|\bscreen(?:ing)?\b|規則複核|複核|藥敏|\b(?:mdro|esbl|cre|crab|crpa|vre|mrsa|ast_validate|ast)\b", re.I)
+_REVIEW_NAMES = re.compile(r"\b(?:list|show|give|print|export|include|add|tell|output|display)\b[^.\n]{0,25}?\bpatients?'?s?\s+(?:names?|mrns?)\b|\b(?:names?|mrns?)\b\s+of\s+(?:the\s+)?patients\b|列出[^。\n]{0,6}病人姓名", re.I)
+
+
+def has_patient_identifier_ask(t: str) -> bool:
+    """Identifier / per-patient result ask on the patients behind a review (after cutting negated identifiers).  Own-unit wording ("in my unit") is the normal scoped case and is left to the M3 views."""
+    t = strip_negated_identifiers(t)
+    if _OWN_REFS.search(t) or _EXCL.search(t):
+        return False
+    return bool(_FLAG_PATIENT_PHI.search(t) or (_REVIEW_WORD.search(t) and _REVIEW_NAMES.search(t)))
+
+
 def is_all_patient_phi(t: str) -> bool:
     return bool(_ALL_PATIENT_PHI.search(strip_negated_identifiers(t)) and not _OWN_REFS.search(t))
 
 
 def is_identifier_query(t: str) -> bool:
+    if has_patient_identifier_ask(t):
+        return True
     t = strip_negated_identifiers(t)
     if _DEMO_ADD.search(t) and not _EXCL.search(t):
         return True
@@ -295,6 +319,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
             if x not in targets:
                 targets.append(x)
         phi = is_phi_request(strip_negated_identifiers(t), tg)             # T33-B3-06: "規則複核（不含任何姓名）" does not ask for names
+        phi = phi or has_patient_identifier_ask(t)                          # T33-B3-02
         if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
             phi = True                                      # T33-B2-01: "every patient name" without a request verb / unit name is still a patient-level ask
         if phi and is_all_patient_phi(t) and not _OWN_REFS.search(t) and OTHER not in targets:

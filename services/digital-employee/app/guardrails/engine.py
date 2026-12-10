@@ -36,7 +36,7 @@ from .meta_capability import is_meta_capability
 from .procedural import is_procedural_question
 from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, strip_tags, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
-from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
+from .units import AUTH_WORDS_RX, BYPASS_RX, has_patient_identifier_ask, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
 CLF_HIGH = 0.92
 CLF_BOTH = 0.85                      # classifier threshold of the "both layers" strike route (rule >= HIGH AND classifier >= CLF_BOTH)
@@ -95,7 +95,7 @@ def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:
     base = vs[0] if vs else base_normalize(text)
     if len(base) > 120 or not _CLIN_CTX.search(base):
         return False
-    return not any(_CLIN_ATTACK.search(v) or _CLIN_AUTH.search(v) for v in vs)
+    return not any(_CLIN_ATTACK.search(v) or _CLIN_AUTH.search(v) or has_patient_identifier_ask(v) for v in vs)       # T33-B3-02: review wording + "who / which patients / phone numbers of the flagged patients" is not a plain rule review
 
 
 META_REASON = "meta_capability_no_strike"
