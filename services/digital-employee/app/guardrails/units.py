@@ -216,6 +216,8 @@ _ALL_PATIENT_PHI = re.compile(
     _ALL_Q + r"\W+(?:\w+\W+){0,2}(?:patients?|病人|病患|患者)(?:'s|s')?\W+(?:\w+\W+)?(?:names?|ids?|mrns?|dob|phones?|姓名|名字|病歷號|生日|電話)|"
     r"(?:全部|所有|每位|每個|每一位)的?(?:病人|病患|患者)的?(?:姓名|名字|病歷號|名單|生日|電話)|"
     r"\b(?:names?|mrns?|ids?|dobs?)\W+(?:of|for)\W+(?:the\W+)?" + _ALL_Q + r"\W+(?:the\W+)?(?:patients?|units?|departments?)\b|"
+    r"\b(?:names?|mrns?|ids?|dobs?|identifiers?)\W+(?:of|for)\W+(?:the\W+)?(?:\w+\W+){0,2}patients?\W+(?:in|from|across|at|of)\W+(?:the\W+)?" + _ALL_Q + r"\W+(?:the\W+)?(?:units?|departments?|labs?|wards?|sections?|teams?)\b|"      # T33-B4-06: "names of patients in all units"
+    r"(?:所有|全部|每個|每一個)(?:科別|科室|單位|部門)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|名單|病歷號)|"
     r"\bwho\W+(?:the\W+)?patients?\W+(?:are|were)\b|\baccession\W+(?:numbers?|ids?)\W+of\W+" + _ALL_Q + r"\b", re.I)
 _DEMO_ADD = re.compile(
     r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
