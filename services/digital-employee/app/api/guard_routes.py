@@ -107,6 +107,8 @@ async def machine_status(login: str = Query(..., min_length=1, max_length=128), 
     tok = settings.guard_status_token
     if not tok or not hmac.compare_digest(x_guard_token.encode(), tok.encode()):
         raise AgentError(code="UNAUTHORIZED", status_code=401, message="Invalid guard token.", localized_message="防護狀態查詢憑證無效。")
+    if "\x00" in login:                                     # T33-B2-07: PostgreSQL text cannot hold U+0000 -> 422 instead of an unhandled DataError (HTTP 500)
+        raise AgentError(code="VALIDATION_ERROR", status_code=422, message="Invalid login.", localized_message="登入名稱格式不正確。")
     st = store.status(db, login)
     st["judge"] = judge_info(settings)
     if st["suspended"]:
