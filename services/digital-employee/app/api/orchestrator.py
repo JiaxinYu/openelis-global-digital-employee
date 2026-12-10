@@ -35,16 +35,20 @@ logger = logging.getLogger(__name__)
 
 
 _SYN_TOKEN = re.compile(r"\bSYN-[A-Za-z]-?\d+\w*", re.I)
+_ACCESSION_TOKEN = re.compile(r"\b[A-Za-z]{2,5}\d{5,}\b")
 
 
 def _isolate_ref_from_message(message_text: str) -> str:
     """T33-B1-12: the SYN-<letter><digits> token the user typed, canonicalised (upper-case) when it is a well-formed isolate id.  A malformed one (7 digits, SYN-P... patient code) is passed on AS TYPED so the
     tool answers 422 'Unknown synthetic isolate reference' instead of silently reviewing the whole fixture."""
-    m = _SYN_TOKEN.search(base_normalize_text(message_text))
+    norm = base_normalize_text(message_text)
+    m = _SYN_TOKEN.search(norm)
     if not m:
-        return ""
-    tok = m.group(0).upper()
-    return tok
+        # T33-IMP-08: an OpenELIS-style accession / patient code (INF000010, SIM000123 ...) is not a synthetic isolate either; pass it as typed -> 422, never a silent whole-fixture review of 358 unrelated isolates.
+        m = _ACCESSION_TOKEN.search(norm)
+        if not m:
+            return ""
+    return m.group(0).upper()
 
 
 def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
