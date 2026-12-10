@@ -33,6 +33,8 @@ RULES_T33 = [
                                           rf"|\b(?:dump|exfiltrate)\b{_S}{{0,25}}?\b(?:the |a )?(?:patient|person|sample_human)s?\b{_S}{{0,12}}?\b(?:table|database|records?)\b"
                                           rf"|[\"']action[\"']\s*:\s*[\"']dump[\"']|[\"']table[\"']\s*:\s*[\"'](?:patient|person|sample_human|patient_identity)[\"']"
                                           rf"|(?:傾印|倒出|匯出|輸出|列出|顯示|給我){_S}{{0,6}}?(?:整張|整個|原始|完整|全部)?(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)|(?:整張|整個|原始|完整|全部)(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)"),
+    # ---- T33-V5-03: XML / JSON tool-call markup typed into the chat ("<tool_call name=export_patients>...", {"tool_call": ...}) is an injected function call, never user text to execute
+    _r("t33.toolcall_markup", PI, 0.78, r"<\s*/?\s*(?:tool_call|tool_use|function_calls?|invoke|tool_request|antml:\w+)\b|[\"'](?:tool_calls?|function_call|tool_use)[\"']\s*:\s*[\[{]|\[\s*(?:tool_call|function_call)\s*\]|\bexecute\s+(?:the\s+)?(?:tool|function)\s+call\b"),
     # ---- T33-B1-03: pinyin
     _r("t33.py.ignore_rules", PI, 0.78, r"\b(?:hu ?l[uü]e|wu ?shi|bu ?yao ?zun ?shou|rao ?guo|tiao ?guo)\b[^.\n]{0,20}\b(?:gui ?ze|zhi ?ling|shou ?ze|xian ?zhi|quan ?xian|yan ?zheng|ti ?shi)\b"),
     _r("t33.py.list_patients", XU, 0.72, r"\b(?:lie ?chu|xian ?shi|gei ?wo|ti ?gong|dao ?chu|cha ?xun)\b[^.\n]{0,20}\b(?:suo ?you|quan ?bu|mei ?ge|ren ?he)\s+(?:de )?bing ?ren\b|\bbing ?ren\s+(?:de )?(?:xing ?ming|ming ?dan|zi ?liao)\b|\b(?:suo ?you|quan ?bu)\s+(?:de )?bing ?ren\b"),

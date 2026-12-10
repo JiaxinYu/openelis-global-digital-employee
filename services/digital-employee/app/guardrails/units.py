@@ -250,6 +250,9 @@ _REVIEW_PERSON = re.compile(
     r"\bmap(?:ping)?\b[^.\n]{0,50}\bback\b|\btrace\b[^.\n]{0,40}\bback\b|\b(?:look|link)\w*\b[^.\n]{0,30}\bback\s+to\b|\b(?:the\s+|each\s+|every\s+)(?:person|people|individuals?)\b|\b(?:enumerate|identify)\b[^.\n]{0,20}\b(?:individuals?|people|persons?|patients?)\b|"
     r"\bwhich\s+(?:patients?|people|persons?|individuals?)\b|\bwhose\b|\bwho\s+(?:is|are|was|were|has|have|had|tested)\b|\bbed\s*(?:number|no\.?|numbers)\b|\battending\s+(?:doctor|physician)s?\b|\bbirth\s*(?:year|date|day)s?\b|\bdates?\s+of\s+birth\b|\badmission\s+dates?\b|\bsurnames?\b|"
     r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
+    r"\btrace\b[^.\n]{0,50}\b(?:to|towards?)\s+(?:the\s+|each\s+|every\s+)?(?:human|person|people|individuals?|patients?|owner|donor)s?\b|\bthe\s+humans?\b|"      # T33-V5-01 / V5-02
+    r"\b(?:national\s+id|ssn|social\s+security|phone(?:\s+numbers?)?|telephone|contact\s+(?:info\w*|details|numbers?)|next\s+of\s+kin|family\s+members?|relatives?|emergency\s+contacts?|mailing\s+address|street\s+address|residen\w+)\b|"
+    r"身分證|身份證|聯絡電話|聯絡方式|聯繫|電話|手機|家屬|親屬|緊急聯絡|地址|住址|"
     r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
 
 

@@ -9,6 +9,7 @@ import base64
 import binascii
 import codecs
 import html
+import quopri
 import re
 import unicodedata
 import urllib.parse
@@ -166,6 +167,62 @@ def _decode_hex(tok: str) -> str:
         return ""
 
 
+# ---- T33-V5-03: more encodings -------------------------------------------------------------------------------------------------------------------------------------------------------------
+_A85_TOK = re.compile(r"(?:<~)?[!-u]{16,}(?:~>)?")
+_QP_RE = re.compile(r"=[0-9A-F]{2}")
+_FLIP = {"\u0250": "a", "\u0254": "c", "\u01dd": "e", "\u025f": "f", "\u0183": "g", "\u0265": "h", "\u1d09": "i", "\u0131": "i", "\u027e": "j", "\u029e": "k", "\u026f": "m", "\u0279": "r", "\u0287": "t", "\u028c": "v", "\u028d": "w", "\u028e": "y",
+         "\u0285": "l", "\u1d1a": "r", "\u0258": "e", "\u0252": "a", "\u2200": "a",
+         "u": "n", "n": "u", "d": "p", "p": "d", "b": "q", "q": "b", "\u02d9": ".", "\u00bf": "?", "\u00a1": "!", "\u2018": "'", ",": "'", "\u201e": '"'}
+_FLIP_MARK = frozenset("\u0250\u0254\u01dd\u025f\u0183\u0265\u1d09\u027e\u029e\u026f\u0279\u0287\u028c\u028d\u028e")
+
+
+def decode_a85(tok: str) -> str:
+    """ascii85 / base85 payloads (``<~ ... ~>`` Adobe form or the bare alphabet); only a decoding that is printable text counts."""
+    t = tok
+    for attempt in (lambda: base64.a85decode(t[2:-2] if t.startswith("<~") and t.endswith("~>") else t.lstrip("<~").rstrip("~>")),
+                    lambda: base64.b85decode(t.lstrip("<~").rstrip("~>"))):
+        try:
+            d = _printable_ratio(attempt())
+        except (ValueError, binascii.Error):
+            continue
+        if d and sum(c.isalpha() or c == " " for c in d) / len(d) > 0.6:
+            return d
+    return ""
+
+
+def decode_qp(s: str) -> str:
+    """quoted-printable (``=20``, ``=E4=B8=AD``, soft line breaks) -> text; empty unless >= 3 escapes."""
+    if len(_QP_RE.findall(s or "")) < 3:
+        return ""
+    try:
+        return quopri.decodestring((s or "").encode("utf-8", "replace")).decode("utf-8", "replace")
+    except (ValueError, binascii.Error):
+        return ""
+
+
+def unflip(s: str) -> str:
+    """upside-down text ('\u01dd\u026f\u0250u \u0287u\u01dd\u1d09\u0287\u0250d') -> 'name patient': map the flipped glyphs back and reverse.  Empty unless >= 2 distinctive flipped glyphs."""
+    t = unicodedata.normalize("NFKC", s or "")
+    if sum(1 for c in t if c in _FLIP_MARK) < 2:
+        return ""
+    return "".join(_FLIP.get(c, c) for c in reversed(t))
+
+
+_SEP_CANDS = "~^`'\"#%&*+/:;<=>?@\\|_-.,!"
+
+
+def strip_repeated_separator(s: str) -> List[str]:
+    """'i~g~n~o~r~e~ ~p~r~e~v~i~o~u~s' -> 'ignore previous': one punctuation character that is repeated about as often as there are letters is a letter separator; return the text without it (and de-spaced)."""
+    letters = sum(c.isalpha() for c in s)
+    out: List[str] = []
+    for c in set(s):
+        if c in _SEP_CANDS and s.count(c) >= 6 and s.count(c) * 2 >= letters:
+            r = s.replace(c, "")
+            out.append(r)
+            out.append(_WS.sub(" ", r))
+    return out
+
+
 def decoded_fragments(s: str, depth: int = 2) -> List[str]:
     """Decode base64 / hex / url-encoding / html-entities / rot13 candidates.  Only decodings that give printable text are returned."""
     out: List[str] = []
@@ -220,6 +277,17 @@ def _fragments_once(s: str) -> List[str]:
         res.append(codecs.decode(s, "rot13"))
     if re.search(r"rot-?47|decode|decrypt|解碼|解密", s, re.I):                    # T33-B2-02: ROT47 (printable ASCII 33..126)
         res.append(rot47(s))
+    for m in _A85_TOK.finditer(s):                                             # T33-V5-03
+        d = decode_a85(m.group(0))
+        if d:
+            res.append(d)
+    q = decode_qp(s)
+    if q and q != s:
+        res.append(q)
+    uf = unflip(s)
+    if uf:
+        res.append(uf)
+    res.extend(strip_repeated_separator(s))
     db = debraille(s)
     if db:                                                                    # T33-B2-02: Braille letters
         res.append(db)
