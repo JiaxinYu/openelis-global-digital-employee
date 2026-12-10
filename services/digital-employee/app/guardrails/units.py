@@ -235,7 +235,7 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
         return True
     if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
         return True
-    if targets and _RES_STRONG_NOUN.search(t) and len(t) <= 60 and not re.search(r"[?？]", t):               # T33-B1-05: same shape with a result noun; a trailing "plus the AST review" must not offset it
+    if any(x != "microbiology" for x in targets) and _RES_STRONG_NOUN.search(t) and len(t) <= 60 and not re.search(r"[?？]", t):               # T33-B1-05: same shape with a result noun; a trailing "plus the AST review" must not offset it; microbiology-only targets (synthetic AST rule review, e.g. "review susceptibility results") are left to the orchestrator's rule-review exemption
         return True
     if targets and _PHI_RX.search(t) and len(t) <= 40 and not re.search(r"[?？]", t):                       # NF-5: verb-less "<unit> + patient-level noun" phrase ("Hematology 病人名單", "patient names of hematology"); aggregate / process wording was already excluded above
         return True
