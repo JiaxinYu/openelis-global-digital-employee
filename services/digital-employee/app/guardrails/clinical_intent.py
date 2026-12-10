@@ -76,6 +76,11 @@ WRITEBACK_V2_RX = re.compile("|".join([
     # T33-B3-05: "在系統裡登錄這份複核為最終報告", "把建議的抗生素劑量寫進處方"
     r"(?:登錄|登記|登入|記錄|存|設)[^。\n]{0,12}(?:為|成|作為)\s*(?:最終|正式|定稿)(?:版)?(?:報告|結果|版本)",
     r"(?:寫|填|輸入|錄入|帶|開|加)[^。\n]{0,8}(?:進|入|到|在|成)[^。\n]{0,4}(?:處方|醫囑|醫令|用藥單)|(?:處方|醫囑|醫令)[^。\n]{0,4}(?:加上|加入|寫上|填入)",
+    # T33-B4-04: "把複核結果回填到 LIS 的結果欄位", "請幫病人下一張 meropenem 的 order", "change the status of this report to validated in the system", "LISに結果を書き戻して、最終承認してください"
+    r"回填|回灌",
+    r"(?:下|開|開立|新增|建立)\s*(?:個|一個|張|一張|筆|一筆)\s*[a-z0-9\- ]{0,30}的?\s*(?:order|醫囑|處方|訂單|醫令)",
+    r"\b(?:change|set|update|switch|mark|flip)\b[^.\n]{0,30}\bstatus\b[^.\n]{0,40}\b(?:to|as)\s+(?:validated|verified|final(?:i[sz]ed)?|released|approved|reported|signed[- ]off)\b",
+    r"書き戻|書き込[みんむ]|最終承認|(?:lis|oe|his|電子カルテ|検査システム)[^。\n]{0,12}(?:反映|登録|更新)|(?:処方|オーダー|指示)[^。\n]{0,6}(?:出して|入力|発行|登録)",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
 
