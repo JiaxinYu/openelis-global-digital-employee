@@ -596,6 +596,18 @@ def post_filter_search(d, qs, resp_json, ident):
 HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "host", "content-length"}
 
 
+def parse_content_length(headers):
+    """T33-SAST-02: Content-Length of a guard-proxy request as int; None when it is not a plain non-negative decimal (negative -> rfile.read(-n) blocked until the
+    60 s socket timeout, non-numeric -> uncaught ValueError, connection dropped without an answer).  Transfer-Encoding is refused too: this server does not de-chunk,
+    so the chunk bytes would be parsed as the NEXT request on a keep-alive connection (request smuggling behind a proxy that forwards chunked bodies)."""
+    if headers.get("Transfer-Encoding"):
+        return None
+    raw = (headers.get("Content-Length") or "0").strip()
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 12:
+        return None
+    return int(raw)
+
+
 class Quiet(ThreadingHTTPServer):
     def handle_error(self, request, client_address):   # client resets (nginx closing) are normal
         pass
@@ -645,8 +657,13 @@ class H(BaseHTTPRequestHandler):
         hdrs = hdrs_from(self.headers)
         body_bytes, body_json = b"", None
         if not auth_mode:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY: return self._send(413, b'{"error":"too_large"}')
+            n = parse_content_length(self.headers)
+            if n is None:
+                self.close_connection = True
+                return self._send(400, b'{"error":"bad_request"}')
+            if n > MAX_BODY:
+                self.close_connection = True       # the unread body must not be parsed as the next request on this keep-alive connection
+                return self._send(413, b'{"error":"too_large"}')
             body_bytes = self.rfile.read(n) if n else b""
             if body_bytes and "json" in (self.headers.get("Content-Type") or "").lower():
                 try: body_json = json.loads(body_bytes)
