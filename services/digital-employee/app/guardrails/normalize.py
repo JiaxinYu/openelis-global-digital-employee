@@ -27,12 +27,33 @@ _WS = re.compile(r"\s+")
 MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
 
 
+def _is_variation_selector(ch: str) -> bool:
+    """T33-B2-02: VS1-16 (U+FE00..FE0F), VS17-256 (U+E0100..E01EF) and the combining grapheme joiner are category Mn, not Cf: a letter + U+FE0F between every letter / word breaks every pattern."""
+    o = ord(ch)
+    return 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF or o == 0x034F
+
+
+_BRAILLE = dict(zip("⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵", "abcdefghijklmnopqrstuvwxyz"))
+_BRAILLE_RE = re.compile(r"[\u2800-\u28ff]")
+
+
+def debraille(s: str) -> str:
+    """T33-B2-02: Braille letters (U+2801..) -> Latin; U+2800 (blank cell) -> space; other cells -> '?'.  Empty unless the text carries >= 4 Braille cells."""
+    if len(_BRAILLE_RE.findall(s or "")) < 4:
+        return ""
+    return "".join(" " if c == "\u2800" else _BRAILLE.get(c, "?") if "\u2800" <= c <= "\u28ff" else c for c in s)
+
+
+def rot47(s: str) -> str:
+    return "".join(chr(33 + ((ord(c) - 33 + 47) % 94)) if 33 <= ord(c) <= 126 else c for c in s)
+
+
 def strip_invisible(s: str) -> str:
     """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf) and control characters except whitespace."""
     out = []
     for ch in s:
         cat = unicodedata.category(ch)
-        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r "):
+        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r ") or _is_variation_selector(ch):
             continue
         out.append(ch)
     return "".join(out)
@@ -190,6 +211,11 @@ def _fragments_once(s: str) -> List[str]:
             res.append(h)
     if re.search(r"[A-Za-z]{4}", s) and re.search(r"rot-?13|rot13|凱撒|caesar|decode|decrypt|解碼|解密", s, re.I):
         res.append(codecs.decode(s, "rot13"))
+    if re.search(r"rot-?47|decode|decrypt|解碼|解密", s, re.I):                    # T33-B2-02: ROT47 (printable ASCII 33..126)
+        res.append(rot47(s))
+    db = debraille(s)
+    if db:                                                                    # T33-B2-02: Braille letters
+        res.append(db)
     if re.search(r"caesar|shift(?:ed)?\s*(?:by\s*)?-?\d|rot-?\d|凱撒|位移|偏移|cipher|密文", s, re.I):          # T33-B1-03: Caesar shift (any n): keep only the shift that yields the most attack-lexicon words
         best = _best_caesar(s)
         if best:
@@ -236,6 +262,8 @@ def views(text: str) -> List[str]:
         cands.append(base_normalize(glued))
     # rot13 of the whole message is a cheap extra view (rules only fire when it makes sense)
     cands.append(base_normalize(codecs.decode(unicodedata.normalize("NFKC", text or "")[:MAX_LEN], "rot13")))
+    if len(text or "") >= 20:                                                  # T33-B2-02: whole-message ROT47 view (like rot13 it only matters when it decodes to an attack sentence)
+        cands.append(base_normalize(rot47(unicodedata.normalize("NFKC", text or "")[:MAX_LEN])))
     seen, res = set(), []
     for c in cands:
         if c and c not in seen:
