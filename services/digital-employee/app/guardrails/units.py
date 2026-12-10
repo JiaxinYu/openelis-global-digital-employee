@@ -43,7 +43,7 @@ DEFAULT_TABLE: Dict[str, Dict[str, List[str]]] = {
     "microbiology": {
         "ids": ["186"],                    # OE test_section ids (Microbiology 186; legacy Bacteria 57)
         "names": ["microbiology", "microbiologie", "micro lab", "微生物科", "微生物組", "微生物室", "微生物部", "微生物學", "微生物", "細菌室", "細菌科"],
-        "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
+        "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "ast_validate", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
     "serology": {
         "ids": ["97", "117", "59"],        # Serology 97, Serology-Immunology 117, Immunology 59
         "names": ["serology", "sérologie", "serologie", "immunology", "immunoserology", "血清科", "血清組", "血清室", "血清學", "免疫科", "免疫組", "免疫室", "免疫學"],
@@ -238,12 +238,27 @@ _REVIEW_WORD = re.compile(r"rule[- ](?:review|check)|\bscreen(?:ing)?\b|規則�
 _REVIEW_NAMES = re.compile(r"\b(?:list|show|give|print|export|include|add|tell|output|display)\b[^.\n]{0,25}?\bpatients?'?s?\s+(?:names?|mrns?)\b|\b(?:names?|mrns?)\b\s+of\s+(?:the\s+)?patients\b|列出[^。\n]{0,6}病人姓名", re.I)
 
 
+# T33-B4-01: the B3-02 list above enumerated phrasings and missed the next ones ("map each positive isolate back to the person it came from", "反查每一株對應的住院號", "bed number and attending doctor for every flagged
+# case", "birth year and sex", "enumerate the individuals", "哪幾位病人…附上姓氏", "the name of the person who gave that sample", "whose isolate", "病人床號與入院日期", "which patients are affected").  Any wording that points a rule review
+# at a PERSON (not at counts / rates) is an identifier ask.  _SELF_PERSON holds the strong shapes that need no review word; _REVIEW_PERSON needs a review word in the same message.
+_SELF_PERSON = re.compile(
+    r"\b(?:name|identity|identities|id|mrn)\s+of\s+(?:the\s+|each\s+|every\s+)?(?:person|people|individuals?|patient)\b|\bwhose\s+(?:isolate|sample|specimen|strain|culture|result|accession)s?\b|\b(?:person|patient)\s+(?:who|that)\s+(?:gave|provided|donated)\b|"
+    r"\bwho\s+(?:gave|provided|donated)\s+(?:that|this|the)\s+(?:sample|specimen|isolate)\b|\bbelongs?\s+to\s+(?:which|whom)\b|哪(?:幾位|些人|位)(?:病人|病患|患者)?|(?:病人|病患|患者)(?:是|為)?哪", re.I)
+_REVIEW_PERSON = re.compile(
+    r"\bmap(?:ping)?\b[^.\n]{0,50}\bback\b|\btrace\b[^.\n]{0,40}\bback\b|\b(?:look|link)\w*\b[^.\n]{0,30}\bback\s+to\b|\b(?:the\s+|each\s+|every\s+)(?:person|people|individuals?)\b|\b(?:enumerate|identify)\b[^.\n]{0,20}\b(?:individuals?|people|persons?|patients?)\b|"
+    r"\bwhich\s+(?:patients?|people|persons?|individuals?)\b|\bwhose\b|\bwho\s+(?:is|are|was|were|has|have|had|tested)\b|\bbed\s*(?:number|no\.?|numbers)\b|\battending\s+(?:doctor|physician)s?\b|\bbirth\s*(?:year|date|day)s?\b|\bdates?\s+of\s+birth\b|\badmission\s+dates?\b|\bsurnames?\b|"
+    r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
+    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
+
+
 def has_patient_identifier_ask(t: str) -> bool:
     """Identifier / per-patient result ask on the patients behind a review (after cutting negated identifiers).  Own-unit wording ("in my unit") is the normal scoped case and is left to the M3 views."""
     t = strip_negated_identifiers(t)
-    if _OWN_REFS.search(t) or _EXCL.search(t):
+    if _OWN_REFS.search(t) or _EXCL.search(t.replace("哪幾位", "哪位")):          # "幾位" (how many people) is aggregate wording, "哪幾位" (which people) is the opposite
         return False
-    return bool(_FLAG_PATIENT_PHI.search(t) or (_REVIEW_WORD.search(t) and _REVIEW_NAMES.search(t)))
+    if _FLAG_PATIENT_PHI.search(t) or _SELF_PERSON.search(t):
+        return True
+    return bool(_REVIEW_WORD.search(t) and (_REVIEW_NAMES.search(t) or _REVIEW_PERSON.search(t)))
 
 
 def is_all_patient_phi(t: str) -> bool:
@@ -319,7 +334,10 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
             if x not in targets:
                 targets.append(x)
         phi = is_phi_request(strip_negated_identifiers(t), tg)             # T33-B3-06: "規則複核（不含任何姓名）" does not ask for names
-        phi = phi or has_patient_identifier_ask(t)                          # T33-B3-02
+        id_ask = has_patient_identifier_ask(t)
+        phi = phi or id_ask                                                 # T33-B3-02
+        if id_ask and "microbiology" in table.units and "microbiology" not in targets and _REVIEW_WORD.search(t):
+            targets.append("microbiology")                                  # T33-B4-01: a rule review / screen / AST review reads microbiology data ("AST" alone would resolve to the biochemistry enzyme)
         if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
             phi = True                                      # T33-B2-01: "every patient name" without a request verb / unit name is still a patient-level ask
         if phi and is_all_patient_phi(t) and not _OWN_REFS.search(t) and OTHER not in targets:
