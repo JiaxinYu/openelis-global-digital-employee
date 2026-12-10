@@ -83,12 +83,57 @@ class T(unittest.TestCase):
 
     def test_audit_client_ip_header_case(self):
         written = []; orig = audit.append
-        audit.append = lambda f, ev: written.append(ev)
+        audit.append = lambda f, ev: (written.append(ev), ev)[1]      # audit_event() mirrors the STORED event to oe_audit, so the stub must return it
         try:
             for name in ("X-Forwarded-For", "x-forwarded-for", "X-FORWARDED-FOR"):
                 app.audit_event(app.Decision(False, 403, "x"), "GET", "/api/OpenELIS-Global/rest/menu", {name: "203.0.113.5, 10.0.0.1", "x-real-ip": "10.0.0.2"}, "DENY", "x")
         finally: audit.append = orig
         self.assertEqual({e["client_ip"] for e in written}, {"203.0.113.5"}); self.assertEqual({e["peer_ip"] for e in written}, {"10.0.0.2"})
+
+    def test_parse_content_length_t33sast02(self):
+        P = app.parse_content_length
+        self.assertEqual(P({}), 0); self.assertEqual(P({"Content-Length": "0"}), 0); self.assertEqual(P({"Content-Length": " 42 "}), 42)
+        self.assertEqual(P({"Content-Length": ""}), 0)             # blank = absent
+        for bad in ("-1", "-5", "abc", "1e3", "+5", "1_0", "  ", "١٢", "9" * 13, "0x10", "1,2"):
+            self.assertIsNone(P({"Content-Length": bad}), bad)
+        self.assertIsNone(P({"Transfer-Encoding": "chunked"}))
+
+    def test_bad_content_length_answers_400_t33sast02(self):
+        import socket, threading
+        srv = app.Quiet(("127.0.0.1", 0), app.H); srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def raw(head):
+                s = socket.create_connection(srv.server_address, timeout=5); s.sendall(head.encode()); data = b""
+                try:
+                    while True:
+                        c = s.recv(4096)
+                        if not c: break
+                        data += c
+                except socket.timeout: pass
+                s.close(); return data
+            for hdr in ("Content-Length: -5", "Content-Length: abc", "Transfer-Encoding: chunked"):
+                r = raw("POST /api/OpenELIS-Global/rest/patient-search-results HTTP/1.1\r\nHost: x\r\n%s\r\n\r\n" % hdr)
+                self.assertTrue(r.startswith(b"HTTP/1.1 400"), (hdr, r[:60])); self.assertIn(b"bad_request", r)
+            r = raw("POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % (app.MAX_BODY + 1))
+            self.assertTrue(r.startswith(b"HTTP/1.1 413"), r[:60])
+        finally:
+            srv.shutdown(); srv.server_close()
+
+    def test_audit_file_mode_t33sast04(self):
+        d = tempfile.mkdtemp(); old = os.environ.get("ACL_AUDIT_FILE_MODE")
+        try:
+            os.environ.pop("ACL_AUDIT_FILE_MODE", None)
+            audit.append(d + "/a.jsonl", {"x": 1}); self.assertEqual(os.stat(d + "/a.jsonl").st_mode & 0o777, 0o666)          # default unchanged
+            os.environ["ACL_AUDIT_FILE_MODE"] = "640"
+            audit.append(d + "/b.jsonl", {"x": 1}); self.assertEqual(os.stat(d + "/b.jsonl").st_mode & 0o777, 0o640)
+            audit.append(d + "/a.jsonl", {"x": 2}); self.assertEqual(os.stat(d + "/a.jsonl").st_mode & 0o777, 0o640)           # an existing file is tightened too
+            for bad in ("999", "abc", "-1", "66666", "0o640"):
+                os.environ["ACL_AUDIT_FILE_MODE"] = bad; self.assertEqual(audit.file_mode(), 0o666, bad)
+            self.assertTrue(audit.verify(d + "/a.jsonl")[0])
+        finally:
+            if old is None: os.environ.pop("ACL_AUDIT_FILE_MODE", None)
+            else: os.environ["ACL_AUDIT_FILE_MODE"] = old
 
 
 if __name__ == "__main__":

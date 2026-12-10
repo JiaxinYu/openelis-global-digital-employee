@@ -3,7 +3,7 @@ Every line: {..event.., "seq", "prev_hash", "hash"}; hash = sha256(prev_hash + c
 Used by the sidecar and by the CLI helpers (disable_user.sh / enable_user.sh) -> appends are serialised with flock.
 Field names follow SINGLE_HOSPITAL_ACCESS_PLAN_v1 §3.3 (event_id, ts, seq, prev_hash, row_hash->hash, who, patient, purpose,
 source, client_ip, request_id, result, reason_code, rows_returned).  No passwords, cookies, tokens or result values are ever logged."""
-import fcntl, hashlib, hmac, json, os, sys, time, uuid
+import fcntl, hashlib, hmac, json, os, re, sys, time, uuid
 
 GENESIS = "0" * 64
 
@@ -58,11 +58,22 @@ def _last(f):
     return 0, GENESIS
 
 
+def file_mode():
+    """T33-SAST-04: mode of the audit JSONL.  Default 0o666 (unchanged): the sidecar (uid 10001) and the host CLI scripts (another uid) both append.
+    A deployment where every writer shares one uid / group sets ACL_AUDIT_FILE_MODE=640 (or 660) so other local users cannot append / forge lines.
+    An invalid value falls back to the default."""
+    raw = os.environ.get("ACL_AUDIT_FILE_MODE", "").strip()
+    if raw and re.fullmatch(r"[0-7]{3,4}", raw):
+        return int(raw, 8)
+    return 0o666
+
+
 def append(path, event):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o666)
+    mode = file_mode()
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, mode)
     try:
-        os.fchmod(fd, 0o666)
+        os.fchmod(fd, mode)
     except OSError:
         pass
     with os.fdopen(fd, "r+b", buffering=0) as raw:

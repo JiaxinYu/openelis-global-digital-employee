@@ -264,3 +264,21 @@ def scrub_sensitive_data(obj: Any) -> Any:
         redacted, _ = redactor.redact_text(obj)
         return redacted
     return obj
+
+
+_WEAK_BRIDGE_SECRETS = {"dev-only-bridge-secret-change-in-production", "change-me", "changeme", "change_me", "secret", "password"}
+MIN_BRIDGE_SECRET_LEN = 16
+
+
+def validate_bridge_secret_on_startup(settings: Settings) -> None:
+    """T33-SAST-01: fail closed when BRIDGE_SHARED_SECRET is the published dev default, a placeholder, or shorter than 16 characters
+    (anyone who can reach the api port could forge any identity, including Global Administrator, with a known secret).
+    DE_ALLOW_DEV_BRIDGE_SECRET=true is the explicit local-development opt-out."""
+    if settings.de_allow_dev_bridge_secret:
+        return
+    sec = settings.bridge_shared_secret or ""
+    if sec.strip().lower() in _WEAK_BRIDGE_SECRETS or len(sec) < MIN_BRIDGE_SECRET_LEN:
+        raise RuntimeError(
+            "FAIL-CLOSED: BRIDGE_SHARED_SECRET is unset, a placeholder or shorter than %d characters; set a random secret "
+            "(DE_ALLOW_DEV_BRIDGE_SECRET=true only for local development)." % MIN_BRIDGE_SECRET_LEN
+        )

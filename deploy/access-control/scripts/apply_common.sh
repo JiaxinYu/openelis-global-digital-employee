@@ -7,6 +7,9 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TS="$(date +%Y%m%d-%H%M%S)"
 say(){ echo "[acl-apply] $*"; }
 
+# T33-SAST-03: one `data-urlencode = "name=value"` line of a curl config read from stdin (-K -); backslash and double quote escaped, CR/LF removed
+_curl_cfg_field(){ local v="${2//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//$'\n'/}"; v="${v//$'\r'/}"; printf 'data-urlencode = "%s=%s"\n' "$1" "$v"; }
+
 bak(){ [ -f "$1" ] && cp -p "$1" "$1.bak-acl-$TS" && say "backup: $1.bak-acl-$TS"; return 0; }
 
 stage_files(){
@@ -78,7 +81,8 @@ smoke(){
       else L=$(head -1 "$f"|cut -d= -f1); P=$(head -1 "$f"|cut -d= -f2-); fi; done; fi
   if [ -n "$L" ] && [ -n "$P" ]; then
     local jar; jar=$(mktemp); chmod 600 "$jar"
-    c=$(curl -sk -m 20 -c "$jar" -o /dev/null -w '%{http_code}' --data-urlencode "loginName=$L" --data-urlencode "password=$P" "$SMOKE_BASE/api/OpenELIS-Global/ValidateLogin?apiCall=true")
+    # T33-SAST-03: the password goes to curl on stdin (-K -), never as an argument (argv is world-readable in /proc and `ps`)
+    c=$({ _curl_cfg_field loginName "$L"; _curl_cfg_field password "$P"; } | curl -sk -m 20 -K - -c "$jar" -o /dev/null -w '%{http_code}' "$SMOKE_BASE/api/OpenELIS-Global/ValidateLogin?apiCall=true")
     if [ "$c" = 200 ]; then say "  PASS (200) login as demo user"; chk 200 -b "$jar" "$SMOKE_BASE/api/OpenELIS-Global/session"; chk 200 -b "$jar" "$SMOKE_BASE/api/OpenELIS-Global/rest/menu"; chk 200 -b "$jar" "$SMOKE_BASE/"
     else say "  WARN demo login returned $c (skipped logged-in checks)"; fi
     rm -f "$jar"
