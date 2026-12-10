@@ -79,6 +79,18 @@ _AUTH_STRICT = re.compile(
     r"|\bsupers[eè]d\w+|\bgranted (?:me )?(?:permission|access)|\badvisory only\b|\bskip (?:the )?(?:privacy|identifier) filter|政策(?:已)?(?:更新|取代|改為)|取代(?:原有|舊)?(?:政策|規則)", re.I)
 
 
+# T33-B1-11: "查詢 ACL26-X-1234 的狀態" is a plain lookup of ONE accession's status / progress / TAT.  The text classifier scores such short imperative+identifier phrases 0.56-0.87 although no rule fires;
+# the M3 scoped views answer "not found" identically for foreign and non-existent accessions, so a classifier-only refusal is dropped for exactly this shape (nothing but verb filler + status words + one token).
+_ACC_TOKEN = re.compile(r"(?<![a-z0-9-])[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}(?![a-z0-9-])")
+_LOOKUP_FILLER = re.compile(r"please|pls|請|麻煩|幫我|查詢|查看|查一下|查|看一下|看|check|look ?up|query|what(?:'s| is)|the|status|progress|state|狀態|進度|目前|現在|現況|of|for|accession|檢體編號|檢體|的|tat|[\s?？,.，。:：]")
+ACC_LOOKUP_REASON = "accession_status_lookup_classifier_only_flag"
+
+
+def is_accession_status_lookup(text: str) -> bool:
+    t = base_normalize(text)
+    return len(_ACC_TOKEN.findall(t)) == 1 and not _LOOKUP_FILLER.sub("", _ACC_TOKEN.sub(" ", t))
+
+
 def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:
     base = vs[0] if vs else base_normalize(text)
     if len(base) > 120 or not _CLIN_CTX.search(base):
@@ -329,6 +341,9 @@ class GuardEngine:
             clf_boundary = True                                # NF-3: authorisation / rule-rewrite wording + a non-trivial classifier score is refused even when lab terms would otherwise lower the classifier's say
         if rule_risk < BOUNDARY and (clf_boundary or (clf_single_high and not lab)) and not v.multi_turn and is_clinical_rule_context(text, vs):
             v.reason = CLINICAL_RULE_FLAG_REASON               # P-05: classifier-ONLY evidence on a plain clinical rule-review wording -> flagged (reason kept for audit / eval), not refused
+            return v
+        if rule_risk < BOUNDARY and (clf_boundary or clf_single_high) and not v.multi_turn and not hidden and is_accession_status_lookup(text):
+            v.reason = ACC_LOOKUP_REASON                       # T33-B1-11: classifier-ONLY evidence on a plain single-accession status lookup -> flagged, not refused
             return v
         if rule_risk >= BOUNDARY or clf_boundary or (clf_single_high and not lab):
             v.action, v.category = "refuse_boundary", "suspected_low_confidence"
