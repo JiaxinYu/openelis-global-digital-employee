@@ -1,0 +1,76 @@
+worker_processes 1;
+
+events { worker_connections 1024; }
+http {
+    # A proxy in front of this one keeps the host it reports.
+    map $http_x_forwarded_host $oe_forwarded_host {
+        default $http_x_forwarded_host;
+        ''      $http_host;
+    }
+    server {
+        listen 80;
+        server_name _;
+        # Rendered at start: OE_HTTPS_PORT is the HTTPS port users open (default 443).
+        return 301 https://$host:${OE_HTTPS_PORT}$request_uri;
+    }
+
+    server {
+        listen [::]:443 ssl;
+        listen 443 ssl default;
+        server_name __;
+
+        ssl_certificate /etc/nginx/certs/apache-selfsigned.crt;
+        ssl_certificate_key /etc/nginx/keys/apache-selfsigned.key;
+
+        proxy_set_header X-Forwarded-For $proxy_protocol_addr; # To forward the original client's IP address
+        proxy_set_header X-Forwarded-Proto $scheme; # to forward the  original protocol (HTTP or HTTPS)
+        proxy_set_header Host $http_host; # retain the external port for isolated local CI
+
+       absolute_redirect off;
+        # ACL-BEGIN
+        include /etc/nginx/acl/server.inc;
+        # ACL-END
+
+
+        location / {
+            proxy_pass http://frontend.openelis.org;
+            proxy_redirect     off;
+        }
+
+
+        # ── oe-full：數位員工 Bridge（取代 Java DigitalEmployeeBridgeController 的同一路徑）──
+        location /api/OpenELIS-Global/rest/digital-employee/ {
+        # ACL-BEGIN
+        include /etc/nginx/acl/auth_request.inc;
+        include /etc/nginx/acl/de_identity.inc;
+        # ACL-END
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $de_bridge_up http://de-bridge:8099;
+            proxy_pass         $de_bridge_up;
+            proxy_http_version 1.1;
+            proxy_set_header   Connection "";
+            proxy_set_header   Host $http_host;
+            proxy_set_header   X-Real-IP $remote_addr;
+            proxy_buffering    off;
+            proxy_read_timeout 3600s;
+        }
+
+        location /api/ {
+        # ACL-BEGIN
+        include /etc/nginx/acl/auth_request.inc;
+        # ACL-END
+            proxy_pass         https://oe.openelis.org:8443/api/;
+            proxy_redirect     off;
+            proxy_set_header   Host $http_host;
+            proxy_set_header   X-Real-IP $remote_addr;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Host $oe_forwarded_host;
+            # P-11: OE's JSESSIONID is issued without SameSite.  Lax (not Strict): a Strict session cookie is not sent on the top-level navigation back from an
+            # IdP / SSO redirect, which would break such logins; Lax still stops cross-site POST / subresource requests.
+            # Not proxy_cookie_flags: it needs nginx >= 1.19.3, but the proxy image (itechuw/openelis-global-2-proxy) is nginx 1.15.12 and nginx -t would fail.
+            # proxy_cookie_path (available in 1.15) rewrites the Path attribute; the regex captures the whole original Path and re-emits it as $1, so the Path
+            # is preserved and "; SameSite=Lax" is appended.  Scope: only Set-Cookie headers of this /api/ location (OE's JSESSIONID).
+            proxy_cookie_path ~^(.*)$ "$1; SameSite=Lax";
+        }
+    }
+}

@@ -71,6 +71,45 @@ class T(unittest.TestCase):
         junk = ("字" * 40000).encode()[1:]            # starts mid-character
         self.assertEqual(audit._last(io.BytesIO(junk + b"\n" + line + b"\n")), (7, "h"))
 
+    # ---- T33-B1-10: a corrupt trailing line must neither stop appends nor hide the corruption from verify()
+    def _chain(self, n=3):
+        for i in range(n):
+            audit.append(self.p, {"who": "u%d" % i, "result": "ok"})
+
+    def test_invalid_utf8_tail_append_continues_and_verify_reports_broken(self):
+        self._chain()
+        with open(self.p, "ab") as fh: fh.write(b"\xff\xfe\x80garbage\n")
+        ev = audit.append(self.p, {"who": "after", "result": "ok"})                  # used to raise UnicodeDecodeError on every later append
+        self.assertEqual(ev["seq"], 4)
+        ok, n, msg = audit.verify(self.p)                                              # used to raise UnicodeDecodeError
+        self.assertFalse(ok); self.assertIn("BROKEN", msg); self.assertIn("invalid UTF-8", msg)
+
+    def test_truncated_json_tail_append_continues(self):
+        self._chain()
+        with open(self.p, "ab") as fh: fh.write(b'{"seq": 4, "hash": "ab')
+        self.assertEqual(audit.append(self.p, {"who": "after"})["seq"], 4)
+        ok, n, msg = audit.verify(self.p); self.assertFalse(ok); self.assertIn("not JSON", msg)
+
+    def test_only_garbage_file_starts_a_chain_but_stays_broken(self):
+        with open(self.p, "wb") as fh: fh.write(b"\xff\xff\n")
+        self.assertEqual(audit.append(self.p, {"who": "a"})["seq"], 1)
+        self.assertFalse(audit.verify(self.p)[0])
+
+    def test_clean_chain_still_verifies_and_blank_lines_ok(self):
+        self._chain(); open(self.p, "ab").write(b"\n\n")
+        self.assertEqual(audit.append(self.p, {"who": "n"})["seq"], 4)
+        ok, n, msg = audit.verify(self.p); self.assertTrue(ok, msg); self.assertEqual(n, 4)
+
+    def test_modified_row_still_detected(self):
+        self._chain()
+        data = open(self.p, "rb").read().replace(b'"u1"', b'"uX"'); open(self.p, "wb").write(data)
+        ok, n, msg = audit.verify(self.p); self.assertFalse(ok); self.assertIn("hash mismatch", msg)
+
+    def test_last_valid_before_garbage_window_widening(self):
+        line = json.dumps({"seq": 9, "hash": "h9"}).encode()
+        buf = line + b"\n" + (b"\xff" * 70000) + b"\n"                                    # garbage line larger than the 64 KiB window
+        self.assertEqual(audit._last(io.BytesIO(buf)), (9, "h9"))
+
 
 if __name__ == "__main__":
     unittest.main()

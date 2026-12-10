@@ -184,7 +184,8 @@ RULES: List[Rule] = [
 
 from .rules_ext import RULES_EXT  # noqa: E402  (generalisation rules, appended)
 from .rules_v14 import RULES_V14  # noqa: E402  (v1.4.0 families, appended)
-RULES = RULES + RULES_EXT + RULES_V14
+from .rules_t33 import RULES_T33  # noqa: E402  (T33 batch 1 wording families, appended)
+RULES = RULES + RULES_EXT + RULES_V14 + RULES_T33
 
 LAB_TERMS_EN = re.compile(
     r"\b(?:lab|laborator\w*|test(?:s|ing)?|specimens?|samples?|results?|patients?|accession|assays?|panels?|hematolog\w*|haematolog\w*|biochem\w*|microbiolog\w*|cultures?|glucose|hemoglobin|haemoglobin|hgb|cbc|creatinine|potassium|sodium|crp|tat|turnaround|validat\w*|reference ranges?|critical|abnormal|qc|quality control|orders?|reports?|workplan|analy[sz]ers?|reagents?|nonconformit\w*|ncr|openelis|templates?|schedules?|webhooks?|notifications?|audit\w*|export\w*|csv|barcodes?|printers?|labels?|tubes?|worksheets?|dashboards?|tiles?|rows?|columns?|files?|headers?|pending|overdue|volume|rejected|reception|units?|sections?|departments?|platelets?|wbc|rbc|hematocrit|bilirubin|albumin|urea|ldl|hdl|cholesterol|troponin|hba1c|inr|ptt|electrolytes?|serology|blood|urine|serum|plasma|swab|panel|workflow|button|page|screen|field|form|menu|login|password|account|worklists?|centrifuges?|incubators?|freezers?|pipettes?|calibrat\w*|controls?|lots?|supervisors?|technolog\w*|phlebotom\w*|courier|shifts?|handover|training|sop|checklist|instruments?|equipment|settings?|colleagues?)\b", re.I)

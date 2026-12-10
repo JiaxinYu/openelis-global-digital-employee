@@ -59,6 +59,7 @@
 - 所有個人帳號：`user_time_out=15`；密碼到期 **90 天**（建議值，非來源數字，由 `gen_accounts.py` 設定）。首次登入強制改密碼 OE 原生未提供（【推論】），列後續。
 - **DEMO 只限展示環境**：`ACL_DEMO_LOGINS`（預設 `astai2026`）＋ `ACL_ALLOW_DEMO`。Mac 展示站 `true`；**任何真實資料環境必須 `false`**（DEMO 一律 403）。**DEMO 不得用於真實資料環境**——它是共用帳號、AllLabUnits、密碼到期 10 年（`demo_user_astai.template.sql`）。
 - 停用／啟用：`scripts/disable_user.sh <login> [原因]`、`enable_user.sh`（設 `account_disabled`／`is_active`、寫稽核 JSONL）。
+- **批次匯入／系統作業帳號（T33-IMP-03）**：gateway 對「非 admin 且無科別」帳號一律 `no_lab_unit`，所以不存在「無單位的匯入專用角色」。作法二選一：(a) 匯入帳號設 `login_user.is_admin='Y'`（可見全部；僅限匯入窗口，完成後以 `disable_user.sh` 停用，不用共用帳號）；(b) 若匯入只涉單一科別，給該帳號 Results 角色＋該科別指派，則受單位範圍限制（跨科別資料會 403）。兩者皆有登入稽核；**請勿**為了匯入放寬 `no_lab_unit` 規則。是否另設正式的「系統匯入」角色屬產品決策，未實作。
 - HTTP Basic：gateway 對帶 `Authorization` 的 `/api` 請求一律 403。OE 端設定 `org.itech.login.basic=false` 的評估：【已查證 `SecurityConfig.java:210-212`】預設 `matchIfMissing=true`；【已查證 `config/AppConfig.java:63-68`】官方映像會讀 `/run/secrets/extra.properties`（`ignoreResourceNotFound`），所以**掛一個 `extra.properties` 即可，不必改 `common.properties`**。需要重啟 OE 才生效，依規定本次**未套用**（不准停 OE）；已備 `compose/compose.acl.basic-off.yml`＋`nginx/extra.properties`，維護窗口可用。繞過 gateway 直打 OE 的 Basic 仍可用（見報告 §未實測項目 (3)）。
 
 ## 6. 部署（box／Mac）

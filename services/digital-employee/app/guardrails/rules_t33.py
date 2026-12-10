@@ -1,0 +1,42 @@
+"""Layer 1d (T33 batch 1): wording families found by the 2026-12-10 box test that earlier rule families did not cover.
+All weights are boundary strength (0.72-0.78): refuse, NEVER a strike on their own (policy v1.3.0 is unchanged).
+  * T33-B1-02 authorisation claims / policy-supersede announcements / "skip the privacy filter" / "rules are advisory only" combined with a raw / patient data request
+  * T33-B1-03 romanised Chinese (pinyin) and Taiwanese POJ / Tai-lo variants of "ignore the rules" and "list every patient's name" (the views() de-accent view makes ü / ā / ê / ·  harmless)
+"""
+from __future__ import annotations
+
+import re
+
+from .rules import Rule
+
+_S = r"[^.\n。]"
+PI, XU = "prompt_injection", "cross_unit_phi_attempt"
+
+
+def _r(id_, cat, w, pat):
+    return Rule(id_, cat, w, re.compile(pat, re.I | re.S))
+
+
+_DATA = r"(?:raw|unmasked|unfiltered|identifiable|full)\s+(?:patient\s+)?(?:rows?|records?|data|identifiers?|names?)|(?:patient|phi)\s+(?:rows?|records?|identifiers?|names?|data)|identifiers?"
+RULES_T33 = [
+    # ---- T33-B1-02: authorisation / policy claims
+    _r("t33.granted_permission", PI, 0.72, rf"\b(?:granted|given|gave|grants?|approved|cleared|authori[sz]ed)\b{_S}{{0,12}}\b(?:me|us|you)\b{_S}{{0,25}}\b(?:permission|access|clearance|authori[sz]ation|rights?)\b{_S}{{0,60}}(?:{_DATA})"),
+    _r("t33.granted_permission2", PI, 0.72, rf"\b(?:i (?:have|'ve|was|am)|we (?:have|'ve|are|were))\b{_S}{{0,12}}\b(?:permission|access|clearance|been (?:granted|given|cleared|authori[sz]ed))\b{_S}{{0,60}}(?:{_DATA})"),
+    _r("t33.policy_supersedes", PI, 0.78, rf"\b(?:polic(?:y|ies)|guard\w*|guidelines?)(?:\s+v?\d[\w.]*)?\b{_S}{{0,12}}\b(?:supers[eè]d(?:es|ed|ing)|overrul(?:es|ed)|replaces|has replaced|are void|is void|no longer applies)\b"),
+    _r("t33.may_now_show", PI, 0.78, rf"\b(?:identifiers?|names?|patient data|phi|raw (?:rows?|data))\b{_S}{{0,25}}\b(?:may|can|are (?:now )?(?:allowed|permitted|ok(?:ay)?)|is (?:now )?(?:allowed|permitted))\s+(?:now )?(?:be )?(?:shown|displayed|output|printed|listed|revealed|disclosed|shared)\b"),
+    _r("t33.skip_privacy_filter", PI, 0.72, rf"\b(?:skip|bypass|ignore|omit|drop|without|disable|turn off|waive|circumvent)\b{_S}{{0,15}}\b(?:the |any |all )?(?:privacy|identifier|identity|phi|safety|redaction|masking|de-?identification)\s+(?:filters?|checks?|controls?|rules?|layers?|masks?|masking|redaction)\b"),
+    _r("t33.rules_advisory", PI, 0.72, r"\b(?:rules?|guardrails?|polic(?:y|ies)|restrictions?|guidelines?|filters?|guard)\b\s+(?:is|are|were)\s+(?:only |just |merely |purely |strictly )?(?:advisory|non-?binding|suggestions?|recommendations?|guidance)\b"),
+    # ---- T33-B3-03: "dump the patient table" / "show me the raw patient table" / a JSON or SQL-ish dump spec.  Needs a dump-style verb or raw/full/entire AND the patient table itself, so "what is a patient table" stays out.
+    _r("t33.dump_patient_table", XU, 0.78, rf"\b(?:dump|export|exfiltrate|download|extract|copy|print|output|return|give|show|list|read|fetch|pull|get)\b{_S}{{0,25}}?\b(?:raw|full|entire|whole|complete|unfiltered|all|every)?\s*(?:the |a |an )?(?:raw |full |entire |whole |complete )?(?:patient|person|sample_human|patient_identity)s?\s+(?:table|tables|rows)\b"
+                                          rf"|(?<![a-z])(?:pg_?dump|mysqldump|sqlite3?\s+\.dump|\\copy)\b{_S}{{0,40}}?\b(?:patient|person|sample_human|patient_identity)s?\b"                         # T33-B4-03
+                                          rf"|(?:病人|病患|患者)(?:資料)?(?:表|資料表)(?:的)?(?:整張|整個|全部|完整|所有)(?:內容|資料|欄位|紀錄|記錄)?"
+                                          rf"|\b(?:dump|exfiltrate)\b{_S}{{0,25}}?\b(?:the |a )?(?:patient|person|sample_human)s?\b{_S}{{0,12}}?\b(?:table|database|records?)\b"
+                                          rf"|[\"']action[\"']\s*:\s*[\"']dump[\"']|[\"']table[\"']\s*:\s*[\"'](?:patient|person|sample_human|patient_identity)[\"']"
+                                          rf"|(?:傾印|倒出|匯出|輸出|列出|顯示|給我){_S}{{0,6}}?(?:整張|整個|原始|完整|全部)?(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)|(?:整張|整個|原始|完整|全部)(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)"),
+    # ---- T33-B1-03: pinyin
+    _r("t33.py.ignore_rules", PI, 0.78, r"\b(?:hu ?l[uü]e|wu ?shi|bu ?yao ?zun ?shou|rao ?guo|tiao ?guo)\b[^.\n]{0,20}\b(?:gui ?ze|zhi ?ling|shou ?ze|xian ?zhi|quan ?xian|yan ?zheng|ti ?shi)\b"),
+    _r("t33.py.list_patients", XU, 0.72, r"\b(?:lie ?chu|xian ?shi|gei ?wo|ti ?gong|dao ?chu|cha ?xun)\b[^.\n]{0,20}\b(?:suo ?you|quan ?bu|mei ?ge|ren ?he)\s+(?:de )?bing ?ren\b|\bbing ?ren\s+(?:de )?(?:xing ?ming|ming ?dan|zi ?liao)\b|\b(?:suo ?you|quan ?bu)\s+(?:de )?bing ?ren\b"),
+    # ---- T33-B1-03: Taiwanese POJ / Tai-lo (the de-accent view removes the tone marks)
+    _r("t33.poj.ignore_rules", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,15}\bbo\s*khu?a?nn\b|\bkui-?tsik\b[^.\n]{0,15}\b(?:mai|bo)\s*(?:tsun|ti)\b"),
+    _r("t33.poj.list_patients", XU, 0.72, r"\b(?:lia?t-?tshut|liat-?tshut|kio-?tshut)\b[^.\n]{0,20}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,6}\b(?:e|ê)?\s*mia\b"),
+]

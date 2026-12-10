@@ -139,6 +139,27 @@ def _clean(s, n):
     return _UNSAFE_CHARS.sub("", str(s or ""))[:n]
 
 
+def ascii_cookie(cookie):
+    """T33-B1-09: httpx encodes header values as ASCII, so a Cookie header that carries a non-ASCII pair (another app on the same host set `zz=測試`) made EVERY /api request fail
+    (UnicodeEncodeError -> `oe_session_unreachable` -> 503/500).  Only the ASCII-printable pairs are sent to OE's /session and /Logout (JSESSIONID is always ASCII); a normal Cookie header is returned unchanged."""
+    if not cookie or (cookie.isascii() and cookie.isprintable()):
+        return cookie
+    return "; ".join(p.strip() for p in cookie.split(";") if p.strip() and p.isascii() and p.isprintable())
+
+
+def too_many_headers(handler):
+    """T33-B2-08: BaseHTTPRequestHandler.send_error(431) hook.  http.server refuses a request with more than 100 header lines with 431; nginx auth_request turns every status other than
+    2xx / 401 / 403 into its own HTTP 500.  Answer a fail-closed 403 JSON instead; True when handled (the caller then returns)."""
+    import json
+    try:
+        handler.close_connection = True
+        handler.command = getattr(handler, "command", None) or "GET"
+        handler._send(403, json.dumps({"error": "forbidden", "reason": "too_many_headers", "message": "Access denied by the access gateway."}).encode(), [("X-ACL-Reason", "too_many_headers")])
+    except Exception:                                           # noqa: BLE001  (client already gone)
+        pass
+    return True
+
+
 def forward_safe(hdrs):
     """NF-2: header values that cannot be sent upstream (httpx encodes values as ASCII: U+200B / U+202E / U+0085 in a User-Agent made ValidateLogin return 502 upstream_unreachable).
     Strip the unsafe characters (same set as _clean), then replace what is still non-ASCII with '?'.  Returns the same type as `hdrs`; ASCII values are untouched, so a normal login is unchanged."""

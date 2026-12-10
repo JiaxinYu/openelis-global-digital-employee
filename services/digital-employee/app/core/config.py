@@ -27,6 +27,8 @@ class Settings(BaseSettings):
         default="dev-only-bridge-secret-change-in-production",
         alias="BRIDGE_SHARED_SECRET",
     )
+    # T33-SAST-01: the production app refuses to start with the built-in dev secret / a short or placeholder secret unless this is set (local dev only)
+    de_allow_dev_bridge_secret: bool = Field(default=False, alias="DE_ALLOW_DEV_BRIDGE_SECRET")
     bridge_max_skew_seconds: int = Field(default=30, alias="BRIDGE_MAX_SKEW_SECONDS")
     # M3: replay protection.  A nonce is remembered for max(skew*2, BRIDGE_NONCE_MIN_TTL_SECONDS).
     #   backend "memory" (single worker) | "db" (agent_meta.bridge_nonces; use with several workers / replicas)

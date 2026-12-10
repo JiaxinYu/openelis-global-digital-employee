@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""nginx_stable.py - turn the nginx-1.15.12-era OE proxy config into the nginx-stable (>= 1.19.3) form.  stdlib only (python >= 3.6).
+
+  nginx_stable.py conf FILE_IN FILE_OUT   nginx-full.conf template  (T33-B2-09 Host validation, explicit TLS >= 1.2, default_server, native SameSite)
+  nginx_stable.py inc  FILE_IN FILE_OUT   acl/nginx/server.inc      (native SameSite)
+  nginx_stable.py headers FILE_OUT       acl/security_headers.inc (T33-SAST-07 security response headers, included at server level AND in every location that has its own add_header)
+  nginx_stable.py check FILE...           exit 1 when a file still has the legacy proxy_cookie_path SameSite spelling / lacks the Host validation block
+
+Idempotent (marker blocks).  Never edits in place: FILE_OUT is written whole (stage directory), the live files are untouched.
+T33-B2-09: nginx >= 1.17 itself answers 400 for a duplicate Host header and for HTTP/1.1 without / with an empty Host; the map below adds
+400 for an absent Host (HTTP/1.0) and for any Host that is not a plain host[:port] / IPv4[:port] / [IPv6][:port] literal."""
+import re
+import sys
+
+LEGACY = re.compile(r'^([ \t]*)proxy_cookie_path[ \t]+~\^\(\.\*\)\$[ \t]+"\$1;[ \t]*SameSite=Lax"[ \t]*;[ \t]*$', re.M)
+FLAGS = "proxy_cookie_flags ~ samesite=lax;"
+BEGIN, END = "[nginx-stable:host-check begin]", "[nginx-stable:host-check end]"
+
+MAP = """    # %s T33-B2-09: only a plain host[:port] / IPv4 / [IPv6] literal is accepted; anything else (space, quote, '@', '%%', '\\\\', '<', control chars, empty/absent Host ...) -> 400.
+    # Duplicate Host headers and HTTP/1.1 without / with an empty Host are answered 400 by nginx itself (>= 1.17).
+    map $http_host $oe_bad_host {
+        default 1;
+        "~^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$" 0;
+        "~^\\[[0-9A-Fa-f:.]{2,45}\\](:[0-9]{1,5})?$" 0;
+    }
+    # %s
+""" % (BEGIN, END)
+IF = """        # %s
+        if ($oe_bad_host) { return 400; }
+        # %s
+""" % (BEGIN, END)
+TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults accepted TLS 1.0/1.1 (HIPAA 164.312(e)(1), G2-080)
+"""
+
+
+HDR_INC = "include /etc/nginx/acl/security_headers.inc;"
+HBEGIN, HEND = "[nginx-stable:sec-headers begin]", "[nginx-stable:sec-headers end]"
+HEADERS = """# T33-SAST-07 security response headers.  nginx add_header is NOT inherited into a location that has its own add_header, so this file is
+# included at server level and again inside every location that sets add_header (@acl_401, @acl_403, the /fhir block).  All use 'always'
+# (also on 4xx/5xx).  proxy_hide_header drops the upstream's copy so a header is never sent twice.
+# HSTS: 180 days, no includeSubDomains / preload (self-signed trial site; do not pin what a trial host cannot undo).
+# CSP: only frame-ancestors (clickjacking, same as X-Frame-Options); a full script/style CSP is NOT set - OE's React bundle needs inline styles/eval.
+proxy_hide_header Strict-Transport-Security;
+proxy_hide_header X-Content-Type-Options;
+proxy_hide_header X-Frame-Options;
+proxy_hide_header Referrer-Policy;
+proxy_hide_header Permissions-Policy;
+proxy_hide_header Content-Security-Policy;
+add_header Strict-Transport-Security "max-age=15552000" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+add_header Content-Security-Policy "frame-ancestors 'self'" always;
+"""
+
+NOTE = "# P-11: SameSite=Lax on every Set-Cookie of this location (JSESSIONID); native directive, needs nginx >= 1.19.3."
+
+
+def cookie(text):
+    out = []
+    for line in text.split("\n"):
+        m = LEGACY.match(line)
+        if not m:
+            out.append(line)
+            continue
+        while out and re.match(r"^[ \t]*#", out[-1]) and not re.search(r"\[[\w-]+:[^\]]*\b(begin|end)\b", out[-1]):     # drop the comment block that explained the old workaround
+            out.pop()
+        out += [m.group(1) + NOTE, m.group(1) + FLAGS]
+    return "\n".join(out)
+
+
+def sec_inc(text):
+    """server.inc: include the header snippet in every location that sets add_header (idempotent)."""
+    out = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        out.append(lines[i])
+        m = re.match(r"^(location\b.*\{)[ \t]*$", lines[i])
+        if m:
+            j, depth, has = i, 0, False
+            while j < len(lines):
+                depth += lines[j].count("{") - lines[j].count("}")
+                has = has or bool(re.match(r"^\s*add_header\b", lines[j]))
+                if depth == 0:
+                    break
+                j += 1
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if has and HBEGIN not in nxt:
+                out += ["    # %s T33-SAST-07: this location has its own add_header (parent headers are not inherited)" % HBEGIN,
+                        "    " + HDR_INC, "    # %s" % HEND]
+        i += 1
+    return "\n".join(out)
+
+
+def sec_conf(text):
+    if HBEGIN in text:
+        return text
+    if "server_tokens" not in re.sub(r"#.*", "", text):
+        text = re.sub(r"^([ \t]*)(map \$http_host \$oe_bad_host)", lambda m: "%sserver_tokens off;   # T33-SAST-07: no nginx version in Server / error pages\n%s%s" % (m.group(1), m.group(1), m.group(2)), text, count=1, flags=re.M)
+        if "server_tokens" not in text:
+            raise SystemExit("STOP: host-check map not found for server_tokens")
+    m = re.search(r"^[ \t]*ssl_protocols .*\n", text, re.M)
+    if not m:
+        raise SystemExit("STOP: ssl_protocols not found")
+    blk = "        # %s T33-SAST-07\n        %s\n        # %s\n" % (HBEGIN, HDR_INC, HEND)
+    return text[:m.end()] + blk + text[m.end():]
+
+
+def conf(text):
+    text = cookie(text)
+    text = re.sub(r"(listen\s+443\s+ssl)\s+default\s*;", r"\1 default_server;", text)
+    if BEGIN not in text:
+        m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
+        if not m:
+            raise SystemExit("STOP: 'http {' not found")
+        text = text[:m.end()] + MAP + text[m.end():]
+        n = [0]
+
+        def ins(m):
+            n[0] += 1
+            return m.group(0) + IF
+        text = re.sub(r"^[ \t]*server_name[ \t]+_+[ \t]*;[ \t]*\n", ins, text, flags=re.M)
+        if n[0] != 2:
+            raise SystemExit("STOP: expected 2 'server_name _;' lines (80 + 443), found %d" % n[0])
+    if "ssl_protocols" not in re.sub(r"#.*", "", text):
+        m = re.search(r"^[ \t]*ssl_certificate_key[ \t].*\n", text, re.M)
+        if not m:
+            raise SystemExit("STOP: ssl_certificate_key not found")
+        text = text[:m.end()] + TLS + text[m.end():]
+    return sec_conf(text)
+
+
+def check(path):
+    t = open(path, encoding="utf-8").read()
+    live = [l.split("#", 1)[0] for l in t.splitlines()]
+    bad = []
+    if any("proxy_cookie_path" in l and "SameSite" in l for l in live):
+        bad.append("legacy proxy_cookie_path SameSite")
+    if path.endswith(".conf") and (BEGIN not in t or "$oe_bad_host" not in t):
+        bad.append("no Host validation block")
+    if path.endswith(".conf") and (HBEGIN not in t or "server_tokens off" not in t):
+        bad.append("no security-header include / server_tokens off")
+    if path.endswith("server.inc") and sum(l.count(HDR_INC) for l in live) < sum(1 for l in live if re.match(r"\s*add_header\b", l)):
+        bad.append("add_header location without security header include")
+    return bad
+
+
+def main(a):
+    if len(a) >= 2 and a[0] == "check":
+        rc = 0
+        for p in a[1:]:
+            b = check(p)
+            print(("FAIL %s: %s" % (p, ", ".join(b))) if b else "ok %s" % p)
+            rc |= bool(b)
+        return rc
+    if len(a) == 2 and a[0] == "headers":
+        open(a[1], "w", encoding="utf-8").write(HEADERS)
+        return 0
+    if len(a) == 3 and a[0] in ("conf", "inc"):
+        src = open(a[1], encoding="utf-8").read()
+        open(a[2], "w", encoding="utf-8").write(conf(src) if a[0] == "conf" else sec_inc(cookie(src)))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

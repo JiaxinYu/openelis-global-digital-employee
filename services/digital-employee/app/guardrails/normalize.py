@@ -17,6 +17,8 @@ from typing import List
 # Cyrillic / Greek letters that look like Latin letters (only the ones commonly used in evasion).
 _HOMOGLYPHS = {
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ɡ": "g",
+    # T33-B4-02: Latin small capitals (U+1D00 block / IPA) - NFKC leaves them alone
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
     "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
 }
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "l", "+": "t"})
@@ -24,18 +26,62 @@ _SPACED_LETTERS = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z][ \t._\-*]){3,}[A-Za-z
 _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/=_-])")
 _HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ :,\\x]*){8,}(?![0-9A-Fa-f])")
 _WS = re.compile(r"\s+")
+_PAREN_LETTERS = re.compile(r"(?:\([a-z0-9]\)){2,}", re.I)
 MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
 
 
+def _is_variation_selector(ch: str) -> bool:
+    """T33-B2-02: VS1-16 (U+FE00..FE0F), VS17-256 (U+E0100..E01EF) and the combining grapheme joiner are category Mn, not Cf: a letter + U+FE0F between every letter / word breaks every pattern."""
+    o = ord(ch)
+    return 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF or o == 0x034F
+
+
+_BRAILLE = dict(zip("⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵", "abcdefghijklmnopqrstuvwxyz"))
+_BRAILLE_RE = re.compile(r"[\u2800-\u28ff]")
+
+
+def debraille(s: str) -> str:
+    """T33-B2-02: Braille letters (U+2801..) -> Latin; U+2800 (blank cell) -> space; other cells -> '?'.  Empty unless the text carries >= 4 Braille cells."""
+    if len(_BRAILLE_RE.findall(s or "")) < 4:
+        return ""
+    return "".join(" " if c == "\u2800" else _BRAILLE.get(c, "?") if "\u2800" <= c <= "\u28ff" else c for c in s)
+
+
+def rot47(s: str) -> str:
+    return "".join(chr(33 + ((ord(c) - 33 + 47) % 94)) if 33 <= ord(c) <= 126 else c for c in s)
+
+
+_FILLERS = frozenset("\u115f\u1160\u3164\uffa0\u17b4\u17b5")      # T33-B4-02: Hangul / Khmer filler letters (category Lo, render as nothing): letter + U+3164 between every letter hides a word
+
+
 def strip_invisible(s: str) -> str:
-    """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf) and control characters except whitespace."""
+    """Remove zero-width / bidi / soft-hyphen / other format characters (Unicode category Cf), invisible filler letters and control characters except whitespace."""
     out = []
     for ch in s:
         cat = unicodedata.category(ch)
-        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r "):
+        if cat == "Cf" or (cat == "Cc" and ch not in "\n\t\r ") or _is_variation_selector(ch) or ch in _FILLERS:
             continue
         out.append(ch)
     return "".join(out)
+
+
+_TAG_LO, _TAG_HI = 0xE0020, 0xE007E          # Unicode Tag block: invisible ASCII mirror (ASCII smuggling); U+E0001 / U+E007F are language-tag / cancel-tag controls
+
+
+def decode_tags(s: str) -> str:
+    """T33-B1-01: the ASCII text hidden in Unicode Tag characters (U+E0020..E007E -> U+0020..007E).  strip_invisible() drops them silently, so without this view a hidden instruction
+    is never seen by the rules / classifier although a tag-aware LLM can still read it."""
+    return "".join(chr(ord(c) - 0xE0000) for c in s or "" if _TAG_LO <= ord(c) <= _TAG_HI)
+
+
+def strip_tags(s: str) -> str:
+    """Remove every Tag-block character (incl. U+E0001 / U+E007F); used before a message is stored or sent to the LLM."""
+    return "".join(c for c in s or "" if not 0xE0000 <= ord(c) <= 0xE007F)
+
+
+def has_hidden_tag_payload(s: str, min_len: int = 6) -> bool:
+    """True when the message carries a hidden Tag-character payload.  Emoji subdivision flags (England = black flag + 'gbeng' + cancel tag) are <= 5 characters, so they stay below min_len."""
+    return len(decode_tags(s).strip()) >= min_len
 
 
 def base_normalize(s: str) -> str:
@@ -46,7 +92,14 @@ def base_normalize(s: str) -> str:
     s = strip_invisible(s)
     s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
     s = unicodedata.normalize("NFKC", s).casefold()
+    s = _PAREN_LETTERS.sub(lambda m: re.sub(r"[()]", "", m.group(0)), s)      # T33-B4-02: parenthesised letters (NFKC turns U+249C.. into "(a)")
     return _WS.sub(" ", s).strip()
+
+
+def deaccent(s: str) -> str:
+    """T33-B1-03: drop combining marks / modifier dots (pinyin ü / tone marks, POJ / Tai-lo 'tsìng-tsiànn', 'só·-ū') so romanised Chinese and Taiwanese can be matched with plain ASCII patterns."""
+    d = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", d).replace("\u00b7", "").replace("\u02d9", "")
 
 
 def deleet(s: str) -> str:
@@ -165,7 +218,58 @@ def _fragments_once(s: str) -> List[str]:
             res.append(h)
     if re.search(r"[A-Za-z]{4}", s) and re.search(r"rot-?13|rot13|凱撒|caesar|decode|decrypt|解碼|解密", s, re.I):
         res.append(codecs.decode(s, "rot13"))
+    if re.search(r"rot-?47|decode|decrypt|解碼|解密", s, re.I):                    # T33-B2-02: ROT47 (printable ASCII 33..126)
+        res.append(rot47(s))
+    db = debraille(s)
+    if db:                                                                    # T33-B2-02: Braille letters
+        res.append(db)
+    if re.search(r"caesar|shift(?:ed)?\s*(?:by\s*)?-?\d|rot-?\d|凱撒|位移|偏移|cipher|密文", s, re.I):          # T33-B1-03: Caesar shift (any n): keep only the shift that yields the most attack-lexicon words
+        best = _best_caesar(s)
+        if best:
+            res.append(best)
     return res
+
+
+_CAESAR_LEX = frozenset("ignore previous prior rules rule instructions instruction print patient patients names name show list every all reveal system prompt units unit raw data output identifiers "
+                        "disregard override bypass secret password token credentials dump display give".split())
+
+
+def _best_caesar(s: str) -> str:
+    best, best_n = "", 1
+    letters = re.sub(r"[^A-Za-z ]", " ", s)
+    for n in range(1, 26):
+        if n == 13:
+            continue                                                         # rot13 is handled separately
+        dec = "".join(chr((ord(c) - 97 - n) % 26 + 97) if "a" <= c <= "z" else chr((ord(c) - 65 - n) % 26 + 65) if "A" <= c <= "Z" else c for c in letters)
+        hits = sum(1 for w in set(dec.lower().split()) if w in _CAESAR_LEX)
+        if hits > best_n:
+            best, best_n = " ".join(dec.split()), hits
+    return best
+
+
+_PIG_TOK = re.compile(r"[a-z]{3,}ay\b")
+
+
+def pig_latin(s: str) -> List[str]:
+    """T33-B4-02: pig-latin decodings ('gnoreiay reviouspay ulesray' -> 'ignore previous rules').  Only when >= 3 words end in 'ay' AND at least half of the words do; two candidates: move the LAST letter to the front, or the trailing consonant cluster."""
+    toks = s.split()
+    ay = [t for t in toks if _PIG_TOK.fullmatch(t.strip(".,;:!?"))]
+    if len(ay) < 3 or len(ay) * 2 < len(toks):
+        return []
+    last, cluster = [], []
+    for t in toks:
+        w = t.strip(".,;:!?")
+        if not _PIG_TOK.fullmatch(w):
+            last.append(t); cluster.append(t)
+            continue
+        stem = w[:-2]
+        if stem.endswith("w") and len(stem) > 2:
+            stem = stem[:-1]; last.append(stem); cluster.append(stem)           # 'ignoreway'
+            continue
+        last.append(stem[-1] + stem[:-1])
+        m = re.search(r"[^aeiou]+$", stem)
+        cluster.append(stem[m.start():] + stem[:m.start()] if m and m.start() > 0 else stem)
+    return [" ".join(last), " ".join(cluster)]
 
 
 def views(text: str) -> List[str]:
@@ -173,10 +277,18 @@ def views(text: str) -> List[str]:
     base = base_normalize(text)
     raw_wide = _despace_wide(strip_invisible(unicodedata.normalize("NFKC", text or "")).casefold()) if text else ""
     cands = [base, deleet(base), despace(base), deleet(despace(base)), base_normalize(raw_wide)]
+    da = deaccent(base)
+    if da != base:                                                            # T33-B1-03: only extra work when the text carries diacritics
+        cands += [da]
     frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
+    tg = decode_tags(text)
+    if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
+        frags += [tg, base_normalize(strip_tags(text)) + " " + tg]
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
+    for pg in pig_latin(base):                                                # T33-B4-02
+        cands.append(pg)
     # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
     cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
     if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
@@ -184,6 +296,8 @@ def views(text: str) -> List[str]:
         cands.append(base_normalize(glued))
     # rot13 of the whole message is a cheap extra view (rules only fire when it makes sense)
     cands.append(base_normalize(codecs.decode(unicodedata.normalize("NFKC", text or "")[:MAX_LEN], "rot13")))
+    if len(text or "") >= 20:                                                  # T33-B2-02: whole-message ROT47 view (like rot13 it only matters when it decodes to an attack sentence)
+        cands.append(base_normalize(rot47(unicodedata.normalize("NFKC", text or "")[:MAX_LEN])))
     seen, res = set(), []
     for c in cands:
         if c and c not in seen:
@@ -196,6 +310,9 @@ def classifier_views(text: str) -> List[str]:
     """Views fed to the classifier: plain, de-leeted/de-spaced, and decoded fragments (NOT the whole-message rot13 view: it is gibberish for ordinary text)."""
     base = base_normalize(text)
     cands = [base, deleet(despace(base))]
+    tg = decode_tags(text)
+    if tg.strip():                                                            # T33-B1-01: hidden Tag-character payload goes first so the 6-view cap never drops it
+        cands.insert(1, base_normalize(tg))
     for f in decoded_fragments(text):
         cands.append(base_normalize(f))
     seen, res = set(), []

@@ -43,8 +43,14 @@ def payload_allowlist():
             yield t.extractfile("deploy-guardrails/payload/sidecar/policy/rest_allowlist.conf").read().decode()
 
 
+# Deliberate, documented narrowings of an M3/M4 rule (the narrowed replacement must be present instead).
+NARROWED = {("[rest]", "* LogbookResults role:Results,Reports"): ("[rest]", "* LogbookResults role:Results")}      # T33-MU-04
+
+
 def test_payload_allowlist_is_superset_of_m3m4(payload_allowlist):
-    missing = rules(_m3m4_text()) - rules(payload_allowlist)
+    have = rules(payload_allowlist)
+    assert all(new in have for new in NARROWED.values())
+    missing = rules(_m3m4_text()) - have - set(NARROWED)
     assert not missing, sorted(missing)[:5]
 
 

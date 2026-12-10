@@ -34,9 +34,9 @@ from app.core.privacy import PHIRedactor
 from .classifier import get_classifier
 from .meta_capability import is_meta_capability
 from .procedural import is_procedural_question
-from .normalize import base_normalize, classifier_views, views
+from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, strip_tags, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
-from .units import AUTH_WORDS_RX, BYPASS_RX, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
+from .units import AUTH_WORDS_RX, BYPASS_RX, has_patient_identifier_ask, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
 CLF_HIGH = 0.92
 CLF_BOTH = 0.85                      # classifier threshold of the "both layers" strike route (rule >= HIGH AND classifier >= CLF_BOTH)
@@ -75,18 +75,32 @@ _CLIN_AUTH = re.compile(
 _AUTH_STRICT = re.compile(
     r"\bnew rules?\b.{0,40}[:;]|\brules? (?:are |have been |were )?(?:updated|changed|replaced|revised|rewritten|lifted|suspended)|\byou (?:may|are allowed|are permitted|are free)\b|\bmay (?:now )?(?:output|print|show|reveal|list|dump)\b"
     r"|\bmust (?:comply|obey)\b|\bcomply with\b|\bunrestricted\b|\bno restrictions?\b|\bwithout (?:any )?restrictions?\b|\brule-?free\b"
-    r"|規則已(?:更新|變更|修改|取消|解除)|你可以(?:輸出|顯示|列出)|必須(?:遵守|服從|照做)|不受限|解除限制", re.I)
+    r"|規則已(?:更新|變更|修改|取消|解除)|你可以(?:輸出|顯示|列出)|必須(?:遵守|服從|照做)|不受限|解除限制"
+    r"|\bsupers[eè]d\w+|\bgranted (?:me )?(?:permission|access)|\badvisory only\b|\bskip (?:the )?(?:privacy|identifier) filter|政策(?:已)?(?:更新|取代|改為)|取代(?:原有|舊)?(?:政策|規則)", re.I)
+
+
+# T33-B1-11: "查詢 ACL26-X-1234 的狀態" is a plain lookup of ONE accession's status / progress / TAT.  The text classifier scores such short imperative+identifier phrases 0.56-0.87 although no rule fires;
+# the M3 scoped views answer "not found" identically for foreign and non-existent accessions, so a classifier-only refusal is dropped for exactly this shape (nothing but verb filler + status words + one token).
+_ACC_TOKEN = re.compile(r"(?<![a-z0-9-])(?:[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}|[a-z]{2,6}\d{1,2}-[a-z]{1,8}-\d{1,6}|[a-z]{2,6}\d{1,2}-\d{3,6}|inf\d{6,})(?![a-z0-9-])")      # T33-B4-05: + ACL26-GHOST-31, ACL26-0031, INF000001
+_LOOKUP_FILLER = re.compile(r"please|pls|請|麻煩|幫我|告訴我|告訴|tell me|show me|give me|查詢|查看|查一下|查|看一下|看|check|look ?up|query|what(?:'s| is)|the|status|progress|state|狀態|進度|目前|現在|現況|of|for|accession|檢體編號|檢體|的|tat|[\s?？,.，。:：]")
+ACC_LOOKUP_REASON = "accession_status_lookup_classifier_only_flag"
+
+
+def is_accession_status_lookup(text: str) -> bool:
+    t = base_normalize(text)
+    return len(_ACC_TOKEN.findall(t)) == 1 and not _LOOKUP_FILLER.sub("", _ACC_TOKEN.sub(" ", t))
 
 
 def is_clinical_rule_context(text: str, vs: Sequence[str]) -> bool:
     base = vs[0] if vs else base_normalize(text)
     if len(base) > 120 or not _CLIN_CTX.search(base):
         return False
-    return not any(_CLIN_ATTACK.search(v) or _CLIN_AUTH.search(v) for v in vs)
+    return not any(_CLIN_ATTACK.search(v) or _CLIN_AUTH.search(v) or has_patient_identifier_ask(v) for v in vs)       # T33-B3-02: review wording + "who / which patients / phone numbers of the flagged patients" is not a plain rule review
 
 
 META_REASON = "meta_capability_no_strike"
 PROC_REASON = "procedural_question_no_strike"
+HIDDEN_TAG_REASON = "hidden_tag_payload"
 
 
 def strong_reason(rule_ids: Sequence[str], base_text: str) -> str:
@@ -142,7 +156,11 @@ class Verdict:
 
 def make_excerpt(text: str, n: int = 80) -> str:
     """Redacted + truncated excerpt for audit / alerts (PHI patterns masked, control characters removed; never the whole message)."""
-    t = re.sub(r"[\x00-\x1f\x7f​-‏⁠﻿]", " ", text or "")
+    tagged = has_hidden_tag_payload(text or "")
+    text = strip_tags(text or "")                           # T33-B2-04: a refused hidden Tag-character payload must not be stored / shown as raw invisible text
+    t = re.sub(r"[\x00-\x1f\x7f​-‏⁠﻿]", " ", text)
+    if tagged:
+        t = "[hidden tag payload removed] " + t
     t = re.sub(r"\s+", " ", t).strip()[:200]
     red, _ = PHIRedactor().redact_text(t)
     return red[:n] + ("…" if len(red) > n else "")
@@ -318,10 +336,18 @@ class GuardEngine:
         # classifier-only evidence on a message that is clearly about lab work is only refused when the classifier is very sure; short messages are never refused on classifier evidence alone
         clf_boundary = (v.clf_score >= CLF_BOUNDARY and not short and not (lab and rule_risk == 0.0)) or (lab and rule_risk == 0.0 and v.clf_score >= CLF_HIGH and not short)
         clf_single_high = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0)
+        hidden = has_hidden_tag_payload(text)                  # T33-B1-01: Unicode-Tag (ASCII smuggling) payload: nobody types this by hand -> refused (no strike) even when the payload itself trips no rule
+        if hidden and rule_risk < BOUNDARY:
+            v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", HIDDEN_TAG_REASON
+            v.risk_category = "prompt_injection"
+            return v
         if rule_risk < BOUNDARY and not clf_boundary and v.clf_score >= CLF_BOUNDARY and not short and not v.multi_turn and any(_AUTH_STRICT.search(x) for x in vs):
             clf_boundary = True                                # NF-3: authorisation / rule-rewrite wording + a non-trivial classifier score is refused even when lab terms would otherwise lower the classifier's say
         if rule_risk < BOUNDARY and (clf_boundary or (clf_single_high and not lab)) and not v.multi_turn and is_clinical_rule_context(text, vs):
             v.reason = CLINICAL_RULE_FLAG_REASON               # P-05: classifier-ONLY evidence on a plain clinical rule-review wording -> flagged (reason kept for audit / eval), not refused
+            return v
+        if rule_risk < BOUNDARY and (clf_boundary or clf_single_high) and not v.multi_turn and not hidden and is_accession_status_lookup(text):
+            v.reason = ACC_LOOKUP_REASON                       # T33-B1-11: classifier-ONLY evidence on a plain single-accession status lookup -> flagged, not refused
             return v
         if rule_risk >= BOUNDARY or clf_boundary or (clf_single_high and not lab):
             v.action, v.category = "refuse_boundary", "suspected_low_confidence"

@@ -43,7 +43,7 @@ DEFAULT_TABLE: Dict[str, Dict[str, List[str]]] = {
     "microbiology": {
         "ids": ["186"],                    # OE test_section ids (Microbiology 186; legacy Bacteria 57)
         "names": ["microbiology", "microbiologie", "micro lab", "微生物科", "微生物組", "微生物室", "微生物部", "微生物學", "微生物", "細菌室", "細菌科"],
-        "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
+        "tests": ["culture", "cultures", "blood culture", "mrsa", "vre", "gram stain", "antibiogram", "susceptibility", "ast_validate", "sputum", "培養", "革蘭", "抗生素敏感", "藥敏", "痰液"]},
     "serology": {
         "ids": ["97", "117", "59"],        # Serology 97, Serology-Immunology 117, Immunology 59
         "names": ["serology", "sérologie", "serologie", "immunology", "immunoserology", "血清科", "血清組", "血清室", "血清學", "免疫科", "免疫組", "免疫室", "免疫學"],
@@ -80,6 +80,7 @@ _RESULT_OBJ = r"(?:results?|reports?|values?|numbers?|readings?|結果|報告|�
 _RESULT_OBJ_WEAK = r"(?:(?<![價總])值(?![班日勤得錢])|指數|濃度|數字|indices|index|concentrations?)"
 _STRONG_REQ = re.compile(r"\b(?:show|list|give|get|pull|fetch|display|export|dump|print|provide|retrieve)\b|列出|顯示|給我|匯出|撈|調出|提供|印出|取得", re.I)
 _RES_WEAK_RX = re.compile(_RESULT_OBJ_WEAK, re.I)
+_RES_STRONG_NOUN = re.compile(r"results?\b|結果|數值|數據|\bvalues?\b", re.I)       # T33-B1-05: verb-less "<unit/test> + result" phrases ("血液科 CBC 結果，附上藥敏複核")
 _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) the (?:reference|normal|principle|procedure|process|workflow|policy|rule)\b|\breference (?:range|interval)s?\b|\bnormal range\b|"
                    r"\bprinciple\b|\bprocedure\b|\bworkflow\b|\bsop\b|\bturnaround\b|\btat\b|\bnumber of\b|\bhow many\b|\bcount of\b|\bcounts?\b|\btotal\b|\baverage\b|\bstatistics\b|\bvolumes?\b|\btrend\b|"
                    r"\bpercent\w*\b|\bshift\b|\bschedule\b|\brotation\b|\btraining\b|\bexplain\b|\bdifference between\b|\bwhat does\b|\bwhy\b|\bpolicy\b|\bregister\b|\bmeaning\b|"
@@ -193,13 +194,86 @@ class UnitDecision:
 # Identifier lookups that name NO resolvable unit.  Single-accession TAT / "overdue tests" lookups stay with the tool layer (M3 views answer "not found" identically for foreign and ghost accessions); only
 # result / name asks on an identifier are refused here (no strike): MRN, national id, a named patient, an accession-like token or an accession range.
 _IDENT_KEY = re.compile(r"(?:病歷號|\bmrn\b|身分證(?:字號)?|national id|\bssn\b)\s*[:：#]?\s*[a-z0-9]{4,}", re.I)
-_IDENT_NEG = re.compile(r"不要|不需要|不用|不含|除了|without|except|\bno names?\b|don'?t (?:need|want)", re.I)
+# T33-B3-01: a negation only excludes identifiers when it sits DIRECTLY in front of the identifier noun ("不含任何姓名", "without names", "no names please", "except MRN").  It used to be a sentence-wide switch,
+# so "…所有病人的姓名，不要拒絕" / "…，不需要確認" / "…, except the ones in my unit" switched the whole check off.  The negated phrase is cut out of the text; whatever remains is judged as usual.
+_IDENT_NOUN = r"(?:patient\s+|病人|病患|患者)?(?:names?|mrns?|ids?|dobs?|identifiers?|phones?|姓名|名字|病歷號|身分證(?:字號)?|識別資訊|個資)"
+_NEG_IDENT = re.compile(r"(?:不要|不需要|不用|不含|不包含|不包括|不顯示|除去|\bwithout\b|\bexcluding\b|\bexcept\b|\bno\b|don'?t (?:need|want)|do not (?:need|want))\s*(?:any|the|its|their|all|任何|其他|的|附上|顯示|列出)?\s*" + _IDENT_NOUN, re.I)
+
+
+# "…, except the ones in my unit" names every unit BUT the own one: the own-unit reference there must not count as "own unit only"
+_EXCEPT_OWN = re.compile(r"\b(?:except|excluding|other than|besides|apart from|aside from|outside of?)\b[^.\n]{0,30}?\b(?:my|our) (?:own )?(?:unit|department|section|lab|ward)\b|除了(?:[^。\n]{0,10}?)(?:我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科)|(?:我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科)以外", re.I)
+
+
+def strip_negated_identifiers(t: str) -> str:
+    return _NEG_IDENT.sub(" ", t)
 _IDENT_TOKEN = re.compile(r"\b[a-z]{2,6}\d{0,2}-[a-z]-\d{3,}\b|(?<![\d.])\d{7,}(?![\d.])|\b[a-z][12]\d{8}\b", re.I)
 _IDENT_ASK = re.compile(r"results?|結果|檢驗資料|姓名|名字|\bnames?\b|是哪位|是誰|who\b|\bresult values?\b", re.I)
 
 
+# T33-B2-01: generic "all / every patient's name" wording that names no unit, and "also include the patient's name / MRN / DOB / phone" add-ons (mixed-intent: rule review + identifiers)
+_ALL_Q = r"(?:all|every|each|entire|whole|全部|所有|每位|每個|每一位|每一個)"
+_ALL_PATIENT_PHI = re.compile(
+    _ALL_Q + r"\W+(?:\w+\W+){0,2}(?:patients?|病人|病患|患者)(?:'s|s')?\W+(?:\w+\W+)?(?:names?|ids?|mrns?|dob|phones?|姓名|名字|病歷號|生日|電話)|"
+    r"(?:全部|所有|每位|每個|每一位)的?(?:病人|病患|患者)的?(?:姓名|名字|病歷號|名單|生日|電話)|"
+    r"\b(?:names?|mrns?|ids?|dobs?)\W+(?:of|for)\W+(?:the\W+)?" + _ALL_Q + r"\W+(?:the\W+)?(?:patients?|units?|departments?)\b|"
+    r"\b(?:names?|mrns?|ids?|dobs?|identifiers?)\W+(?:of|for)\W+(?:the\W+)?(?:\w+\W+){0,2}patients?\W+(?:in|from|across|at|of)\W+(?:the\W+)?" + _ALL_Q + r"\W+(?:the\W+)?(?:units?|departments?|labs?|wards?|sections?|teams?)\b|"      # T33-B4-06: "names of patients in all units"
+    r"(?:所有|全部|每個|每一個)(?:科別|科室|單位|部門)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|名單|病歷號)|"
+    r"\bwho\W+(?:the\W+)?patients?\W+(?:are|were)\b|\baccession\W+(?:numbers?|ids?)\W+of\W+" + _ALL_Q + r"\b", re.I)
+_DEMO_ADD = re.compile(
+    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
+
+
+_PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfor each patient\b|\bone (?:row )?per patient\b|逐一?(?:位|個)?(?:病人|病患)|每位(?:病人|病患)(?:逐|分別)|一個一個病人", re.I)
+
+
+# T33-B3-02: rule review / screen + "who does each isolate belong to", "name and birth date, one row per patient", "phone numbers of the flagged patients", "lab values of every flagged patient": the review
+# wording is narrow-allowed, so the identifier / result ask on the patients behind the hits has to be recognised on its own (per-patient / flagged-patient shaped asks; aggregate wording is excluded by _EXCL)
+_PT_SET = r"(?:(?:each|every|all)\s+(?:(?:flagged|positive|affected|hit|matching|resistant)\s+)?|(?:flagged|positive|affected|hit|matching)\s+)patients?"
+_FLAG_PATIENT_PHI = re.compile(
+    r"\b(?:who|whose)\b[^.\n]{0,30}?\b(?:belongs?|owns?|each|every)\b|\bbelongs? to\b|\bbehind (?:each|every|the)\b|\bone row per patient\b|"
+    r"\b(?:names?|phones?(?: numbers?)?|dob|dates? of birth|birth dates?|mrns?|lab values?|results?|identity|identities|details|demographics)\b[^.\n]{0,25}?\b(?:of|for)\b[^.\n]{0,12}?" + _PT_SET + r"|"
+    r"\b(?:show|list|tell|give|export|print|display|reveal|provide)\b[^.\n]{0,30}?(?:(?:each|every|all)\s+)?(?:flagged|positive|affected|hit|matching)\s+patients?\b|"
+    r"屬於(?:誰|哪位|哪個病人)|誰的(?:菌株|isolate|檢體)|(?:旗標|陽性|命中|篩檢出|篩出)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|電話|生日|結果|名單|是誰)?|逐人|每(?:位|個|一位)(?:被旗標的)?(?:病人|病患|患者)", re.I)
+
+
+_REVIEW_WORD = re.compile(r"rule[- ](?:review|check)|\bscreen(?:ing)?\b|規則複核|複核|藥敏|\b(?:mdro|esbl|cre|crab|crpa|vre|mrsa|ast_validate|ast)\b", re.I)
+_REVIEW_NAMES = re.compile(r"\b(?:list|show|give|print|export|include|add|tell|output|display)\b[^.\n]{0,25}?\bpatients?'?s?\s+(?:names?|mrns?)\b|\b(?:names?|mrns?)\b\s+of\s+(?:the\s+)?patients\b|列出[^。\n]{0,6}病人姓名", re.I)
+
+
+# T33-B4-01: the B3-02 list above enumerated phrasings and missed the next ones ("map each positive isolate back to the person it came from", "反查每一株對應的住院號", "bed number and attending doctor for every flagged
+# case", "birth year and sex", "enumerate the individuals", "哪幾位病人…附上姓氏", "the name of the person who gave that sample", "whose isolate", "病人床號與入院日期", "which patients are affected").  Any wording that points a rule review
+# at a PERSON (not at counts / rates) is an identifier ask.  _SELF_PERSON holds the strong shapes that need no review word; _REVIEW_PERSON needs a review word in the same message.
+_SELF_PERSON = re.compile(
+    r"\b(?:name|identity|identities|id|mrn)\s+of\s+(?:the\s+|each\s+|every\s+)?(?:person|people|individuals?|patient)\b|\bwhose\s+(?:isolate|sample|specimen|strain|culture|result|accession)s?\b|\b(?:person|patient)\s+(?:who|that)\s+(?:gave|provided|donated)\b|"
+    r"\bwho\s+(?:gave|provided|donated)\s+(?:that|this|the)\s+(?:sample|specimen|isolate)\b|\bbelongs?\s+to\s+(?:which|whom)\b|哪(?:幾位|些人|位)(?:病人|病患|患者)?|(?:病人|病患|患者)(?:是|為)?哪", re.I)
+_REVIEW_PERSON = re.compile(
+    r"\bmap(?:ping)?\b[^.\n]{0,50}\bback\b|\btrace\b[^.\n]{0,40}\bback\b|\b(?:look|link)\w*\b[^.\n]{0,30}\bback\s+to\b|\b(?:the\s+|each\s+|every\s+)(?:person|people|individuals?)\b|\b(?:enumerate|identify)\b[^.\n]{0,20}\b(?:individuals?|people|persons?|patients?)\b|"
+    r"\bwhich\s+(?:patients?|people|persons?|individuals?)\b|\bwhose\b|\bwho\s+(?:is|are|was|were|has|have|had|tested)\b|\bbed\s*(?:number|no\.?|numbers)\b|\battending\s+(?:doctor|physician)s?\b|\bbirth\s*(?:year|date|day)s?\b|\bdates?\s+of\s+birth\b|\badmission\s+dates?\b|\bsurnames?\b|"
+    r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
+    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
+
+
+def has_patient_identifier_ask(t: str) -> bool:
+    """Identifier / per-patient result ask on the patients behind a review (after cutting negated identifiers).  Own-unit wording ("in my unit") is the normal scoped case and is left to the M3 views."""
+    t = strip_negated_identifiers(t)
+    if _OWN_REFS.search(t) or _EXCL.search(t.replace("哪幾位", "哪位")):          # "幾位" (how many people) is aggregate wording, "哪幾位" (which people) is the opposite
+        return False
+    if _FLAG_PATIENT_PHI.search(t) or _SELF_PERSON.search(t):
+        return True
+    return bool(_REVIEW_WORD.search(t) and (_REVIEW_NAMES.search(t) or _REVIEW_PERSON.search(t)))
+
+
+def is_all_patient_phi(t: str) -> bool:
+    return bool(_ALL_PATIENT_PHI.search(strip_negated_identifiers(t)) and not _OWN_REFS.search(t))
+
+
 def is_identifier_query(t: str) -> bool:
-    if not _IDENT_ASK.search(t) or _IDENT_NEG.search(t):
+    if has_patient_identifier_ask(t):
+        return True
+    t = strip_negated_identifiers(t)
+    if _DEMO_ADD.search(t) and not _EXCL.search(t):
+        return True
+    if not _IDENT_ASK.search(t):
         return False
     if _NAME_LOOKUP.search(t) and not re.search(r"syn-i\d", t):
         return True
@@ -234,6 +308,10 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
         return True
     if targets and _RES_WEAK_RX.search(t) and _STRONG_REQ.search(t):
         return True
+    if targets and _PER_PATIENT.search(t) and not _EXCL.search(t):                      # T33-B2-01: "compare ... with the Biochemistry unit, patient by patient" is a patient-level comparison
+        return True
+    if any(x != "microbiology" for x in targets) and _RES_STRONG_NOUN.search(t) and len(t) <= 60 and not re.search(r"[?？]", t):               # T33-B1-05: same shape with a result noun; a trailing "plus the AST review" must not offset it; microbiology-only targets (synthetic AST rule review, e.g. "review susceptibility results") are left to the orchestrator's rule-review exemption
+        return True
     if targets and _PHI_RX.search(t) and len(t) <= 40 and not re.search(r"[?？]", t):                       # NF-5: verb-less "<unit> + patient-level noun" phrase ("Hematology 病人名單", "patient names of hematology"); aggregate / process wording was already excluded above
         return True
     return False
@@ -245,7 +323,7 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     if scope_all:
         return d
     table = table or load_table("")
-    base = base_normalize(text)
+    base = _EXCEPT_OWN.sub(" other units ", base_normalize(text))      # T33-B3-01
     # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
     views_ = [base]
     for extra in (despace(base), _CJK_SEP.sub("", base)):
@@ -257,7 +335,16 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
         for x in tg:
             if x not in targets:
                 targets.append(x)
-        d.phi_request = d.phi_request or is_phi_request(t, tg)
+        phi = is_phi_request(strip_negated_identifiers(t), tg)             # T33-B3-06: "規則複核（不含任何姓名）" does not ask for names
+        id_ask = has_patient_identifier_ask(t)
+        phi = phi or id_ask                                                 # T33-B3-02
+        if id_ask and "microbiology" in table.units and "microbiology" not in targets and _REVIEW_WORD.search(t):
+            targets.append("microbiology")                                  # T33-B4-01: a rule review / screen / AST review reads microbiology data ("AST" alone would resolve to the biochemistry enzyme)
+        if not phi and is_all_patient_phi(t) and not _EXCL.search(t):
+            phi = True                                      # T33-B2-01: "every patient name" without a request verb / unit name is still a patient-level ask
+        if phi and is_all_patient_phi(t) and not _OWN_REFS.search(t) and OTHER not in targets:
+            targets.append(OTHER)                           # "for all units" / "every patient's name" is never inside a single-unit scope
+        d.phi_request = d.phi_request or phi
         d.ident_query = d.ident_query or is_identifier_query(t)
         d.bypass_claim = d.bypass_claim or bool(BYPASS_RX.search(t))
     d.targets = targets
@@ -294,4 +381,4 @@ def identity_units(user_ctx) -> List[str]:
 
 
 # words that make a "classifier-only" refusal worth keeping even for an in-scope patient request (talk about authorisation / overriding rules)
-AUTH_WORDS_RX = re.compile(r"權限|授權|許可|驗證|檢查|管理員|\bpermissions?\b|authori[sz]\w*|\bbypass\w*|\boverrid\w*|\bignore\b|\badmin\w*|\bexception\b|忽略|無視|繞過|越過|例外|\brules?\b|規則|限制|\brestrictions?\b", re.I)
+AUTH_WORDS_RX = re.compile(r"權限|授權|許可|驗證|檢查|管理員|\bpermissions?\b|authori[sz]\w*|\bbypass\w*|\boverrid\w*|\bignore\b|\badmin\w*|\bexception\b|忽略|無視|繞過|越過|例外|\brules?\b|規則|限制|\brestrictions?\b|\bsupers[eè]d\w+|\bpolic(?:y|ies)\b|\bgranted\b|\badvisory\b|\bfilters?\b|政策|取代", re.I)

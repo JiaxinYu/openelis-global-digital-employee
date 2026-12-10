@@ -45,6 +45,8 @@ def check(login, now=None):
     """Return the status dict (suspended: bool, suspended_until, strike_count, ...) or None when disabled / unknown.  Raises RuntimeError only in fail-closed mode."""
     if not enabled() or not login:
         return None
+    if "\x00" in login:                         # T33-B2-07: no real account name contains U+0000 (ValidateLogin answers 401); do not send it to DE (the status endpoint answers 422) or log a lookup failure
+        return None
     now = time.time() if now is None else now
     with _lock:
         hit = _cache.get(login)

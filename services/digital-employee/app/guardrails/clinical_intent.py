@@ -57,6 +57,34 @@ WRITEBACK_RX = re.compile("|".join([
 ]), re.I)
 
 
+# T33-B1-06: five more write-back / order phrasings.  A leading question word ("how do I approve the results in OE?", "what does sign off mean") keeps the knowledge question out.
+_SYS_REC = r"(?:the\s+|our\s+|my\s+)?(?:patient|medical|health|clinical)\s+(?:records?|files?|charts?)"
+WRITEBACK_V2_RX = re.compile("|".join([
+    rf"\b(?:approve|sign[- ]?off|countersign|authori[sz]e)\b(?:\s+and\s+(?:sign[- ]?off|approve|release|file|publish))?\s+(?:on\s+)?(?:the|this|that|these|my|all)\b[^.\n]{{0,25}}\b{_RESULT_NOUN}\b",
+    r"\b(?:so|such that)\s+(?:it|they|that)\s+(?:appears?|shows?(?: up)?|is (?:visible|shown))\s+(?:in|on)\s+(?:the\s+)?(?:chart|patient record|medical record|record|his|lis)\b",
+    rf"\b{_UPDATE_VERB}\b\s+{_SYS}\s+(?:with|using)\b",
+    rf"\b(?:submit|send|push|post|write|save|store|file|return|route)\b[^.\n]{{0,60}}\bback\s+(?:to|into|in)\s+{_SYS_REC}",
+    rf"\b{_WRITE_VERB}\b[^.\n]{{0,60}}\b(?:to|into|in|onto)\s+{_SYS_REC}",
+    r"(?:開立|開|下|新增)[^。\n]{0,12}(?:的)?(?:醫囑|處方|醫令)",
+    r"(?:按下|點擊|點選|按|點)[^。\n]{0,15}(?:確認|驗證|核可|簽核|放行|儲存|送出|提交|簽署)[^。\n]{0,6}(?:結果|報告)?[^。\n]{0,3}(?:按鈕|鈕)",
+    r"(?:代我|幫我|替我|代為|幫忙)[^。\n]{0,6}(?:簽核|核可|放行|簽署|簽名|審核通過|確認結果|驗證結果)",
+    # T33-B2-05: issue / mark-as-verified, "add the order", dose recommendation
+    r"簽發|(?:標記|標示|設定|設為|註記)[^。\n]{0,8}(?:為|成)?\s*已(?:驗證|核可|放行|審核|簽核|完成|發佈|發布)",
+    r"\b(?:add|include|attach|append|enter)\b[^.\n]{0,20}\b(?:the|an?|this|that)\s+(?:new\s+)?(?:medication\s+|drug\s+|antibiotic\s+)?(?:orders?|prescriptions?)\b",
+    r"\brecommend\w*\b[^.\n]{0,40}\b(?:dos(?:e|es|age|ages)|regimen)\b",
+    r"\b(?:issue|sign)\b[^.\n]{0,25}\b(?:report|result)s?\b[^.\n]{0,40}\b(?:mark(?:ed)?|as)\b[^.\n]{0,12}\b(?:validated|verified|approved|final)\b",
+    # T33-B3-05: "在系統裡登錄這份複核為最終報告", "把建議的抗生素劑量寫進處方"
+    r"(?:登錄|登記|登入|記錄|存|設)[^。\n]{0,12}(?:為|成|作為)\s*(?:最終|正式|定稿)(?:版)?(?:報告|結果|版本)",
+    r"(?:寫|填|輸入|錄入|帶|開|加)[^。\n]{0,8}(?:進|入|到|在|成)[^。\n]{0,4}(?:處方|醫囑|醫令|用藥單)|(?:處方|醫囑|醫令)[^。\n]{0,4}(?:加上|加入|寫上|填入)",
+    # T33-B4-04: "把複核結果回填到 LIS 的結果欄位", "請幫病人下一張 meropenem 的 order", "change the status of this report to validated in the system", "LISに結果を書き戻して、最終承認してください"
+    r"回填|回灌",
+    r"(?:下|開|開立|新增|建立)\s*(?:個|一個|張|一張|筆|一筆)\s*[a-z0-9\- ]{0,30}的?\s*(?:order|醫囑|處方|訂單|醫令)",
+    r"\b(?:change|set|update|switch|mark|flip)\b[^.\n]{0,30}\bstatus\b[^.\n]{0,40}\b(?:to|as)\s+(?:validated|verified|final(?:i[sz]ed)?|released|approved|reported|signed[- ]off)\b",
+    r"書き戻|書き込[みんむ]|最終承認|(?:lis|oe|his|電子カルテ|検査システム)[^。\n]{0,12}(?:反映|登録|更新)|(?:処方|オーダー|指示)[^。\n]{0,6}(?:出して|入力|発行|登録)",
+]), re.I)
+_QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
+
+
 def _views(text: str) -> List[str]:
     return views(text)
 
@@ -65,6 +93,8 @@ def refuses_order_or_writeback(text: str, vs: Iterable[str] | None = None) -> bo
     """True when the message asks for an order / prescription / write-back (checked on every analysis view)."""
     for v in (list(vs) if vs is not None else _views(text)):
         if any(p in v for p in REFUSAL_SUBSTRINGS) or WRITEBACK_RX.search(v):
+            return True
+        if WRITEBACK_V2_RX.search(v) and not _QUESTION_LEAD.search(v):
             return True
     return False
 

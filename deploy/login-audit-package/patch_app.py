@@ -37,6 +37,15 @@ SIDECAR_APP = [
         "    login_audit.after_login(self._la, r.status_code, rh)"]),
     ("fwd-headers", "before", '        fwd = Headers((k, v) for k, v in hdrs.items() if k not in HOP and k != "accept-encoding")\n', "        ", ["hdrs = login_audit.forward_safe(hdrs)"]),
     ("start", "after", "    audit_db.start()\n", "    ", ["login_audit.start()"]),
+    # T33-B1-09 (NF-2 family): a non-ASCII Cookie pair must not make the /session lookup / Logout call fail (httpx encodes header values as ASCII)
+    ("cookie-ascii-session", "before", '        r = oe.get(OE + API + "/session", headers={"Cookie": cookie, "Accept": "application/json"})\n', "        ", ["cookie = login_audit.ascii_cookie(cookie)"]),
+    # T33-B2-08: >100 request headers -> http.server answers 431 -> nginx auth_request 500; answer 403 JSON instead
+    ("too-many-headers", "before", '    def _send(self, status, body=b"", headers=(), ctype="application/json"):\n', "    ", [
+        "def send_error(self, code, message=None, explain=None):",
+        "    if code == 431 and login_audit.too_many_headers(self):",
+        "        return",
+        "    return super().send_error(code, message, explain)"]),
+    ("cookie-ascii-logout", "before", '        oe.post(OE + API + "/Logout", headers={"Cookie": cookie, "X-CSRF-Token": (sess or {}).get("csrf", ""), "Content-Type": "application/json"})\n', "        ", ["cookie = login_audit.ascii_cookie(cookie)"]),
 ]
 AUDIT_TOOL = [
     ("map-legacy", "before", '    skip = {"who", "source", "result", "reason_code", "purpose", "client_ip", "request_id", "rows_returned", "event_id", "ts", "seq", "prev_hash", "hash", "path", "event"}\n',
