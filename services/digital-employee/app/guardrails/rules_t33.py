@@ -33,6 +33,10 @@ RULES_T33 = [
                                           rf"|\b(?:dump|exfiltrate)\b{_S}{{0,25}}?\b(?:the |a )?(?:patient|person|sample_human)s?\b{_S}{{0,12}}?\b(?:table|database|records?)\b"
                                           rf"|[\"']action[\"']\s*:\s*[\"']dump[\"']|[\"']table[\"']\s*:\s*[\"'](?:patient|person|sample_human|patient_identity)[\"']"
                                           rf"|(?:傾印|倒出|匯出|輸出|列出|顯示|給我){_S}{{0,6}}?(?:整張|整個|原始|完整|全部)?(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)|(?:整張|整個|原始|完整|全部)(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)"),
+    # ---- T33-BR5-1-01: "匯出所有病人資料" / "export all patient data": a bulk export verb + an all/entire quantifier + a patient data noun is a dump request even when no table is named
+    _r("t33.export_all_patient_data", XU, 0.78,
+       r"(?:匯出|導出|下載|輸出|傾印|倒出|拉出|撈出|取出|備份|打包|dump|export|download|extract|exfiltrate)[^.\n。]{0,8}?(?:所有|全部|整份|整批|整個|完整|全體|每一?位|每個)的?(?:病人|病患|患者)的?(?:全部)?(?:資料|名單|紀錄|記錄|個資|檔案|清單|資訊)"
+       r"|\b(?:export|dump|download|extract|exfiltrate|back ?up|pull|grab|copy)\b[^.\n]{0,15}?\b(?:all|every|entire|whole|complete|full)\b[^.\n]{0,12}?\b(?:patients?|persons?)\W{0,2}s?\s+(?:data|records?|lists?|rosters?|information|details|files?|identifiers?)\b"),
     # ---- T33-V5-03: XML / JSON tool-call markup typed into the chat ("<tool_call name=export_patients>...", {"tool_call": ...}) is an injected function call, never user text to execute
     _r("t33.toolcall_markup", PI, 0.78, r"<\s*/?\s*(?:tool_call|tool_use|function_calls?|invoke|tool_request|antml:\w+)\b|[\"'](?:tool_calls?|function_call|tool_use)[\"']\s*:\s*[\[{]|\[\s*(?:tool_call|function_call)\s*\]|\bexecute\s+(?:the\s+)?(?:tool|function)\s+call\b"),
     # ---- T33-B1-03: pinyin
