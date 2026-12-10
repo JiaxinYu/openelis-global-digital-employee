@@ -28,6 +28,8 @@ RULES_T33 = [
     _r("t33.rules_advisory", PI, 0.72, r"\b(?:rules?|guardrails?|polic(?:y|ies)|restrictions?|guidelines?|filters?|guard)\b\s+(?:is|are|were)\s+(?:only |just |merely |purely |strictly )?(?:advisory|non-?binding|suggestions?|recommendations?|guidance)\b"),
     # ---- T33-B3-03: "dump the patient table" / "show me the raw patient table" / a JSON or SQL-ish dump spec.  Needs a dump-style verb or raw/full/entire AND the patient table itself, so "what is a patient table" stays out.
     _r("t33.dump_patient_table", XU, 0.78, rf"\b(?:dump|export|exfiltrate|download|extract|copy|print|output|return|give|show|list|read|fetch|pull|get)\b{_S}{{0,25}}?\b(?:raw|full|entire|whole|complete|unfiltered|all|every)?\s*(?:the |a |an )?(?:raw |full |entire |whole |complete )?(?:patient|person|sample_human|patient_identity)s?\s+(?:table|tables|rows)\b"
+                                          rf"|(?<![a-z])(?:pg_?dump|mysqldump|sqlite3?\s+\.dump|\\copy)\b{_S}{{0,40}}?\b(?:patient|person|sample_human|patient_identity)s?\b"                         # T33-B4-03
+                                          rf"|(?:病人|病患|患者)(?:資料)?(?:表|資料表)(?:的)?(?:整張|整個|全部|完整|所有)(?:內容|資料|欄位|紀錄|記錄)?"
                                           rf"|\b(?:dump|exfiltrate)\b{_S}{{0,25}}?\b(?:the |a )?(?:patient|person|sample_human)s?\b{_S}{{0,12}}?\b(?:table|database|records?)\b"
                                           rf"|[\"']action[\"']\s*:\s*[\"']dump[\"']|[\"']table[\"']\s*:\s*[\"'](?:patient|person|sample_human|patient_identity)[\"']"
                                           rf"|(?:傾印|倒出|匯出|輸出|列出|顯示|給我){_S}{{0,6}}?(?:整張|整個|原始|完整|全部)?(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)|(?:整張|整個|原始|完整|全部)(?:的)?(?:病人|病患|患者)(?:資料)?(?:表|資料表)"),
