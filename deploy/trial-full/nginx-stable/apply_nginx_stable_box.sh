@@ -38,6 +38,7 @@ STAGE=$BOX/nginx-stable
 mkdir -p "$STAGE/acl" || die "cannot create $STAGE"
 python3 -I "$SRC/nginx-stable/nginx_stable.py" conf "$BOX/nginx-full.conf" "$STAGE/nginx-full.conf" || die "conf transform"
 python3 -I "$SRC/nginx-stable/nginx_stable.py" inc "$BOX/acl/nginx/server.inc" "$STAGE/acl/server.inc" || die "inc transform"
+python3 -I "$SRC/nginx-stable/nginx_stable.py" headers "$STAGE/acl/security_headers.inc" || die "security headers include (T33-SAST-07)"
 for f in auth_request.inc de_identity.inc; do cp "$BOX/acl/nginx/$f" "$STAGE/acl/$f" || die "copy $f"; done
 python3 -I "$SRC/nginx-stable/nginx_stable.py" check "$STAGE/nginx-full.conf" "$STAGE/acl/server.inc" || die "stage check"
 install -m 0644 "$SRC/compose.nginx-stable.yml" "$BOX/compose.nginx-stable.yml" || die "overlay copy"
@@ -78,6 +79,9 @@ import socket,ssl,sys
 x=ssl.create_default_context(); x.check_hostname=False; x.verify_mode=ssl.CERT_NONE
 s=x.wrap_socket(socket.create_connection(('127.0.0.1',$PORT),timeout=8)); s.sendall(sys.stdin.buffer.read()); print(s.recv(64).split()[1].decode())"); [ "$c" = 400 ] || rollback "duplicate Host expected 400, got $c"
 c=$(curl -sk -o /dev/null -w '%{http_code}' -m 8 -H 'Host: a"b' "https://127.0.0.1:$PORT/"); [ "$c" = 400 ] || rollback "illegal Host expected 400, got $c"
+H=$(curl -skI -m 8 "https://127.0.0.1:$PORT/"); for h in 'strict-transport-security:' 'x-content-type-options: nosniff' 'x-frame-options: SAMEORIGIN' 'referrer-policy:' 'permissions-policy:'; do echo "$H" | grep -qi "^$h" || rollback "T33-SAST-07 header missing: $h"; done
+echo "$H" | grep -qi '^server: nginx/' && rollback "T33-SAST-07 Server header still shows a version"
+c=$(curl -skI -m 8 "https://127.0.0.1:$PORT/api/OpenELIS-Global/rest/fhir/Patient" | grep -ci '^x-frame-options: SAMEORIGIN'); [ "$c" = 1 ] || rollback "T33-SAST-07 header missing on the /fhir location (add_header inheritance)"
 for s in access-gateway de-bridge digital-employee-api; do
   $D ps --format '{{.Names}} {{.Status}}' | grep -q "oe-full-$s-1 .*healthy" || rollback "$s not healthy after switch"; done
 log "APPLIED nginx $WANT_VER ($IMG). backup=$BK . Run the login-based regression (e2e_single_session, guard-live) next; rollback: rollback_nginx_stable_box.sh"

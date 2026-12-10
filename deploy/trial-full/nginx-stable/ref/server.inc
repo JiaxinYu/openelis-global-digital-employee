@@ -22,11 +22,17 @@ location = /_acl_auth {
 }
 
 location @acl_403 {
+    # [nginx-stable:sec-headers begin] T33-SAST-07: this location has its own add_header (parent headers are not inherited)
+    include /etc/nginx/acl/security_headers.inc;
+    # [nginx-stable:sec-headers end]
     default_type application/json;
     add_header X-ACL-Reason $acl_reason always;
     return 403 '{"error":"forbidden","reason":"$acl_reason","message":"Access denied by the access gateway.","suspended_until":"$acl_until","detail":"$acl_detail"}';
 }
 location @acl_401 {
+    # [nginx-stable:sec-headers begin] T33-SAST-07: this location has its own add_header (parent headers are not inherited)
+    include /etc/nginx/acl/security_headers.inc;
+    # [nginx-stable:sec-headers end]
     default_type application/json;
     add_header X-ACL-Reason $acl_reason always;
     # [login-audit:begin 401-superseded]
@@ -39,6 +45,9 @@ location @acl_401 {
 
 # (c) FHIR: every path containing /fhir is closed at the edge (embedded HAPI servlet, /rest/fhir/*, anything else)
 location ~* /fhir {
+    # [nginx-stable:sec-headers begin] T33-SAST-07: this location has its own add_header (parent headers are not inherited)
+    include /etc/nginx/acl/security_headers.inc;
+    # [nginx-stable:sec-headers end]
     default_type application/json;
     add_header X-ACL-Reason fhir_blocked always;
     return 403 '{"error":"forbidden","reason":"fhir_blocked","message":"FHIR endpoints are not exposed."}';

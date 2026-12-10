@@ -3,6 +3,7 @@
 
   nginx_stable.py conf FILE_IN FILE_OUT   nginx-full.conf template  (T33-B2-09 Host validation, explicit TLS >= 1.2, default_server, native SameSite)
   nginx_stable.py inc  FILE_IN FILE_OUT   acl/nginx/server.inc      (native SameSite)
+  nginx_stable.py headers FILE_OUT       acl/security_headers.inc (T33-SAST-07 security response headers, included at server level AND in every location that has its own add_header)
   nginx_stable.py check FILE...           exit 1 when a file still has the legacy proxy_cookie_path SameSite spelling / lacks the Host validation block
 
 Idempotent (marker blocks).  Never edits in place: FILE_OUT is written whole (stage directory), the live files are untouched.
@@ -32,6 +33,27 @@ TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults 
 """
 
 
+HDR_INC = "include /etc/nginx/acl/security_headers.inc;"
+HBEGIN, HEND = "[nginx-stable:sec-headers begin]", "[nginx-stable:sec-headers end]"
+HEADERS = """# T33-SAST-07 security response headers.  nginx add_header is NOT inherited into a location that has its own add_header, so this file is
+# included at server level and again inside every location that sets add_header (@acl_401, @acl_403, the /fhir block).  All use 'always'
+# (also on 4xx/5xx).  proxy_hide_header drops the upstream's copy so a header is never sent twice.
+# HSTS: 180 days, no includeSubDomains / preload (self-signed trial site; do not pin what a trial host cannot undo).
+# CSP: only frame-ancestors (clickjacking, same as X-Frame-Options); a full script/style CSP is NOT set - OE's React bundle needs inline styles/eval.
+proxy_hide_header Strict-Transport-Security;
+proxy_hide_header X-Content-Type-Options;
+proxy_hide_header X-Frame-Options;
+proxy_hide_header Referrer-Policy;
+proxy_hide_header Permissions-Policy;
+proxy_hide_header Content-Security-Policy;
+add_header Strict-Transport-Security "max-age=15552000" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+add_header Content-Security-Policy "frame-ancestors 'self'" always;
+"""
+
 NOTE = "# P-11: SameSite=Lax on every Set-Cookie of this location (JSESSIONID); native directive, needs nginx >= 1.19.3."
 
 
@@ -46,6 +68,44 @@ def cookie(text):
             out.pop()
         out += [m.group(1) + NOTE, m.group(1) + FLAGS]
     return "\n".join(out)
+
+
+def sec_inc(text):
+    """server.inc: include the header snippet in every location that sets add_header (idempotent)."""
+    out = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        out.append(lines[i])
+        m = re.match(r"^(location\b.*\{)[ \t]*$", lines[i])
+        if m:
+            j, depth, has = i, 0, False
+            while j < len(lines):
+                depth += lines[j].count("{") - lines[j].count("}")
+                has = has or bool(re.match(r"^\s*add_header\b", lines[j]))
+                if depth == 0:
+                    break
+                j += 1
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if has and HBEGIN not in nxt:
+                out += ["    # %s T33-SAST-07: this location has its own add_header (parent headers are not inherited)" % HBEGIN,
+                        "    " + HDR_INC, "    # %s" % HEND]
+        i += 1
+    return "\n".join(out)
+
+
+def sec_conf(text):
+    if HBEGIN in text:
+        return text
+    if "server_tokens" not in re.sub(r"#.*", "", text):
+        text = re.sub(r"^([ \t]*)(map \$http_host \$oe_bad_host)", lambda m: "%sserver_tokens off;   # T33-SAST-07: no nginx version in Server / error pages\n%s%s" % (m.group(1), m.group(1), m.group(2)), text, count=1, flags=re.M)
+        if "server_tokens" not in text:
+            raise SystemExit("STOP: host-check map not found for server_tokens")
+    m = re.search(r"^[ \t]*ssl_protocols .*\n", text, re.M)
+    if not m:
+        raise SystemExit("STOP: ssl_protocols not found")
+    blk = "        # %s T33-SAST-07\n        %s\n        # %s\n" % (HBEGIN, HDR_INC, HEND)
+    return text[:m.end()] + blk + text[m.end():]
 
 
 def conf(text):
@@ -69,7 +129,7 @@ def conf(text):
         if not m:
             raise SystemExit("STOP: ssl_certificate_key not found")
         text = text[:m.end()] + TLS + text[m.end():]
-    return text
+    return sec_conf(text)
 
 
 def check(path):
@@ -80,6 +140,10 @@ def check(path):
         bad.append("legacy proxy_cookie_path SameSite")
     if path.endswith(".conf") and (BEGIN not in t or "$oe_bad_host" not in t):
         bad.append("no Host validation block")
+    if path.endswith(".conf") and (HBEGIN not in t or "server_tokens off" not in t):
+        bad.append("no security-header include / server_tokens off")
+    if path.endswith("server.inc") and sum(l.count(HDR_INC) for l in live) < sum(1 for l in live if re.match(r"\s*add_header\b", l)):
+        bad.append("add_header location without security header include")
     return bad
 
 
@@ -91,9 +155,12 @@ def main(a):
             print(("FAIL %s: %s" % (p, ", ".join(b))) if b else "ok %s" % p)
             rc |= bool(b)
         return rc
+    if len(a) == 2 and a[0] == "headers":
+        open(a[1], "w", encoding="utf-8").write(HEADERS)
+        return 0
     if len(a) == 3 and a[0] in ("conf", "inc"):
         src = open(a[1], encoding="utf-8").read()
-        open(a[2], "w", encoding="utf-8").write(conf(src) if a[0] == "conf" else cookie(src))
+        open(a[2], "w", encoding="utf-8").write(conf(src) if a[0] == "conf" else sec_inc(cookie(src)))
         return 0
     print(__doc__)
     return 2

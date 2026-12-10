@@ -30,7 +30,8 @@ def block(text, header):
 
 def test_reference_files_are_regenerated_byte_identical():
     assert ns.conf(LEGACY_IN.read_text()) == REF_CONF.read_text()
-    assert ns.cookie(LEGACY_INC.read_text()) == REF_INC.read_text()
+    assert ns.sec_inc(ns.cookie(LEGACY_INC.read_text())) == REF_INC.read_text()
+    assert ns.HEADERS == (NS / "ref" / "security_headers.inc").read_text()
 
 
 def test_no_legacy_proxy_cookie_path_samesite_left():
@@ -114,3 +115,67 @@ def test_overlay_pins_digest_and_scripts_are_safe():
     assert digest in ap and "rollback" in ap and "T33-B2-09" in ap
     assert "docker rm" not in ap and "oe-full-proxy-1" in ap
     assert "up -d --no-deps" in (NS / "rollback_nginx_stable_box.sh").read_text()
+
+
+# ---- T33-SAST-07: security response headers --------------------------------------------------------------------------------------------
+SEC = NS / "ref" / "security_headers.inc"
+WANT = {"Strict-Transport-Security": "max-age=15552000", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN",
+        "Referrer-Policy": "strict-origin-when-cross-origin", "Content-Security-Policy": "frame-ancestors 'self'"}
+
+
+def test_sast07_header_snippet_content():
+    t = SEC.read_text()
+    assert t == ns.HEADERS
+    adds = dict(re.findall(r'^add_header (\S+) "([^"]*)" always;$', t, re.M))
+    for k, v in WANT.items():
+        assert adds[k] == v, k
+    assert "includeSubDomains" not in t.split("add_header Strict")[1].split("\n")[0] and "preload" not in t.split("add_header Strict")[1].split("\n")[0]
+    assert int(re.search(r"max-age=(\d+)", adds["Strict-Transport-Security"]).group(1)) <= 31536000
+    perm = adds["Permissions-Policy"]
+    assert all(f"{f}=()" in perm for f in ("camera", "microphone", "geolocation"))
+    assert "Content-Security-Policy-Report-Only" not in t and "script-src" not in t     # full CSP deliberately not set
+    for h in adds:  # upstream copies are dropped so nothing is sent twice
+        assert f"proxy_hide_header {h};" in t, h
+    assert all(l.endswith("always;") for l in t.splitlines() if l.startswith("add_header"))
+
+
+def test_sast07_server_tokens_off_and_include_at_server_level():
+    conf = REF_CONF.read_text()
+    assert re.search(r"^\s*server_tokens off;", block(conf, "http {"), re.M)
+    srv = conf[conf.index("listen 443"):]
+    assert ns.HDR_INC in srv.split("location / {")[0]      # server level (parent of every location that has no add_header)
+
+
+def test_sast07_every_add_header_location_includes_the_snippet():
+    # nginx drops inherited add_header in a location that defines its own -> each such location must include the snippet again
+    for f in (REF_CONF, REF_INC):
+        text = f.read_text()
+        locs = [m.start() for m in re.finditer(r"^\s*location\b[^\n]*\{", text, re.M)]
+        n_own = 0
+        for s in locs:
+            b = block(text[s:], text[s:].split("\n", 1)[0].strip())
+            body = "\n".join(l.split("#", 1)[0] for l in b.splitlines())
+            if re.search(r"^\s*add_header\b", body, re.M):
+                n_own += 1
+                assert ns.HDR_INC in body, (f.name, text[s:].split("\n", 1)[0])
+        if f is REF_INC:
+            assert n_own == 3      # @acl_403, @acl_401, /fhir
+    assert ns.check(str(REF_CONF)) == [] and ns.check(str(REF_INC)) == []
+
+
+def test_sast07_transform_adds_headers_idempotently_and_check_flags_missing(tmp_path):
+    once = ns.conf(LEGACY_IN.read_text())
+    assert ns.conf(once) == once and once.count(ns.HDR_INC) == 1
+    inc = ns.sec_inc(ns.cookie(LEGACY_INC.read_text()))
+    assert ns.sec_inc(inc) == inc and inc.count(ns.HDR_INC) == 3
+    f = tmp_path / "x.conf"
+    f.write_text(once.replace("server_tokens off;", "").replace(ns.HDR_INC, ""))
+    assert any("server_tokens" in b for b in ns.check(str(f)))
+    g = tmp_path / "server.inc"
+    g.write_text(ns.cookie(LEGACY_INC.read_text()))
+    assert any("add_header" in b for b in ns.check(str(g)))
+
+
+def test_sast07_apply_script_stages_the_snippet():
+    ap = (NS / "apply_nginx_stable_box.sh").read_text()
+    assert 'nginx_stable.py" headers "$STAGE/acl/security_headers.inc"' in ap
