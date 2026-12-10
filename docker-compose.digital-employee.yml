@@ -57,6 +57,7 @@ services:
       - "${DIGITAL_EMPLOYEE_PORT:-8090}:8000"
     environment:
       - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:-dev-only-bridge-secret-change-in-production}
+      - DE_ALLOW_DEV_BRIDGE_SECRET=${DE_ALLOW_DEV_BRIDGE_SECRET:-true}   # dev compose only: the production app refuses the built-in dev secret (T33-SAST-01)
       - BRIDGE_MAX_SKEW_SECONDS=${BRIDGE_MAX_SKEW_SECONDS:-30}
       - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD:-oe_agent_app_change_me}@db.openelis.org:5432/clinlims}
       - CLINLIMS_RO_DATABASE_URL=${CLINLIMS_RO_DATABASE_URL:-postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD:-oe_agent_ro_change_me}@db.openelis.org:5432/clinlims}

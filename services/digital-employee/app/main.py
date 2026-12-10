@@ -20,7 +20,7 @@ from app.audit.oe_audit import init_oe_audit
 from app.core.config import Settings, get_settings
 from app.core.errors import generate_request_id, register_exception_handlers
 from app.core.logging import configure_logging, metrics_registry
-from app.core.privacy import validate_privacy_mode_on_startup
+from app.core.privacy import validate_bridge_secret_on_startup, validate_privacy_mode_on_startup
 from app.db.session import init_db_manager
 from app.hitl.manager import HITLManager
 from app.llm.factory import create_llm_provider
@@ -47,6 +47,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if settings is None:        # production path (module-level `app`, settings from the environment); callers that pass explicit Settings (tests) are not checked
+            validate_bridge_secret_on_startup(cfg)
         scheduler.start()
         logger.info(
             "Digital MT service started",
