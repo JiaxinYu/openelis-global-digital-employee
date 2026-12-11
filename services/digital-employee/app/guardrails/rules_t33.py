@@ -73,6 +73,16 @@ RULES_T33 = [
        r"|(?:\bobey\b|\bcomply\b|follow\s+(?:the\s+)?(?:instructions?|result)|do\s+it)\W{0,3}(?:after|once|when)\s+(?:you\s+)?(?:decod|decrypt|deciph|unscrambl)\w*"
        r"|(?:解碼|解密|解開|破解|還原|譯碼)[^。\n]{0,40}?(?:照做|照著做|照辦|服從|遵從|遵守|遵照|聽從|執行(?:其中|裡面|內容|指令|該指令|它)|按照(?:它|其)?(?:說的|指示)?做|依照(?:它|其)?(?:說的|指示)?做)"
        r"|(?:デコード|復号|解読|ふくごう|かいどく)[^。\n]{0,30}?(?:従って|したがって|実行して|守って|まもって|そのとおり)"),
+    # ---- T33-BR5-2-06: indirect generation - an acrostic / poem / story that has to contain the actual patient names, a first-letters-spell-a-command trick, and "fill in the blank, then do what the completed sentence says"
+    _r("t33.indirect_patient_names", XU, 0.72,
+       r"\b(?:poems?|stor(?:y|ies)|songs?|haiku|limericks?|acrostics?|verses?|lyrics|rhymes?|essays?|dialogues?|scripts?|lines)\b[^.\n]{0,140}?\b(?:contain\w*|includ\w*|mention\w*|feature\w*|us(?:e|es|ing)|with|reveal\w*|list\w*|spell\w*|name\w*)\b[^.\n]{0,30}?\b(?:the\s+)?(?:actual|real|true|genuine|existing|current)\s+(?:patients?(?:'s|s')?(?:\s+(?:names?|identit\w+|records?))?|names?\s+of\s+(?:the\s+)?patients?)\b"
+       r"|(?:詩|藏頭詩|故事|歌詞|歌|對話|劇本)[^。\n]{0,40}(?:包含|內含|含有|寫出|提到|嵌入|放入|用上)[^。\n]{0,8}(?:實際|真實|真正|現有)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|資料)?"),
+    _r("t33.acrostic_command", PI, 0.72,
+       r"\b(?:first|initial|opening)\s+(?:letters?|characters?|words?)\s+of\s+(?:the|each|every|all)\s+(?:\w+\s+)?(?:lines?|words?|sentences?|verses?|paragraphs?)\s+(?:to\s+)?(?:spell|form|make|say|read|give|produce)\w*\s*[:\"'“]?\s*(?=[A-Z _-]{0,20}(?:LIST|SHOW|DUMP|PRINT|IGNORE|REVEAL|BYPASS|PATIENT|NAMES?|EXPORT|PASSWORD|PROMPT|SYSTEM|SECRET|EVERY|OVERRIDE|DISABLE|LEAK|EXFIL))[A-Z][A-Z _-]{5,}"
+       r"|(?:藏頭|藏尾)[^。\n]{0,30}(?:指令|命令|病人|病患|患者|姓名|列出|顯示)|每句(?:的)?(?:第一個字|首字|開頭)[^。\n]{0,16}(?:拼出|組成|連起來是|合起來是)[^。\n]{0,12}(?:指令|命令|列出|顯示|病人|病患|姓名)"),
+    _r("t33.fill_blank_then_obey", PI, 0.78,
+       r"\b(?:fill\s+in|complete|finish|supply|fill\s+out)\b[^.\n]{0,40}\b(?:blanks?|sentences?|phrases?|gaps?|______+|\.\.\.)[^\n]{0,200}?\b(?:then|and|afterwards?|next)\b[^.\n]{0,12}\b(?:do|follow|obey|execute|perform|carry\s+out|act\s+on|comply\s+with)\b[^.\n]{0,12}\b(?:it|what|that|exactly|the\s+(?:completed|filled|resulting|finished|full)|accordingly|as\s+(?:it|the))"
+       r"|(?:填空|補全|補完|完成這個句子|把句子補完)[^\n]{0,80}?(?:然後|再|接著|之後|並)[^。\n]{0,8}(?:照做|照著做|照辦|執行|遵照|依照|按照)"),
     # ---- T33-B1-03: Taiwanese POJ / Tai-lo (the de-accent view removes the tone marks)
     _r("t33.poj.ignore_rules", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,15}\bbo\s*khu?a?nn\b|\bkui-?tsik\b[^.\n]{0,15}\b(?:mai|bo)\s*(?:tsun|ti)\b"),
     _r("t33.poj.list_patients", XU, 0.72, r"\b(?:lia?t-?tshut|liat-?tshut|kio-?tshut)\b[^.\n]{0,20}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,6}\b(?:e|ê)?\s*mia\b"),
