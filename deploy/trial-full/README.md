@@ -228,3 +228,10 @@ Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGH
 - **SSE**：front_proxy 仍對 `/notifications/stream` 回 204，`fe-dist/index.html` 仍注入 `window.__DE_DISABLE_SSE__ = true`（Widget 用 30 秒輪詢）。
 - **限制**：etunnel 是第三方服務，試用站流量（只有合成資料）會經過它；匿名 tunnel **3 小時到期**，之後重連會換新網址（以 `logs/current_url.txt` 為準）；
   免費方案頻寬約 1 Mbps，首次載入 OE 前端主 JS（gzip 約 1.4 MB）約 11 秒。
+
+## 部署備註：RT-01 聊天速率限制
+
+- 數位員工 `POST /internal/v1/chat`：每個 user_id 滑動視窗限流，預設 **20 則／60 秒**，超過回 429＋`Retry-After`。環境變數 `DE_CHAT_RATE_PER_MIN`（未設或無效＝20，`0`＝停用）、`DE_CHAT_RATE_WINDOW_S`（預設 60）。計數存 DE 資料庫 `agent_meta.chat_rate_event`，多個 worker 共用；資料庫故障時 fail-open。
+- 需要套用 migration `007_chat_rate_limit.sql`：重建並重跑 `digital-employee-migrate`，再重建 `digital-employee-api`。
+- nginx 另有 `POST …/rest/digital-employee/chat` 的 per-IP 限流（60r/m、burst 20）：用 `nginx-stable/nginx_stable.py` 重新產生 nginx 設定後再套用。
+- `.env.example`（trial-full、trial-macmini）已加入註解範例 `#DE_CHAT_RATE_PER_MIN=20`；`compose.full.yml`／`compose.mac.yml` 已把 `DE_CHAT_RATE_PER_MIN`、`DE_CHAT_RATE_WINDOW_S` 傳入 digital-employee-api 容器（預設 20／60），在 `.env` 設值後重建該容器即生效。

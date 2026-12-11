@@ -42,6 +42,7 @@
 ## 3. 病人搜尋（d）【實測】
 - 路徑（【已查證 `common/rest/provider/PatientSearchRestController.java:72,165`】）：`GET /rest/patient-search-results`（含 `?page=` 分頁）與 `GET /rest/patient-search`。兩者都由 nginx 導到 sidecar，sidecar 轉給 OE 後改寫 JSON。
 - **Reception**：全院人口學搜尋，但：空白／純萬用字元（`%`、`_`、`*`）→ 403 `search_too_broad`；回傳截到 `ACL_SEARCH_LIMIT`（預設 20）；`paging` 改為單頁，`?page=2+` 回空（避免用分頁繞過上限）。
+- **例外 D2／AUTHZ-06 的範圍（RT-AB-B，2026-12-11 業主核准修訂）**：Reception 仍可讀任一病人的人口學（`/rest/patient-details`）與病人照片（`/rest/patient-photos`，搜尋卡片同時顯示，維持原例外）；但**身分證件掃描檔（`/rest/patient-id-documents/**` 的 GET）不再屬於此例外**——Reception 只能讀「在自己科別可見」的病人的證件，跨科別 → 403 `out_of_lab_unit_scope`（與其他 id 檢查同一個 `VIS_SQL` 機制）。尚無任何樣本的新登錄病人（無所屬科別）仍可讀。證件的 PUT／DELETE 路徑帶的是證件 id 而非病人 id，目前維持原 Reception 權限（已知限制）。實作：`sidecar/app.py` 的 `ID_DOC_PREFIX`／`out_of_scope(..., method)`；單元測試 `tests/test_unit.py::test_rt_ab_b_*`；實測 `tests/run_acl_tests.py` T74b/c/d。
 - **其他角色**：只保留「在自己科別有樣本」的病人（OE 的名稱比對很寬鬆，`SYN-B` 會回 7 筆；過濾後 A 只剩自己的 3 筆）。外部 client registry 搜尋不在此過濾範圍（預設關閉，【推論】）。
 - **admin**：不限；DEMO：不過濾（有 Reception 角色者仍受上限）。
 - **稽核**：每次搜尋（含 admin／DEMO）寫一列：誰（login、user_id、roles、lab_units）、`query_keys`、`query_masked`（首字＋星號）、`query_hmac`（HMAC-SHA256，金鑰 `.audit_hmac_key` 隨機、chmod 600，防暴力還原）、`rows_returned`、`rows_before_filter`、`truncated`、`limit`、時間、`client_ip`（X-Forwarded-For 首個，**可被偽造**）、`peer_ip`（連線對端，可信）、`request_id`。

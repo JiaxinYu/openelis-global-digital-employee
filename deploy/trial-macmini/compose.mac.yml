@@ -129,6 +129,8 @@ services:
       - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET}
       - DE_AUDIT_HMAC_KEY=${DE_AUDIT_HMAC_KEY:-}                    # T33-BR5-1-08: audit ref HMAC key (>= 32 bytes; openssl rand -hex 32); empty/weak = single-patient lookup answers 503 DATA_UNAVAILABLE
       - DE_AUDIT_HMAC_KEY_PREVIOUS=${DE_AUDIT_HMAC_KEY_PREVIOUS:-}  # optional: comma separated older keys, used only to verify old audit rows
+      - DE_CHAT_RATE_PER_MIN=${DE_CHAT_RATE_PER_MIN:-20}
+      - DE_CHAT_RATE_WINDOW_S=${DE_CHAT_RATE_WINDOW_S:-60}
       - BRIDGE_MAX_SKEW_SECONDS=30
       - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
       - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims

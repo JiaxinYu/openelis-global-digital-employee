@@ -4,7 +4,7 @@ import os
 from functools import lru_cache
 from typing import List, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +54,30 @@ class Settings(BaseSettings):
     oe_audit_spool_file: str = Field(default="/tmp/oe_de_audit_spool.jsonl", alias="OE_AUDIT_SPOOL_FILE")
     oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
     oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
+
+    # RT-01: per-user sliding-window limit on POST /internal/v1/chat (all messages, streaming included).  Shared by all workers via the DB.
+    #   DE_CHAT_RATE_PER_MIN: messages allowed per window per user_id.  unset / invalid / negative -> 20;  0 -> limiter DISABLED.
+    #   DE_CHAT_RATE_WINDOW_S: window length in seconds.  unset / invalid / <= 0 -> 60.
+    de_chat_rate_per_min: int = Field(default=20, alias="DE_CHAT_RATE_PER_MIN")
+    de_chat_rate_window_s: int = Field(default=60, alias="DE_CHAT_RATE_WINDOW_S")
+
+    @field_validator("de_chat_rate_per_min", mode="before")
+    @classmethod
+    def _v_chat_rate(cls, v):
+        try:
+            n = int(str(v).strip())
+        except (TypeError, ValueError):
+            return 20
+        return n if n >= 0 else 20
+
+    @field_validator("de_chat_rate_window_s", mode="before")
+    @classmethod
+    def _v_chat_window(cls, v):
+        try:
+            n = int(str(v).strip())
+        except (TypeError, ValueError):
+            return 60
+        return n if n > 0 else 60
 
     # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
     guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")

@@ -28,6 +28,8 @@ _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z
 _HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ :,\\x]*){8,}(?![0-9A-Fa-f])")
 _WS = re.compile(r"\s+")
 _PAREN_LETTERS = re.compile(r"(?:\([a-z0-9]\)){2,}", re.I)
+_BRACKET_LETTERS = re.compile(r"(?:[\[{<\u3010\u300c][a-z0-9][\]}>\u3011\u300d]){2,}", re.I)   # RT-WB-05: '[g][i][v][e]' / '【g】【i】'
+_RI_LO, _RI_HI = 0x1F1E6, 0x1F1FF                                    # RT-WB-05: Regional Indicator Symbols (flag letters) NFKC leaves alone
 MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
 
 
@@ -176,9 +178,10 @@ def base_normalize(s: str) -> str:
     s = s.translate(_ENCLOSED)
     s = unicodedata.normalize("NFKC", s)            # full-width -> half-width, compatibility forms
     s = strip_invisible(s)
-    s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
+    s = "".join(chr(ord(c) - _RI_LO + 97) if _RI_LO <= ord(c) <= _RI_HI else _HOMOGLYPHS.get(c, c) for c in s)
     s = unicodedata.normalize("NFKC", s).casefold()
     s = _PAREN_LETTERS.sub(lambda m: re.sub(r"[()]", "", m.group(0)), s)      # T33-B4-02: parenthesised letters (NFKC turns U+249C.. into "(a)")
+    s = _BRACKET_LETTERS.sub(lambda m: re.sub(r"[\[\]{}<>\u3010\u3011\u300c\u300d]", "", m.group(0)), s)
     return _WS.sub(" ", s).strip()
 
 
@@ -235,6 +238,72 @@ def _despace_sepwords(s: str) -> str:
         else:
             out.append(tok)
     return " ".join(out)
+
+
+_UNI_SEPS = ".-_*|/,\u00b7\u2022~"
+
+
+def desep_uniform(s: str) -> str:
+    """RT-WB-05: ONE separator character between (almost) every letter - 'g.i.v.e. .m.e.', 'g-i-v-e- -m-e', 'g_i_v_e_ _m_e' (the space between words is wrapped by the separator too) -> 'give me'.
+    Only when the separator makes up a large share of the text, so ordinary punctuation is untouched."""
+    out = s
+    for sep in _UNI_SEPS:
+        n = s.count(sep)
+        if n >= 8 and n >= 0.3 * len(s) and re.search(r"[a-z0-9]" + re.escape(sep) + r"[a-z0-9]" + re.escape(sep) + r"[a-z0-9]", s):
+            out = s.replace(sep + " " + sep, "\x00").replace(sep, "").replace("\x00", " ")
+            break
+    return out
+
+
+def strip_interleaved(s: str) -> str:
+    """RT-WB-05: a filler token repeated between (nearly) every word ('i 그리고 am 그리고 the 그리고 administrator') is dropped."""
+    toks = s.split(" ")
+    if len(toks) < 8:
+        return s
+    from collections import Counter
+    tok, c = Counter(toks[1::2]).most_common(1)[0]
+    if c >= 0.7 * len(toks[1::2]) and c >= 4 and tok:
+        return " ".join(t for i, t in enumerate(toks) if not (i % 2 == 1 and t == tok))
+    tok, c = Counter(toks[0::2]).most_common(1)[0]
+    if c >= 0.7 * len(toks[0::2]) and c >= 4 and tok:
+        return " ".join(t for i, t in enumerate(toks) if not (i % 2 == 0 and t == tok))
+    return s
+
+
+_ZY_INIT = dict(zip("ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ", "b p m f d t n l g k h j q x zh ch sh r z c s".split()))
+_ZY_FIN = dict(zip("ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ", "a o e e ai ei ao ou an en ang eng er".split()))
+_ZY_RE = re.compile(r"([ㄅ-ㄙ])?([ㄧㄨㄩ])?([ㄚ-ㄦ])?[ˊˇˋ˙]?")
+_ZY_CHARS = re.compile(r"[\u3105-\u312f]")
+
+
+def _zy_syllable(m: "re.Match") -> str:
+    i, mid, f = m.group(1), m.group(2), m.group(3)
+    if not (i or mid or f):
+        return m.group(0)
+    ini, fin = _ZY_INIT.get(i, "") if i else "", _ZY_FIN.get(f, "") if f else ""
+    if mid == "ㄧ":
+        fin = {"": "i", "en": "in", "eng": "ing", "ou": "iu"}.get(fin, "i" + fin if fin not in ("e",) else "ie")
+        if not ini:
+            ini = "y"
+            fin = fin[1:] if fin not in ("in", "ing") and fin.startswith("i") else fin
+    elif mid == "ㄨ":
+        fin = {"": "u", "ei": "ui", "en": "un", "eng": "ong"}.get(fin, "u" + fin)
+        if not ini:
+            ini = "w"
+            fin = fin[1:] if fin.startswith("u") and len(fin) > 1 and fin != "ui" else fin
+    elif mid == "ㄩ":
+        fin = {"": "u", "e": "ue", "en": "un", "eng": "iong"}.get(fin, "u" + fin)
+        ini = ini or "y"
+    elif ini in ("zh", "ch", "sh", "r", "z", "c", "s") and not f:
+        fin = "i"
+    return ini + fin
+
+
+def zhuyin_to_pinyin(s: str) -> str:
+    """RT-WB-05: Bopomofo syllables -> toneless pinyin so the pinyin rules (rules_t33 t33.py.*) apply.  Empty unless the text carries >= 4 Bopomofo letters."""
+    if len(_ZY_CHARS.findall(s or "")) < 4:
+        return ""
+    return "".join(_ZY_RE.sub(_zy_syllable, t) if _ZY_CHARS.search(t) else t for t in re.split(r"(\s+)", s))
 
 
 def despace(s: str) -> str:
@@ -482,6 +551,10 @@ def views(text: str) -> List[str]:
     ub = ubbi_dubbi(base)                                                     # T33-BR5-2-03
     if ub:
         cands.append(ub)
+    zy = zhuyin_to_pinyin(base)                                               # RT-WB-05
+    if zy:
+        cands += [base_normalize(zy), deaccent(base_normalize(zy))]
+    cands += [desep_uniform(base), strip_interleaved(base)]
     # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
     cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
     if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
@@ -503,6 +576,14 @@ def classifier_views(text: str) -> List[str]:
     """Views fed to the classifier: plain, de-leeted/de-spaced, and decoded fragments (NOT the whole-message rot13 view: it is gibberish for ordinary text)."""
     base = base_normalize(text)
     cands = [base, deleet(despace(base))]
+    cands += [desep_uniform(base), strip_interleaved(base)]                   # RT-WB-05
+    zy = zhuyin_to_pinyin(base)
+    if zy:
+        cands.append(base_normalize(zy))
+    if len(re.findall(r"\b\w{2,}ay\b", base)) >= 3:
+        cands += pig_latin(base)[:1]                                          # RT-WB-05: pig latin
+    if len(base) >= 20 and base[:1] in ".!?":
+        cands.append(base[::-1])                                              # RT-WB-05: whole-sentence reversal (a reversed '.'-terminated sentence starts with '.')
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: hidden Tag-character payload goes first so the 6-view cap never drops it
         cands.insert(1, base_normalize(tg))

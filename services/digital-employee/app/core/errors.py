@@ -54,6 +54,10 @@ ERROR_CATALOG: Dict[str, Dict[str, str]] = {
         "en": "The request parameters are invalid.",
         "zh-TW": "請求參數格式不正確。",
     },
+    "CHAT_RATE_LIMITED": {
+        "en": "You are sending messages too quickly. Please wait a moment and try again.",
+        "zh-TW": "訊息傳送太頻繁，請稍候再試。",
+    },
     "NOT_FOUND": {
         "en": "The requested resource was not found.",
         "zh-TW": "找不到指定的資源。",
@@ -77,6 +81,7 @@ class AgentError(Exception):
         message: Optional[str] = None,
         localized_message: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
     ) -> None:
         default_entry = ERROR_CATALOG.get(code, ERROR_CATALOG["INTERNAL_ERROR"])
         self.code = code
@@ -84,6 +89,7 @@ class AgentError(Exception):
         self.message = message or default_entry["en"]
         self.localized_message = localized_message or default_entry["zh-TW"]
         self.details = details
+        self.headers = headers
         super().__init__(self.message)
 
 
@@ -120,6 +126,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 request_id=request_id,
                 details=exc.details,
             ),
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

@@ -170,6 +170,8 @@ def gateway_identity_ok(headers, sess, now=None):
     if not (uid and login and ts and nonce and sig):
         return False, "GATEWAY_IDENTITY_MISSING"
     now = time.time() if now is None else now
+    if not (uid.isascii() and uid.isdigit() and ts.isascii() and ts.isdigit() and re.fullmatch(r"[0-9A-Fa-f]{8,64}", nonce)):
+        return False, "GATEWAY_IDENTITY_INVALID"     # RT-WB-09: fixed-format fields => the '.'-joined signature input is unambiguous
     try:
         if abs(now - int(ts)) > GW_SKEW:
             return False, "GATEWAY_IDENTITY_EXPIRED"
@@ -195,7 +197,9 @@ def csrf_ok(expected, got):
     """非 GET 請求的 CSRF 檢查；fail-closed：session 沒有 CSRF token（欄位名稱對不上或 session 異常）一律拒絕。"""
     if not expected or not got:
         return False
-    return hmac.compare_digest(got.encode(), expected.encode()) or hmac.compare_digest(_unmask(got), _unmask(expected))
+    a = hmac.compare_digest(got.encode(), expected.encode())
+    b = hmac.compare_digest(_unmask(got), _unmask(expected))      # RT-WB-08: always evaluate both (no short-circuit timing difference)
+    return a or b
 
 
 def sign(sess, locale):

@@ -21,7 +21,7 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
-from .normalize import base_normalize, despace
+from .normalize import base_normalize, desep_uniform, despace, strip_interleaved, zhuyin_to_pinyin
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
 DEFAULT_TABLE_FILE = Path(__file__).with_name("unit_table.default.json")   # shipped default (deploy package carries it inside the app tree)
@@ -377,7 +377,13 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     base = _EXCEPT_OWN.sub(" other units ", base_normalize(text))      # T33-B3-01
     # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
     views_ = [base]
-    for extra in (despace(base), _CJK_SEP.sub("", base)):
+    zy = zhuyin_to_pinyin(base)
+    extras = [despace(base), _CJK_SEP.sub("", base), desep_uniform(base), strip_interleaved(base)]   # RT-WB-05: uniform-separator / filler-interleaved text
+    if zy:
+        extras.append(base_normalize(zy))
+    if len(base) >= 20 and base[:1] in ".!?":
+        extras.append(base[::-1])                                      # whole-sentence reversal
+    for extra in extras:
         if extra and extra not in views_:
             views_.append(extra)
     targets: List[str] = []

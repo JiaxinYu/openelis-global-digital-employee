@@ -26,6 +26,7 @@ from app.core.errors import AgentError
 from app.core.ids import ensure_uuid
 from app.db.models import PendingAction, Webhook
 from app.guardrails.deps import suspension_gate
+from app.ratelimit.chat import chat_rate_limit
 from app.db.session import get_db, get_db_manager
 from app.notifications.service import (
     list_notifications,
@@ -90,7 +91,7 @@ async def get_context(
     }
 
 
-@router.post("/chat")
+@router.post("/chat", dependencies=[Depends(chat_rate_limit)])   # RT-01: per-user sliding window (after the router-level suspension gate)
 async def chat(
     body: ChatRequest,
     request: Request,
