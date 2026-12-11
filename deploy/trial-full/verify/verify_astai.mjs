@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { setOeLocale } from "./lib_locale.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));            // deploy/trial-full/verify
 const TRIAL_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(TRIAL_DIR, "../..");
@@ -91,7 +92,7 @@ async function askAnalytics(msg) {
 }
 for (const [id, q, n] of [["WIDGET_ABNORMAL_EN", "show abnormal results", "03"], ["WIDGET_ABNORMAL_ZH", "查看異常結果", "04"]]) {
   await step(id, async () => {
-    if (id.endsWith("ZH")) { const zh = page.locator('[data-testid="de-lang-toggle"]'); if (await zh.count()) { await zh.click(); await page.waitForTimeout(800); } }
+    if (id.endsWith("ZH")) { await setOeLocale(page, "zh"); }
     const b = await askAnalytics(q);
     const t = (await b.innerText()).replace(/\s+/g, " ");
     const api = chats.at(-1) || {};

@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { setOeLocale } from "./lib_locale.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TRIAL_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(TRIAL_DIR, "../..");
@@ -74,7 +75,7 @@ const ask = async (n, slug, q, check) => {
 await ask(1, "en_general", "What does turnaround time (TAT) mean in a clinical lab? Answer in two sentences.", (c, s) => s.length > 40 && !c.template && !c.action);
 await ask(2, "en_data_query", "Show me abnormal results", (c, s) => c.template === "MONITOR_ABNORMAL_RESULTS" && c.data_source === "db");
 await ask(3, "en_schedule", "Schedule a weekly TAT summary report every Monday at 8am", (c) => c.action === "SCHEDULE_CREATE");
-await page.locator('[data-testid="de-lang-toggle"]').click().catch(async () => page.locator(".de-lang-btn").click());
+await setOeLocale(page, "zh");
 await page.waitForTimeout(1500);
 await ask(4, "zh_general", "什麼是檢驗的參考區間？請用兩句話說明。", (c, s) => /[\u4e00-\u9fff]/.test(s) && s.length > 20 && !c.template && !c.action);
 await ask(5, "zh_data_query", "查詢目前待確認（待驗證）的檢驗結果", (c) => !!c.template && c.data_source === "db");

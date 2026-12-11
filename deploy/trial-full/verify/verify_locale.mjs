@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { setOeLocale } from "./lib_locale.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));            // deploy/trial-full/verify
 const TRIAL_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(TRIAL_DIR, "../..");
@@ -98,11 +99,10 @@ try {
   let api = chats.at(-1) || {};
   rec("WIDGET_EN", api.status === 200 && api.data_source === "db" && bt.includes("SIM26-"), `「show abnormal results」API=${JSON.stringify(api)}`);
 
-  const toggle = page.locator('[data-testid="de-lang-toggle"]');
-  const toggleText = (await toggle.innerText().catch(() => "")).trim();
-  await toggle.click();
-  await page.waitForTimeout(1200);
-  const afterToggle = (await toggle.innerText().catch(() => "")).trim();
+  const toggleCount = await page.locator('[data-testid="de-lang-toggle"]').count();   // must be 0: the widget follows the OpenELIS locale
+  const toggleText = `translate-button count=${toggleCount}`;
+  const how = await setOeLocale(page, "zh");
+  const afterToggle = `OE locale -> zh (${how})`;
   b = await ask("查看異常結果");
   bt = (await b.innerText()).replace(/\s+/g, " ");
   await b.scrollIntoViewIfNeeded();

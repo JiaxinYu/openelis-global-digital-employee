@@ -12,6 +12,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { setOeLocale } from "./lib_locale.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TRIAL_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(TRIAL_DIR, "../..");
@@ -102,7 +103,7 @@ const injected = await page.evaluate(() => !!document.getElementById("astai-digi
 console.log(`index.html 含 astai-digital-mt-rename 注入 script：${injected}`);
 
 // ---------- 中文 ----------
-await page.evaluate(() => localStorage.setItem("de_locale", "zh-TW"));
+await page.evaluate(() => localStorage.setItem("locale", "zh-TW"));   // the widget follows the OpenELIS locale (zh-TW is only effective when the zh-TW locale pack is installed)
 await page.reload({ waitUntil: "domcontentloaded" });
 await launcher().waitFor({ state: "visible", timeout: 90000 });
 await sleep(1500);
@@ -122,7 +123,7 @@ await page.screenshot({ path: `${SHOT}/${PREFIX}zh_01_panel_header_welcome.png` 
 await panel().screenshot({ path: `${SHOT}/${PREFIX}zh_02_panel_only.png` });
 
 // ---------- 英文 ----------
-await page.locator('[data-testid="de-lang-toggle"]').click();
+await setOeLocale(page, "en");
 await sleep(600);
 await waitText("EN_HEADER_TITLE", "英文對話框 header 標題", title, "Digital MT");
 await waitText("EN_PANEL_ARIA", "英文 panel aria-label", panelAria, "Digital MT");
@@ -130,11 +131,11 @@ await waitText("EN_LAUNCHER_ARIA_OPEN", "英文 launcher aria-label（展開狀�
 await checkNoOld("EN_NO_OLD_CHAT", "英文 對話分頁");
 await page.screenshot({ path: `${SHOT}/${PREFIX}en_01_panel_header_welcome.png` });
 await panel().screenshot({ path: `${SHOT}/${PREFIX}en_02_panel_only.png` });
-rec("EN_LOCALE_STORED", (await page.evaluate(() => localStorage.getItem("de_locale"))) === "en", "localStorage de_locale = en");
+rec("EN_LOCALE_STORED", (await page.evaluate(() => localStorage.getItem("locale"))) === "en" && (await page.evaluate(() => localStorage.getItem("de_locale"))) === null, "localStorage locale = en, no widget-owned de_locale");
 
 // ---------- 其他分頁（英文、再中文各一次）----------
 for (const [loc, label] of [["en", "英文"], ["zh-TW", "中文"]]) {
-  if (loc === "zh-TW") { await page.locator('[data-testid="de-lang-toggle"]').click(); await sleep(600); }
+  if (loc === "zh-TW") { await setOeLocale(page, "zh-TW"); await sleep(600); }
   for (const tab of ["schedules", "alerts", "settings"]) {
     await page.locator(`[data-testid="de-tab-${tab}"]`).click();
     await sleep(1200);
