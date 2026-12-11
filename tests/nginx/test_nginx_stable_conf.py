@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 TF = ROOT / "deploy" / "trial-full"
@@ -361,3 +364,69 @@ def test_rt01_chat_limit_behaviour_in_real_nginx(tmp_path):
     # the static stand-in answers POST with 405 (not 429 = passed the limiter); GET gives 200
     assert chat[:21] == ["405"] * 21 and chat[21:] == ["429"] * 4, chat      # 1 + burst 20 pass, then 429
     assert rest and "429" not in rest and len(rest) == 55, rest               # other DE paths, GET /chat and a look-alike path are never counted
+
+
+# ---- OWASP-1211 OWC1-02 / OWC1-13 -------------------------------------------------------------------------------------------------------------
+def test_owc1_02_login_key_trusts_the_header_only_from_a_proxy_peer():
+    http = block(REF_CONF.read_text(), "http {")
+    assert re.search(r"geo \$remote_addr \$oe_trusted_proxy \{\s+default 0;", http)
+    assert 'map "$oe_trusted_proxy:$http_cf_connecting_ip" $oe_login_ip {' in http
+    m = block(http, 'map "$oe_trusted_proxy:$http_cf_connecting_ip"')
+    assert "default $binary_remote_addr;" in m and '"~^1:.+" $http_cf_connecting_ip;' in m
+    assert "map $http_cf_connecting_ip $oe_login_ip" not in http                          # the old, spoofable key is gone
+
+
+def _model_key(peer_is_proxy, header, peer="203.0.113.9"):
+    """The generated map in python: header only when the peer is trusted and the header is non-empty, else the socket peer."""
+    return header if (peer_is_proxy and header) else peer
+
+
+def test_owc1_02_rotating_header_from_untrusted_peer_gets_one_bucket():
+    keys = {_model_key(False, "198.51.100.%d" % i) for i in range(50)}
+    assert keys == {"203.0.113.9"}
+    assert _model_key(True, "198.51.100.7") == "198.51.100.7" and _model_key(True, "") == "203.0.113.9"
+
+
+def test_owc1_02_old_deployed_conf_is_upgraded_in_place(tmp_path):
+    cur = REF_CONF.read_text()
+    old_zone = (
+        "    # [nginx-stable:login-limit begin] RT-EXT-F1 (old)\n    map $http_cf_connecting_ip $oe_login_ip {\n        default $http_cf_connecting_ip;\n        \"\"      $binary_remote_addr;\n    }\n"
+        "    map \"$request_method:$uri\" $oe_login_limit_key {\n        default \"\";\n        \"~^POST:/api/OpenELIS-Global/ValidateLogin$\" $oe_login_ip;\n    }\n"
+        "    limit_req_zone $oe_login_limit_key zone=oe_login:10m rate=12r/m;\n    limit_req_status 429;\n    # [nginx-stable:login-limit end]\n")
+    old = re.sub(r"^[ \t]*# \[nginx-stable:login-limit begin\].*?^[ \t]*# \[nginx-stable:login-limit end\][ \t]*\n", lambda m: old_zone, cur, count=1, flags=re.M | re.S)
+    old = re.sub(r"^[ \t]*ssl_ciphers .*\n[ \t]*ssl_prefer_server_ciphers .*\n", "", old, flags=re.M)
+    assert "oe_trusted_proxy" not in old and "ssl_ciphers" not in old
+    up = ns.conf(old)
+    assert "oe_trusted_proxy" in up and up.count("ssl_ciphers ECDHE+AESGCM") == cur.count("ssl_ciphers ECDHE+AESGCM") and ns.conf(up) == up
+    assert ns.check(str(_w(tmp_path, up))) == []
+
+
+def _w(d, text):
+    p = d / "up.conf"
+    p.write_text(text)
+    return p
+
+
+def test_owc1_13_explicit_aead_forward_secrecy_ciphers():
+    t = REF_CONF.read_text()
+    live = "\n".join(l.split("#", 1)[0] for l in t.splitlines())
+    assert live.count("ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;") == live.count("ssl_protocols") >= 1
+    assert "ssl_prefer_server_ciphers off;" in live
+    assert not re.search(r"ssl_ciphers[^;]*(CBC|SHA1?\b|RSA|3DES|RC4|NULL|aNULL|MD5)", live)
+    assert ns.check(str(REF_CONF)) == []
+
+
+def test_owc1_13_check_flags_missing_ciphers(tmp_path):
+    p = tmp_path / "x.conf"
+    p.write_text(REF_CONF.read_text().replace("ssl_ciphers", "# ssl_ciphers"))
+    assert any("ssl_ciphers" in b for b in ns.check(str(p)))
+
+
+@pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx binary not installed")
+def test_owc1_02_real_nginx_accepts_the_generated_geo_map(tmp_path):
+    http = block(REF_CONF.read_text(), "http {")
+    zone = re.search(r"geo \$remote_addr.*?limit_req_status 429;", http, re.S).group(0)
+    cfg = tmp_path / "n.conf"
+    cfg.write_text("events {}\nhttp {\n" + zone + "\n server { listen 127.0.0.1:0; location / { return 200; } }\n}\n")
+    r = subprocess.run(["nginx", "-t", "-c", str(cfg), "-p", str(tmp_path)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

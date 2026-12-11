@@ -30,11 +30,22 @@ IF = """        # %s
         # %s
 """ % (BEGIN, END)
 LBEGIN, LEND = "[nginx-stable:login-limit begin]", "[nginx-stable:login-limit end]"
-LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin (unauthenticated password guessing had no throttle at any layer).  Key = CF-Connecting-IP when a
-    # proxy supplies it, else the socket peer.  12 req/min + burst 8 per client; over the limit -> 429.  Other requests map to an empty key (not counted).
-    map $http_cf_connecting_ip $oe_login_ip {
-        default $http_cf_connecting_ip;
-        ""      $binary_remote_addr;
+LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin (unauthenticated password guessing had no throttle at any layer).  Key = CF-Connecting-IP ONLY when the
+    # TCP peer is a trusted proxy (loopback / private ranges = the tunnel or the front proxy), else the socket peer: a client that reaches the origin directly can no longer rotate
+    # the header to get a fresh bucket per request (OWC1-02).  Narrow $oe_trusted_proxy to the exact proxy address(es) of the deployment when they are known.
+    # 12 req/min + burst 8 per client; over the limit -> 429.  Other requests map to an empty key (not counted).
+    geo $remote_addr $oe_trusted_proxy {
+        default 0;
+        127.0.0.0/8 1;
+        10.0.0.0/8 1;
+        172.16.0.0/12 1;
+        192.168.0.0/16 1;
+        ::1/128 1;
+        fc00::/7 1;
+    }
+    map "$oe_trusted_proxy:$http_cf_connecting_ip" $oe_login_ip {
+        default $binary_remote_addr;
+        "~^1:.+" $http_cf_connecting_ip;
     }
     map "$request_method:$uri" $oe_login_limit_key {
         default "";
@@ -98,8 +109,11 @@ LANG_IF = """        # %s
         if ($oe_bad_lang) { return 400; }
         # %s
 """ % (GBEGIN, GEND)
-TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults accepted TLS 1.0/1.1 (HIPAA 164.312(e)(1), G2-080)
+CIPHERS = """        ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;   # OWC1-13: forward secrecy + AEAD only (no static-RSA key exchange, no CBC-SHA); TLS 1.3 suites are not affected
+        ssl_prefer_server_ciphers off;
 """
+TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults accepted TLS 1.0/1.1 (HIPAA 164.312(e)(1), G2-080)
+""" + CIPHERS
 
 
 HDR_INC = "include /etc/nginx/acl/security_headers.inc;"
@@ -185,7 +199,7 @@ def sec_conf(text):
         text = re.sub(r"^([ \t]*)(map \$http_host \$oe_bad_host)", lambda m: "%sserver_tokens off;   # T33-SAST-07: no nginx version in Server / error pages\n%s%s" % (m.group(1), m.group(1), m.group(2)), text, count=1, flags=re.M)
         if "server_tokens" not in text:
             raise SystemExit("STOP: host-check map not found for server_tokens")
-    m = re.search(r"^[ \t]*ssl_protocols .*\n", text, re.M)
+    m = re.search(r"^[ \t]*ssl_protocols .*\n(?:[ \t]*ssl_ciphers .*\n)?(?:[ \t]*ssl_prefer_server_ciphers .*\n)?", text, re.M)
     if not m:
         raise SystemExit("STOP: ssl_protocols not found")
     blk = "        # %s T33-SAST-07\n        %s\n        # %s\n" % (HBEGIN, HDR_INC, HEND)
@@ -227,6 +241,12 @@ def conf(text):
     if LBEGIN not in text:
         m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
         text = text[:m.end()] + LOGIN_ZONE + text[m.end():]
+    elif "oe_trusted_proxy" not in text:                         # OWC1-02: older generated conf keyed the limiter on a client-supplied header -> replace the whole block
+        text, k = re.subn(r"^[ \t]*# " + re.escape(LBEGIN) + r".*?^[ \t]*# " + re.escape(LEND) + r"[ \t]*\n", lambda _m: LOGIN_ZONE, text, count=1, flags=re.M | re.S)
+        if k != 1:
+            raise SystemExit("STOP: login-limit block not replaceable")
+    if "ssl_ciphers" not in re.sub(r"#.*", "", text):            # OWC1-13: explicit AEAD + forward-secrecy cipher list in every TLS server block
+        text = re.sub(r"^([ \t]*ssl_protocols .*\n)", lambda m: m.group(1) + CIPHERS, text, flags=re.M)
     if CBEGIN not in text:
         m = re.search(r"^[ \t]*# " + re.escape(LEND) + r"[ \t]*\n", text, re.M)
         if not m:
@@ -253,6 +273,8 @@ def check(path):
         bad.append("no lang validation block")
     if path.endswith(".conf") and "zone=oe_login" not in t:
         bad.append("no ValidateLogin rate-limit zone")
+    if path.endswith(".conf") and ("oe_trusted_proxy" not in t or "ssl_ciphers" not in "\n".join(live)):
+        bad.append("login limiter key trusts a client header / no explicit ssl_ciphers")
     if path.endswith(".conf") and ("zone=oe_chat" not in t or "limit_req zone=oe_chat" not in t):
         bad.append("no digital-employee chat rate-limit zone / limit_req")
     if path.endswith("server.inc") and "limit_req zone=oe_login" not in t:
