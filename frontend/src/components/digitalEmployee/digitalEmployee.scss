@@ -352,7 +352,10 @@
 }
 
 .de-tab-btn {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0; /* long translated labels / larger text wrap instead of overflowing the 420px panel */
+  text-align: center;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -365,7 +368,12 @@
   font-size: calc(12px * var(--de-fs, 1));
   font-weight: 500;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+
+  svg {
+    flex-shrink: 0;
+  }
 
   &:hover {
     background-color: #e8e8e8;
@@ -641,6 +649,7 @@
 
 .de-chat-input {
   flex: 1;
+  min-height: calc(52px * var(--de-fs, 1));
   resize: none;
   padding: 8px 10px;
   font-size: calc(13px * var(--de-fs, 1));
