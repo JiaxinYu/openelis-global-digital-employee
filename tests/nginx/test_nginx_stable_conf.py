@@ -197,8 +197,8 @@ def test_rt_ext_f1_login_rate_limit():
 # ---- RT-AB-A: invalid `lang` query argument must never reach upstream (Spring LocaleChangeInterceptor -> 500) --------------------------------
 import shutil  # noqa: E402
 
-LANG_OK = ["en", "fr", "es", "zh", "zh_CN", "zh-CN", "fr_MG", "fr-mg", "EN", "En", "en_US", "en-us", "pt_AO"]
-LANG_BAD_VALUES = ["", "xx", "e", "english", "en%00", "en%0d%0a", "en%20", "en%2f", "%65n", "en;", "en'", "en\"", "../en", "en_", "_en", "en__US", "zh_TW", "fr_FR",
+LANG_OK = ["en", "fr", "es", "zh", "zh_CN", "zh-CN", "fr_MG", "fr-mg", "zh-TW", "zh_TW", "zh-tw", "EN", "En", "en_US", "en-us", "pt_AO"]
+LANG_BAD_VALUES = ["", "xx", "e", "english", "en%00", "en%0d%0a", "en%20", "en%2f", "%65n", "en;", "en'", "en\"", "../en", "en_", "_en", "en__US", "fr_FR",
                    "a" * 5000, "(en", "en|fr", "en.*", ".*"]
 
 
@@ -295,7 +295,7 @@ def test_lang_generated_maps_pass_nginx_t_and_behave(tmp_path):
     run = pre + ["run", "--rm", "--network", "none", "-v", f"{f}:/etc/nginx/nginx.conf:ro", "nginx:stable-alpine"]
     r = subprocess.run(run + ["nginx", "-t"], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
-    cases = {"lang=en": 200, "lang=FR": 200, "lang=zh_CN": 200, "x=1": 200, "": 200, "lang=": 400, "lang=xx": 400, "lang=en&lang=fr": 400, "lang=%65n": 400,
+    cases = {"lang=en": 200, "lang=FR": 200, "lang=zh_CN": 200, "lang=zh-TW": 200, "x=1": 200, "": 200, "lang=": 400, "lang=xx": 400, "lang=en&lang=fr": 400, "lang=%65n": 400,
              "l%61ng=en": 400, "lang": 400, "lang=en&LANG=xx": 400, "lang=" + "a" * 3000: 400}
     script = "nginx; sleep 1; " + "; ".join(
         "echo \"$(wget -q -S -O- 'http://127.0.0.1:8080/?%s' 2>&1 | head -1)|%s\"" % (a, a[:40]) for a in cases)

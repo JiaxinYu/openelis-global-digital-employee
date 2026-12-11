@@ -49,9 +49,10 @@ LOGIN_LIMIT = """    # %s RT-EXT-F1
     # %s
 """ % (LBEGIN, LEND)
 # RT-AB-A: the `lang` query parameter feeds Spring's LocaleChangeInterceptor (setParamName("lang")), which throws on an empty / malformed value -> HTTP 500 for an
-# unauthenticated request.  Allowed values = the locale bundles the product ships (frontend/src/languages/*.json, backend message_{en,es,fr}.properties).
+# unauthenticated request.  Allowed values = the locale bundles the product ships (frontend/src/languages/*.json, backend message_{en,es,fr}.properties)
+# plus zh-TW, registered in clinlims.supported_locale by the astai zh-TW locale package (deploy/zh-tw-locale/supported_locale.sql; frontend assets/messages-zh_TW-*.js).
 LANG_CODES = ("am_ET", "ar", "bg", "de", "en", "en_GB", "en_LK", "en_PG", "en_US", "es", "es_AR", "es_US", "fr", "fr_MG", "id", "id_ID", "lg", "mg", "pt", "pt_AO",
-              "ro", "ru", "si", "si_LK", "sw", "ta", "ta_LK", "uk", "uk_UA", "vi", "zh", "zh_CN")
+              "ro", "ru", "si", "si_LK", "sw", "ta", "ta_LK", "uk", "uk_UA", "vi", "zh", "zh_CN", "zh_TW")
 LANG_RE = "^(" + "|".join(c.replace("_", "[-_]") for c in LANG_CODES) + ")$"    # plain alternation, anchored, case-insensitive via ~* : linear, no nested quantifiers
 GBEGIN, GEND = "[nginx-stable:lang-check begin]", "[nginx-stable:lang-check end]"
 LANG_NAME = "(l|%4c|%6c)(a|%41|%61)(n|%4e|%6e)(g|%47|%67)"     # `lang`, also with percent-encoded letters (Tomcat decodes the name); matched case-insensitively
