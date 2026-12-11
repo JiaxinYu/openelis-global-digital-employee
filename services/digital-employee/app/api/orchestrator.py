@@ -70,6 +70,17 @@ def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
     return is_pure_rule_review(message_text, MockLLMProvider._detect_clinical_rule_mode)
 
 
+
+def _table_refs(result: Any) -> List[str]:
+    """Accession/sample references in the first column of a tool's own table (the same rule as the output-guard allow-list), read from the unscrubbed result."""
+    if not isinstance(result, dict):
+        return []
+    cols = result.get("table_columns") or []
+    if not cols or not str(cols[0]).lower().startswith(("accession", "檢體")):
+        return []
+    return [str(r[0]) for r in (result.get("table_rows") or []) if r and r[0]]
+
+
 class AgentOrchestrator:
     """Routes chat turns through LLM -> Tool Whitelist -> RBAC / SQLGuard / HITL -> Audit Log."""
 
@@ -361,9 +372,11 @@ class AgentOrchestrator:
             )
             raise
 
+        allow_refs_raw: List[str] = []
         if self.settings.guard_enabled and analytics_result:
             # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
             dropped_t: List[str] = []
+            allow_refs_raw = _table_refs(analytics_result)       # OWC3-01: provenance is taken from the tool's own rows BEFORE scrubbing (a dropped row must not orphan its chart label)
             analytics_result = sanitize_untrusted(analytics_result, dropped_t)
             if dropped_t:
                 final_content = sanitize_untrusted(final_content)
@@ -380,6 +393,7 @@ class AgentOrchestrator:
             try:
                 analytics_result, dropped_cols = output_guard.strip_identifier_columns(analytics_result)
                 registry.allowed_text = [message_text] + [m["content"] for m in llm_messages if m.get("content")]
+                registry.allowed_text += allow_refs_raw
                 registry.allowed_text += [str(c) for tr in (analytics_result, clinical_rule_check, patient_lookup) if tr for c in [tr.get("ref"), *[r[0] for r in (tr.get("table_rows") or []) if r and tr.get("table_columns") and str((tr["table_columns"] or [""])[0]).lower().startswith(("accession", "檢體"))]] if c]
                 verdict = output_guard.check(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
