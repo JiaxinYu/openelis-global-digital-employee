@@ -81,7 +81,7 @@
   border-radius: 14px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 700;
   line-height: 24px; /* 28px 高 − 2×2px 邊框 */
   text-align: center;
@@ -196,7 +196,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
+  font-size: calc(14px * var(--de-fs, 1));
   font-weight: 600;
   line-height: 1.2;
 }
@@ -234,7 +234,7 @@
   border: 1px solid transparent;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
 
   &:hover {
     background-color: #393939;
@@ -246,9 +246,74 @@
   }
 }
 
-.de-lang-btn {
-  border-color: #262626;
-  font-weight: 500;
+/* Header "Aa" font-size control + popover menu (position matches the design mockups). */
+.de-fontsize {
+  position: relative;
+  display: inline-flex;
+}
+
+.de-fontsize-glyph {
+  font-weight: 600;
+  font-size: 13px; /* fixed: the control itself must not move when the scale changes */
+  letter-spacing: -0.02em;
+}
+
+.de-fontsize-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  min-width: 168px;
+  padding: 6px;
+  background: #ffffff;
+  color: #161616;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.de-fontsize-menu-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #525252;
+  text-transform: none;
+}
+
+.de-fontsize-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  color: #161616;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+
+  &:hover {
+    background: #f4f4f4;
+  }
+
+  &--active {
+    background: #edf5ff;
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 #0f62fe;
+  }
+}
+
+.de-fontsize-sample {
+  display: inline-block;
+  width: 20px;
+  text-align: center;
+  line-height: 1;
+  font-weight: 600;
 }
 
 /* Offline Banner */
@@ -260,7 +325,7 @@
   padding: 8px 12px;
   background-color: #fff1f1;
   border-bottom: 1px solid #da1e28;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   flex-shrink: 0;
 }
 
@@ -297,7 +362,7 @@
   border-bottom: 2px solid transparent;
   background: transparent;
   color: #161616;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -322,7 +387,7 @@
   border-radius: 8px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 10px;
+  font-size: calc(10px * var(--de-fs, 1));
   font-weight: 700;
   line-height: 16px;
   text-align: center;
@@ -348,7 +413,7 @@
   padding: 6px 12px;
   background-color: #f4f4f4;
   border-bottom: 1px solid #e0e0e0;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   flex-shrink: 0;
 }
 
@@ -381,7 +446,7 @@
   background: none;
   border: none;
   color: #0043ce;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 500;
   cursor: pointer;
   padding: 0;
@@ -407,13 +472,13 @@
   padding: 10px 4px;
 
   h4 {
-    font-size: 15px;
+    font-size: calc(15px * var(--de-fs, 1));
     font-weight: 600;
     margin: 0 0 6px;
   }
 
   p {
-    font-size: 12px;
+    font-size: calc(12px * var(--de-fs, 1));
     color: #262626;
     margin: 0 0 14px;
     line-height: 1.45;
@@ -421,7 +486,7 @@
 }
 
 .de-quick-prompts-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 600;
   color: #393939;
   text-transform: uppercase;
@@ -436,7 +501,7 @@
 
 .de-quick-prompt-chip {
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #0043ce;
   background-color: #edf5ff;
   border: 1px solid #a6c8ff;
@@ -485,7 +550,7 @@
 
 .de-msg-bubble {
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   line-height: 1.5;
   word-break: break-word;
 }
@@ -504,7 +569,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   background-color: #fcf4d6;
   border-left: 3px solid #f1c21b;
   color: #3d2e00;
@@ -543,7 +608,7 @@
     padding: 1px 4px;
     background-color: #e0e0e0;
     border-radius: 3px;
-    font-size: 12px;
+    font-size: calc(12px * var(--de-fs, 1));
     font-family: "IBM Plex Mono", monospace;
   }
 
@@ -553,7 +618,7 @@
     background-color: #262626;
     color: #f4f4f4;
     border-radius: 4px;
-    font-size: 11px;
+    font-size: calc(11px * var(--de-fs, 1));
     overflow-x: auto;
   }
 
@@ -578,7 +643,7 @@
   flex: 1;
   resize: none;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-family: inherit;
   border: 1px solid #8d8d8d;
   border-radius: 4px;
@@ -618,19 +683,19 @@
 }
 
 .de-kpi-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
 }
 
 .de-kpi-value {
-  font-size: 18px;
+  font-size: calc(18px * var(--de-fs, 1));
   font-weight: 600;
   color: #161616;
   margin-top: 2px;
 }
 
 .de-kpi-unit {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 400;
   color: #393939;
   margin-left: 3px;
@@ -644,7 +709,7 @@
 }
 
 .de-chart-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 600;
   margin-bottom: 6px;
 }
@@ -656,12 +721,12 @@
 }
 
 .de-svg-axis-text {
-  font-size: 9px;
+  font-size: calc(9px * var(--de-fs, 1));
   fill: #525252;
 }
 
 .de-svg-val-text {
-  font-size: 9px;
+  font-size: calc(9px * var(--de-fs, 1));
   fill: #161616;
   font-weight: 600;
 }
@@ -683,7 +748,7 @@
   margin: 0;
   padding: 0;
   flex: 1;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-pie-legend-item {
@@ -712,7 +777,7 @@
 }
 
 .de-chart-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #393939;
   padding: 12px 0;
   text-align: center;
@@ -737,7 +802,7 @@
 .de-data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 
   th,
   td {
@@ -800,7 +865,7 @@
 }
 
 .de-hitl-summary {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 600;
   margin-bottom: 8px;
 }
@@ -812,7 +877,7 @@
 .de-hitl-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 
   th,
   td {
@@ -846,13 +911,13 @@
 
 .de-hitl-safety-note {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
 }
 
 .de-hitl-kv {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   background-color: #f4f4f4;
   padding: 6px 8px;
   border-radius: 4px;
@@ -888,7 +953,7 @@
   background-color: #fcf4d6;
   border: 1px solid #f1c21b;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-secret-once-title {
@@ -987,18 +1052,18 @@
 }
 
 .de-item-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 600;
 }
 
 .de-item-meta {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
   margin-top: 2px;
 }
 
 .de-item-body {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   margin: 6px 0;
   line-height: 1.4;
 }
@@ -1024,7 +1089,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-run-summary {
@@ -1058,7 +1123,7 @@
 
 .de-section-title {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 600;
 }
 
@@ -1067,10 +1132,10 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
 
   dt {
-    font-size: 11px;
+    font-size: calc(11px * var(--de-fs, 1));
     color: #262626;
   }
 
@@ -1095,7 +1160,7 @@
   padding: 6px 8px;
   background-color: #f4f4f4;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-audit-row-top {
@@ -1110,7 +1175,7 @@
 }
 
 .de-audit-tier {
-  font-size: 10px;
+  font-size: calc(10px * var(--de-fs, 1));
   padding: 1px 4px;
   border-radius: 3px;
   background-color: #e0e0e0;
@@ -1118,19 +1183,19 @@
 
 .de-empty-state,
 .de-muted-text {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #393939;
   padding: 10px 4px;
 }
 
 .de-inline-error {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #da1e28;
   margin-top: 4px;
 }
 
 .de-inline-success {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #198038;
   margin-top: 4px;
 }
@@ -1255,7 +1320,7 @@
   border-left: 3px solid #da1e28;
   background: #fff1f1;
   color: #750e13;
-  font-size: 0.8125rem;
+  font-size: calc(0.8125rem * var(--de-fs, 1));
 }
 
 .de-rating .de-msg-bubble {
@@ -1290,7 +1355,7 @@
 }
 .de-rating-count {
   text-align: right;
-  font-size: 0.75rem;
+  font-size: calc(0.75rem * var(--de-fs, 1));
   color: #6f6f6f;
 }
 .de-rating-actions {
@@ -1342,5 +1407,35 @@
   .de-safety-callout,
   .de-secret-once-box {
     color: #161616;
+  }
+}
+
+/* ===== Font-size scale for Carbon components =====
+ * Carbon sets its own rem font sizes; scale them with the same --de-fs factor as the
+ * widget's own px sizes so buttons, tags, inputs and notifications follow the setting. */
+.de-widget-root .de-panel {
+  .cds--btn,
+  .cds--select-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--search-input,
+  .cds--toggle__text,
+  .cds--inline-notification__title,
+  .cds--inline-notification__subtitle,
+  .cds--inline-loading__text {
+    font-size: calc(0.875rem * var(--de-fs, 1));
+  }
+
+  .cds--tag,
+  .cds--label,
+  .cds--form__helper-text,
+  .cds--toggle__label-text,
+  .cds--checkbox-label-text,
+  .cds--radio-button__label-text {
+    font-size: calc(0.75rem * var(--de-fs, 1));
+  }
+
+  .cds--tag {
+    min-height: calc(1.125rem * var(--de-fs, 1));
   }
 }

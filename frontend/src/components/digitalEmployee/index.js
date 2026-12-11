@@ -24,10 +24,15 @@ export {
   isRouteRestrictedForFormFill,
 } from "./bridge/FormActionBridge";
 export {
-  DE_LOCALE_STORAGE_KEY,
+  OE_LOCALE_STORAGE_KEY,
   DIGITAL_EMPLOYEE_MESSAGES,
+  FONT_SIZE_LEVELS,
+  DEFAULT_FONT_SIZE,
+  FONT_SIZE_STORAGE_KEY,
   getMessage,
-  getStoredLocale,
-  setStoredLocale,
+  getStoredFontSize,
+  setStoredFontSize,
   normalizeLocale,
+  canonicalOeLocale,
+  readOpenElisLocale,
 } from "./i18n/messages";

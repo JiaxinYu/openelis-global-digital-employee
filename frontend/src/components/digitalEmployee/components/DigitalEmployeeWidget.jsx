@@ -28,7 +28,6 @@ import {
   Send,
   Settings,
   Time,
-  Translate,
   TrashCan,
   WarningAlt,
 } from "@carbon/icons-react";
@@ -39,6 +38,7 @@ import ChartRenderer from "./ChartRenderer";
 import DigitalEmployeeAvatar from "./DigitalEmployeeAvatar";
 import HitlActionCard from "./HitlActionCard";
 import WeeklyRatingCard from "./WeeklyRatingCard";
+import { FONT_SIZE_LEVELS, isChineseLocale } from "../i18n/messages";
 import "../digitalEmployee.scss";
 
 const DEFAULT_TEMPLATES = [
@@ -120,7 +120,10 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
   const {
     isAuthenticated,
     locale,
-    toggleLocale,
+    oeLocale,
+    fontSize,
+    setFontSize,
+    fontScale,
     t,
     isOpen,
     setIsOpen,
@@ -164,6 +167,27 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     undoFormFill,
     downloadExport,
   } = useDigitalEmployee();
+
+  // Font-size menu (header "Aa")
+  const [fontMenuOpen, setFontMenuOpen] = useState(false);
+  const fontMenuRef = useRef(null);
+  useEffect(() => {
+    if (!fontMenuOpen) return undefined;
+    const onDown = (e) => {
+      if (fontMenuRef.current && !fontMenuRef.current.contains(e.target)) {
+        setFontMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setFontMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [fontMenuOpen]);
 
   // Chat composer state
   const [chatInput, setChatInput] = useState("");
@@ -269,7 +293,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           cron_expr: schCron.trim(),
           timezone: schTz.trim() || "UTC",
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
@@ -278,7 +302,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule",
       );
@@ -296,14 +320,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           schedule_id: sch.id,
           status: nextStatus,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule toggle",
       );
@@ -319,14 +343,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           operation: "DELETE",
           schedule_id: sch.id,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule deletion",
       );
@@ -338,7 +362,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     setSchError("");
     setSchInfo("");
     try {
-      const resp = await digitalEmployeeClient.runScheduleNow(schId, locale);
+      const resp = await digitalEmployeeClient.runScheduleNow(schId, oeLocale);
       const runStatus = resp?.run?.status || "SUCCESS";
       setSchInfo(
         t("digitalEmployee.schedules.runTriggered", { status: runStatus }),
@@ -348,13 +372,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       if (expandedRuns[schId]) {
         const runsResp = await digitalEmployeeClient.getScheduleRuns(
           schId,
-          locale,
+          oeLocale,
         );
         setExpandedRuns((prev) => ({ ...prev, [schId]: runsResp?.runs || [] }));
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Manual run failed",
       );
@@ -373,7 +397,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       return;
     }
     try {
-      const resp = await digitalEmployeeClient.getScheduleRuns(schId, locale);
+      const resp = await digitalEmployeeClient.getScheduleRuns(schId, oeLocale);
       setExpandedRuns((prev) => ({ ...prev, [schId]: resp?.runs || [] }));
     } catch (err) {
       setSchError(
@@ -393,7 +417,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           target_url: whUrl.trim(),
           enabled: true,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
@@ -402,7 +426,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       }
     } catch (err) {
       setWhError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose webhook",
       );
@@ -417,14 +441,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           operation: "DELETE",
           webhook_id: wh.id,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setWhError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose webhook deletion",
       );
@@ -435,7 +459,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     setTestingWhId(whId);
     setWhError("");
     try {
-      const resp = await digitalEmployeeClient.testWebhook(whId, locale);
+      const resp = await digitalEmployeeClient.testWebhook(whId, oeLocale);
       setWhTestResults((prev) => ({ ...prev, [whId]: resp }));
     } catch (err) {
       setWhTestResults((prev) => ({
@@ -500,7 +524,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
   ).startsWith("WEBHOOK_");
 
   return (
-    <div className="de-widget-root" data-de-widget="true">
+    <div
+      className="de-widget-root"
+      data-de-widget="true"
+      data-de-font-size={fontSize}
+      lang={locale}
+      style={{ "--de-fs": fontScale }}
+    >
       {isOpen && (
         <section
           className={`de-panel ${isWide ? "de-panel--wide" : ""}`}
@@ -531,17 +561,57 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
             </div>
 
             <div className="de-header-controls">
-              <button
-                type="button"
-                className="de-icon-btn de-lang-btn"
-                onClick={toggleLocale}
-                aria-label={t("digitalEmployee.header.langToggleAria")}
-                title={t("digitalEmployee.header.langToggleAria")}
-                data-testid="de-lang-toggle"
-              >
-                <Translate size={14} />
-                <span>{t("digitalEmployee.header.langToggle")}</span>
-              </button>
+              <div className="de-fontsize" ref={fontMenuRef}>
+                <button
+                  type="button"
+                  className="de-icon-btn de-fontsize-btn"
+                  onClick={() => setFontMenuOpen((v) => !v)}
+                  aria-label={t("digitalEmployee.header.fontSizeAria")}
+                  title={t("digitalEmployee.header.fontSize")}
+                  aria-haspopup="menu"
+                  aria-expanded={fontMenuOpen}
+                  data-testid="de-fontsize-btn"
+                >
+                  <span className="de-fontsize-glyph" aria-hidden="true">
+                    Aa
+                  </span>
+                </button>
+                {fontMenuOpen && (
+                  <div
+                    className="de-fontsize-menu"
+                    role="menu"
+                    aria-label={t("digitalEmployee.header.fontSize")}
+                    data-testid="de-fontsize-menu"
+                  >
+                    <div className="de-fontsize-menu-title">
+                      {t("digitalEmployee.header.fontSize")}
+                    </div>
+                    {FONT_SIZE_LEVELS.map((lvl) => (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={fontSize === lvl.id}
+                        className={`de-fontsize-item ${fontSize === lvl.id ? "de-fontsize-item--active" : ""}`}
+                        onClick={() => {
+                          setFontSize(lvl.id);
+                          setFontMenuOpen(false);
+                        }}
+                        data-testid={`de-fontsize-${lvl.id}`}
+                      >
+                        <span
+                          className="de-fontsize-sample"
+                          style={{ fontSize: `${13 * lvl.scale}px` }}
+                          aria-hidden="true"
+                        >
+                          A
+                        </span>
+                        <span>{t(`digitalEmployee.fontSize.${lvl.id}`)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 className="de-icon-btn"
@@ -939,7 +1009,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                       <SelectItem
                         key={tpl.code}
                         value={tpl.code}
-                        text={`${locale === "zh-TW" ? tpl.name_zh || tpl.name_en : tpl.name_en} (${tpl.code})`}
+                        text={`${isChineseLocale(oeLocale) ? tpl.name_zh || tpl.name_en : tpl.name_en} (${tpl.code})`}
                       />
                     ))}
                   </Select>

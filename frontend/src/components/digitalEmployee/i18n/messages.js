@@ -1,4 +1,9 @@
-export const DE_LOCALE_STORAGE_KEY = "de_locale";
+import fr from "./messages.fr";
+import es from "./messages.es";
+import zhCN from "./messages.zh-CN";
+
+/** OpenELIS keeps the user's chosen locale here (App.jsx: localStorage "locale"). */
+export const OE_LOCALE_STORAGE_KEY = "locale";
 
 export const DIGITAL_EMPLOYEE_MESSAGES = {
   en: {
@@ -8,9 +13,12 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.header.expandWide": "Expand wide view (760px)",
     "digitalEmployee.header.collapseNarrow": "Compact view (420px)",
     "digitalEmployee.header.close": "Close",
-    "digitalEmployee.header.langToggle": "繁體中文",
-    "digitalEmployee.header.langToggleAria":
-      "Switch language to Traditional Chinese",
+    "digitalEmployee.header.fontSize": "Text size",
+    "digitalEmployee.header.fontSizeAria": "Choose text size",
+    "digitalEmployee.fontSize.small": "Small",
+    "digitalEmployee.fontSize.standard": "Standard",
+    "digitalEmployee.fontSize.large": "Large",
+    "digitalEmployee.fontSize.xlarge": "Extra large",
     "digitalEmployee.header.newChat": "New Chat",
 
     "digitalEmployee.status.online": "Online",
@@ -171,8 +179,12 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.header.expandWide": "展開寬版檢視 (760px)",
     "digitalEmployee.header.collapseNarrow": "切換精簡檢視 (420px)",
     "digitalEmployee.header.close": "收合",
-    "digitalEmployee.header.langToggle": "EN",
-    "digitalEmployee.header.langToggleAria": "切換語系為 English",
+    "digitalEmployee.header.fontSize": "字體大小",
+    "digitalEmployee.header.fontSizeAria": "選擇字體大小",
+    "digitalEmployee.fontSize.small": "小",
+    "digitalEmployee.fontSize.standard": "標準",
+    "digitalEmployee.fontSize.large": "大",
+    "digitalEmployee.fontSize.xlarge": "特大",
     "digitalEmployee.header.newChat": "新對話",
 
     "digitalEmployee.status.online": "連線正常",
@@ -321,35 +333,82 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.settings.auditAppendOnly":
       "唯增不可篡改稽核軌跡（Append-Only）",
   },
+  fr,
+  es,
+  "zh-CN": zhCN,
 };
 
-export function normalizeLocale(raw) {
-  if (!raw || typeof raw !== "string") {
+/** Locales that have their own widget dictionary; everything else falls back to English. */
+export const SUPPORTED_WIDGET_LOCALES = Object.keys(DIGITAL_EMPLOYEE_MESSAGES);
+
+/**
+ * Canonical OpenELIS locale code (BCP 47, hyphenated): "fr_MG" -> "fr-MG", "ZH_cn" -> "zh-CN".
+ * Falls back to "en". This is what is sent to the backend as the reply language.
+ */
+export function canonicalOeLocale(raw) {
+  if (!raw || typeof raw !== "string" || !raw.trim()) {
     return "en";
   }
-  return raw.trim().toLowerCase().startsWith("zh") ? "zh-TW" : "en";
+  const [lang, ...rest] = raw.trim().replace(/_/g, "-").split("-");
+  if (!/^[A-Za-z]{2,3}$/.test(lang)) {
+    return "en";
+  }
+  return [
+    lang.toLowerCase(),
+    ...rest
+      .filter((p) => /^[A-Za-z0-9]{2,8}$/.test(p))
+      .map((p) =>
+        p.length === 2
+          ? p.toUpperCase()
+          : p.length === 4
+            ? p[0].toUpperCase() + p.slice(1).toLowerCase()
+            : p.toLowerCase(),
+      ),
+  ].join("-");
 }
 
-export function getStoredLocale() {
+/**
+ * Maps an OpenELIS locale to the widget dictionary key.
+ *   zh-TW / zh-HK / zh-MO / zh-Hant*  -> "zh-TW" (Traditional)
+ *   zh / zh-CN / zh-SG / zh-Hans*     -> "zh-CN" (OpenELIS "zh" is Simplified)
+ *   fr*, es*                          -> "fr", "es"
+ *   anything else                     -> "en" (fallback)
+ */
+export function normalizeLocale(raw) {
+  const canon = canonicalOeLocale(raw);
+  const [lang, ...rest] = canon.split("-");
+  if (lang === "zh") {
+    return rest.some((p) => ["TW", "HK", "MO", "Hant"].includes(p))
+      ? "zh-TW"
+      : "zh-CN";
+  }
+  return SUPPORTED_WIDGET_LOCALES.includes(lang) ? lang : "en";
+}
+
+export function isChineseLocale(raw) {
+  return canonicalOeLocale(raw).startsWith("zh");
+}
+
+/**
+ * The OpenELIS locale as the application currently has it. Order: the react-intl locale handed
+ * in by the caller (live, updates on "Select Locale"), then localStorage "locale" (what App.jsx
+ * persists), then the browser language.
+ */
+export function readOpenElisLocale(intlLocale) {
+  if (intlLocale) {
+    return canonicalOeLocale(intlLocale);
+  }
   try {
-    const saved = localStorage.getItem(DE_LOCALE_STORAGE_KEY);
+    const saved = localStorage.getItem(OE_LOCALE_STORAGE_KEY);
     if (saved) {
-      return normalizeLocale(saved);
+      return canonicalOeLocale(saved);
     }
   } catch {
     // Ignore storage access errors in restricted contexts
   }
-  return "en";
-}
-
-export function setStoredLocale(locale) {
-  const normalized = normalizeLocale(locale);
-  try {
-    localStorage.setItem(DE_LOCALE_STORAGE_KEY, normalized);
-  } catch {
-    // Ignore storage access errors
-  }
-  return normalized;
+  return canonicalOeLocale(
+    typeof navigator !== "undefined" ? navigator.language : "en",
+  );
 }
 
 export function getMessage(locale, key, values = {}) {
@@ -362,4 +421,40 @@ export function getMessage(locale, key, values = {}) {
     });
   }
   return text;
+}
+
+/** Font-size levels. `scale` multiplies every widget font size via --de-fs. Default = "large". */
+export const FONT_SIZE_LEVELS = [
+  { id: "small", scale: 0.9 },
+  { id: "standard", scale: 1 },
+  { id: "large", scale: 1.125 },
+  { id: "xlarge", scale: 1.25 },
+];
+export const DEFAULT_FONT_SIZE = "large";
+export const FONT_SIZE_STORAGE_KEY = "de_font_size";
+
+export function normalizeFontSize(raw) {
+  return FONT_SIZE_LEVELS.some((l) => l.id === raw) ? raw : DEFAULT_FONT_SIZE;
+}
+
+export function fontScaleFor(id) {
+  return FONT_SIZE_LEVELS.find((l) => l.id === normalizeFontSize(id)).scale;
+}
+
+export function getStoredFontSize() {
+  try {
+    return normalizeFontSize(localStorage.getItem(FONT_SIZE_STORAGE_KEY));
+  } catch {
+    return DEFAULT_FONT_SIZE;
+  }
+}
+
+export function setStoredFontSize(id) {
+  const norm = normalizeFontSize(id);
+  try {
+    localStorage.setItem(FONT_SIZE_STORAGE_KEY, norm);
+  } catch {
+    // Ignore storage access errors
+  }
+  return norm;
 }

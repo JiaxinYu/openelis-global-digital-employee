@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { IntlContext } from "react-intl";
 import { useLocation } from "react-router-dom";
 import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
 import digitalEmployeeClient from "../api/digitalEmployeeClient";
@@ -16,26 +17,18 @@ import {
   scanCurrentPageContext,
   undoLastFill,
 } from "../bridge/FormActionBridge";
-import { getMessage, getStoredLocale, setStoredLocale } from "../i18n/messages";
+import {
+  OE_LOCALE_STORAGE_KEY,
+  fontScaleFor,
+  getMessage,
+  getStoredFontSize,
+  isChineseLocale,
+  normalizeLocale,
+  readOpenElisLocale,
+  setStoredFontSize,
+} from "../i18n/messages";
 
 const DigitalEmployeeContext = createContext(null);
-
-function normalizeMessagesFromServer(rawMessages = []) {
-  return rawMessages.map((m) => {
-    const payload = m.structured_payload || {};
-    return {
-      id: m.id,
-      role: m.role,
-      content: m.content || "",
-      analytics: payload.analytics || null,
-      pendingAction: payload.pending_action || null,
-      formFillPlan: payload.form_fill_plan || null,
-      links: Array.isArray(payload.links) ? payload.links : [],
-      refusedAutoSubmit: Boolean(payload.refused_auto_submit),
-      createdAt: m.created_at || null,
-    };
-  });
-}
 
 export function DigitalEmployeeProvider({ children }) {
   const sessionCtx = useContext(UserSessionDetailsContext) || {};
@@ -45,7 +38,36 @@ export function DigitalEmployeeProvider({ children }) {
   const location = useLocation();
   const currentRoute = location?.pathname || "/";
 
-  const [locale, setLocaleState] = useState(() => getStoredLocale());
+  // The widget has no language setting of its own: it follows the OpenELIS "Select Locale".
+  // Source of truth is the react-intl locale (App.jsx keeps it in sync with localStorage "locale"
+  // and re-renders on every switch, so no reload is needed). Outside an IntlProvider we fall back
+  // to localStorage "locale" and the cross-tab "storage" event.
+  const intlCtx = useContext(IntlContext);
+  const intlLocale = intlCtx?.locale;
+  const [storageTick, setStorageTick] = useState(0);
+  useEffect(() => {
+    if (intlLocale) return undefined;
+    const onStorage = (e) => {
+      if (!e || e.key === null || e.key === OE_LOCALE_STORAGE_KEY) {
+        setStorageTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [intlLocale]);
+  // oeLocale: canonical OpenELIS code (e.g. "fr", "fr-MG", "zh-CN"), sent to the backend as reply language.
+  // locale: widget dictionary key ("en" | "fr" | "es" | "zh-TW" | "zh-CN"), English when untranslated.
+  const oeLocale = useMemo(
+    () => readOpenElisLocale(intlLocale),
+    [intlLocale, storageTick],
+  );
+  const locale = normalizeLocale(oeLocale);
+
+  const [fontSize, setFontSizeState] = useState(() => getStoredFontSize());
+  const setFontSize = useCallback((next) => {
+    setFontSizeState(setStoredFontSize(next));
+  }, []);
+  const fontScale = fontScaleFor(fontSize);
   const [isOpen, setIsOpen] = useState(false);
   const [isWide, setIsWide] = useState(false);
   const [activeTab, setActiveTab] = useState("chat");
@@ -80,24 +102,16 @@ export function DigitalEmployeeProvider({ children }) {
     scanCurrentPageContext(currentRoute),
   );
 
-  const localeRef = useRef(locale);
+  // API calls carry the full OpenELIS locale (reply language), not the dictionary key.
+  const localeRef = useRef(oeLocale);
   useEffect(() => {
-    localeRef.current = locale;
-  }, [locale]);
+    localeRef.current = oeLocale;
+  }, [oeLocale]);
 
   const t = useCallback(
     (key, values) => getMessage(locale, key, values),
     [locale],
   );
-
-  const setLocale = useCallback((nextLocale) => {
-    const normalized = setStoredLocale(nextLocale);
-    setLocaleState(normalized);
-  }, []);
-
-  const toggleLocale = useCallback(() => {
-    setLocale(localeRef.current === "en" ? "zh-TW" : "en");
-  }, [setLocale]);
 
   const toggleOpen = useCallback(() => {
     setIsOpen((prev) => !prev);
@@ -303,20 +317,7 @@ export function DigitalEmployeeProvider({ children }) {
       const ok = await checkHealthAndContext();
       if (!active || !ok) return;
       await refreshNotifications();
-      try {
-        const convData = await digitalEmployeeClient.getConversations(
-          null,
-          localeRef.current,
-        );
-        if (!active) return;
-        const firstConv = convData?.conversations?.[0];
-        if (firstConv && messages.length === 0) {
-          setConversationId(firstConv.id);
-          setMessages(normalizeMessagesFromServer(firstConv.messages || []));
-        }
-      } catch {
-        // Non-fatal: start with a fresh chat stream
-      }
+      // Previous conversations are intentionally NOT loaded here: the widget always opens on a new chat.
     })();
 
     const unsubscribe = digitalEmployeeClient.subscribeNotificationStream({
@@ -369,10 +370,23 @@ export function DigitalEmployeeProvider({ children }) {
     return ok;
   }, [checkHealthAndContext, refreshNotifications]);
 
+  // chatEpoch bumps on every new chat so a reply still in flight for the old chat cannot land in the new one.
+  const chatEpochRef = useRef(0);
   const startNewChat = useCallback(() => {
+    chatEpochRef.current += 1;
     setConversationId(null);
     setMessages([]);
+    setIsSending(false);
   }, []);
+
+  // Opening the widget always shows the welcome screen (new chat), never the previous conversation.
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      startNewChat();
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, startNewChat]);
 
   const updateActionInState = useCallback((actionId, updater) => {
     setMessages((prev) =>
@@ -409,6 +423,7 @@ export function DigitalEmployeeProvider({ children }) {
       };
       setMessages((prev) => [...prev, userEntry]);
       setIsSending(true);
+      const epoch = chatEpochRef.current;
 
       try {
         const resp = await digitalEmployeeClient.sendChat({
@@ -422,6 +437,7 @@ export function DigitalEmployeeProvider({ children }) {
         if (resp?.guard?.suspended && resp.guard.suspended_until) {
           setGuardLockedUntil(resp.guard.suspended_until);
         }
+        if (epoch !== chatEpochRef.current) return; // chat was reset while waiting
         if (resp?.conversation_id) {
           setConversationId(resp.conversation_id);
         }
@@ -439,8 +455,9 @@ export function DigitalEmployeeProvider({ children }) {
         setMessages((prev) => [...prev, assistantEntry]);
       } catch (err) {
         handleApiError(err);
+        if (epoch !== chatEpochRef.current) return;
         const errMsg =
-          (localeRef.current === "zh-TW"
+          (isChineseLocale(localeRef.current)
             ? err?.localizedMessage || err?.message
             : err?.message || err?.localizedMessage) ||
           getMessage(localeRef.current, "digitalEmployee.chat.errorGeneric");
@@ -455,7 +472,7 @@ export function DigitalEmployeeProvider({ children }) {
           },
         ]);
       } finally {
-        setIsSending(false);
+        if (epoch === chatEpochRef.current) setIsSending(false);
       }
     },
     [
@@ -538,10 +555,9 @@ export function DigitalEmployeeProvider({ children }) {
         return resp;
       } catch (err) {
         handleApiError(err);
-        const errMsg =
-          localeRef.current === "zh-TW"
-            ? err?.localizedMessage || err?.message
-            : err?.message || err?.localizedMessage;
+        const errMsg = isChineseLocale(localeRef.current)
+          ? err?.localizedMessage || err?.message
+          : err?.message || err?.localizedMessage;
         const nextStatus =
           err?.code === "ACTION_EXPIRED" ? "EXPIRED" : undefined;
         updateActionInState(actionId, (prev) => ({
@@ -585,10 +601,9 @@ export function DigitalEmployeeProvider({ children }) {
         return resp;
       } catch (err) {
         handleApiError(err);
-        const errMsg =
-          localeRef.current === "zh-TW"
-            ? err?.localizedMessage || err?.message
-            : err?.message || err?.localizedMessage;
+        const errMsg = isChineseLocale(localeRef.current)
+          ? err?.localizedMessage || err?.message
+          : err?.message || err?.localizedMessage;
         updateActionInState(actionId, (prev) => ({
           ...prev,
           errorMessage: errMsg || "Action rejection failed",
@@ -663,8 +678,10 @@ export function DigitalEmployeeProvider({ children }) {
     () => ({
       isAuthenticated,
       locale,
-      setLocale,
-      toggleLocale,
+      oeLocale,
+      fontSize,
+      setFontSize,
+      fontScale,
       t,
       isOpen,
       setIsOpen,
@@ -713,8 +730,10 @@ export function DigitalEmployeeProvider({ children }) {
     [
       isAuthenticated,
       locale,
-      setLocale,
-      toggleLocale,
+      oeLocale,
+      fontSize,
+      setFontSize,
+      fontScale,
       t,
       isOpen,
       toggleOpen,
