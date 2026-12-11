@@ -35,7 +35,7 @@ def test_changed_anchor_fails_without_touching_the_file(tmp_path, kind, name, re
     f = tmp_path / name; txt = (BASE / name).read_text(encoding="utf-8")
     anchor = {"sidecar-app": "import guard_client\n", "audit-tool": "def map_legacy(ev):", "de-main": "app.include_router(guard_machine_router)", "nginx-server": "location @acl_401 {"}[kind]
     # break exactly one anchor of the kind (the first patch whose anchor text contains the marker word)
-    broken = txt.replace({"sidecar-app": "import guard_client\n", "audit-tool": '    skip = {"who", "source"', "de-main": "from app.api.guard_routes import", "nginx-server": "    return 401 '"}[kind], "# changed upstream\n", 1)
+    broken = txt.replace({"sidecar-app": "import guard_client\n", "audit-tool": '    skip = {"who", "source"', "de-main": "from app.api.guard_routes import", "nginx-server": "    return 401 '{\"error\":\"unauthorized\",\"reason\":\"$acl_reason\""}[kind], "# changed upstream\n", 1)
     f.write_text(broken, encoding="utf-8")
     r = run("apply", kind, str(f))
     assert r.returncode != 0 and "anchor" in (r.stderr + r.stdout) and f.read_text(encoding="utf-8") == broken

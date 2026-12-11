@@ -594,9 +594,11 @@ def mask(v):
 
 def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None, to_jsonl=False):
     # [login-audit:begin audit-skip]
-    if reason in ("session_superseded", "mfa_required") and not login_audit.superseded_audit_due(headers):
+    if reason == "session_superseded" and not login_audit.superseded_audit_due(headers):
         return None
     # [login-audit:end audit-skip]
+    if reason == "mfa_required" and not login_audit.superseded_audit_due(headers):     # a pending-MFA tab polls: one DENY row per session per 5 minutes
+        return None
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
@@ -791,8 +793,8 @@ class H(BaseHTTPRequestHandler):
             hdrs_out += [("X-ACL-Until", until), ("X-ACL-Detail", extra["message"])]
         # [login-audit:begin deny-body]
         extra.update(login_audit.superseded_fields(d))
-        extra.update(mfa.deny_fields(d))
         # [login-audit:end deny-body]
+        extra.update(mfa.deny_fields(d))
         if d.reason == "login_locked":
             extra.update(login_audit.lock_fields(d))
             hdrs_out.append(("Retry-After", str(d.ctx.get("retry_after") or 60)))
