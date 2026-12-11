@@ -136,5 +136,38 @@ class T(unittest.TestCase):
             else: os.environ["ACL_AUDIT_FILE_MODE"] = old
 
 
+    # ── red-team 1211 regressions (RT-WB-01/02/03/10) ──
+    def test_rt_wb01_unicode_digits_fail_closed(self):
+        for v in ("\u0661\u0662\u0663", "\uff11\uff12\uff13"):
+            ids = app.collect_ids("/rest/results-entry/analysis/%s/x" % v, "", None)
+            self.assertIn("nonascii_digit", ids["bad"], v)
+            self.assertEqual(app.out_of_scope(ids, dict(units=set(), sys_id=1), False, "/x")[0], "unresolvable")
+            self.assertIn("nonascii_digit", app.collect_ids("/rest/x", "sampleId=" + v, None)["bad"])
+            self.assertIn("nonascii_digit", app.collect_ids("/rest/x", "", {"patientId": v})["bad"])
+        self.assertEqual(app._num(["\u0661\u0662", "\uff11", "123", "12a"]), ["123"])
+        self.assertFalse(app.collect_ids("/rest/results-entry/analysis/42/x", "sampleId=9", {"patientId": "7"})["bad"])
+
+    def test_rt_wb02_sid_of_anchored(self):
+        import hashlib
+        h = lambda x: hashlib.sha256(x.encode()).hexdigest()
+        self.assertEqual(app.sid_of("legitimateJSESSIONID=fake; JSESSIONID=real"), h("real"))
+        self.assertEqual(app.sid_of("XJSESSIONID=q; JSESSIONID=abc"), h("abc"))
+        self.assertEqual(app.sid_of("a=1;JSESSIONID=abc"), h("abc"))
+        self.assertEqual(app.sid_of("JSESSIONID=abc"), h("abc"))
+
+    def test_rt_wb03_walk_limits_fail_closed(self):
+        deep = {"accessionNumber": "ACC-OTHER"}
+        for _ in range(14): deep = {"n": deep}
+        self.assertIn("depth", app.collect_ids("/rest/x", "", deep)["bad"])
+        big = {"items": [{"x": 1}] * 5000 + [{"accessionNumber": "ACC-OTHER"}]}
+        self.assertIn("list", app.collect_ids("/rest/x", "", big)["bad"])
+        self.assertEqual(app.out_of_scope(app.collect_ids("/rest/x", "", big), dict(units=set(), sys_id=1), False, "/x")[0], "unresolvable")
+        self.assertFalse(app.collect_ids("/rest/x", "", {"items": [{"accessionNumber": "A"}] * 10})["bad"])
+
+    def test_rt_wb10_query_values_stripped(self):
+        self.assertEqual(app.collect_ids("/rest/x", "accessionnumber=%20ACC1%20", None)["acc"], {"ACC1"})
+        self.assertEqual(app.collect_ids("/rest/x", "accessionnumber=%20", None)["acc"], set())
+
+
 if __name__ == "__main__":
     unittest.main()

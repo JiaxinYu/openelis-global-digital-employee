@@ -168,8 +168,12 @@ PATH_IDS = [(re.compile(a), b) for a, b in PATH_IDS]
 DEMOGRAPHIC_ONLY = ("/rest/patient-details", "/rest/patient-id-documents", "/rest/patient-photos")   # Reception may read any patient's demographics (D2)
 
 
+MAX_WALK_DEPTH, MAX_WALK_LIST = 12, 5000
+
+
 def collect_ids(rel, query, body):
-    ids = {"acc": set(), "pat": set(), "smp": set(), "ana": set(), "item": set()}
+    # "bad" collects reasons why the request cannot be judged by id (RT-WB-01/03): non-ASCII digits, walk limits. Non-empty => fail closed.
+    ids = {"acc": set(), "pat": set(), "smp": set(), "ana": set(), "item": set(), "bad": set()}
     for rx, kind in PATH_IDS:
         m = rx.match(rel)
         if m:
@@ -177,6 +181,8 @@ def collect_ids(rel, query, body):
     for k, vals in urllib.parse.parse_qs(query, keep_blank_values=False).items():
         kl = k.lower()
         for v in vals:
+            v = v.strip()                       # RT-WB-10: same normalisation as body values
+            if not v: continue
             if kl in KEYS_ACC: ids["acc"].add(v)
             elif kl in KEYS_PAT: ids["pat"].add(v)
             elif kl == "sampleid": ids["smp"].add(v)
@@ -184,7 +190,8 @@ def collect_ids(rel, query, body):
             elif kl in KEYS_ANA: ids["ana"].add(v)
     if body is not None:
         def walk(o, depth=0):
-            if depth > 12: return
+            if depth > MAX_WALK_DEPTH:
+                ids["bad"].add("depth"); return     # RT-WB-03: never silently ignore what is below the limit
             if isinstance(o, dict):
                 for k, v in o.items():
                     kl = str(k).lower()
@@ -198,8 +205,12 @@ def collect_ids(rel, query, body):
                     else:
                         walk(v, depth + 1)
             elif isinstance(o, list):
-                for x in o[:5000]: walk(x, depth + 1)
+                if len(o) > MAX_WALK_LIST: ids["bad"].add("list")
+                for x in o[:MAX_WALK_LIST]: walk(x, depth + 1)
         walk(body)
+    for kind in ("pat", "smp", "ana", "item"):
+        if any(not v.isascii() and any(c.isdigit() for c in v) for v in ids[kind]):
+            ids["bad"].add("nonascii_digit")    # RT-WB-01: \d matches Unicode Nd; upstream may normalise them to a real id
     return ids
 
 
@@ -209,12 +220,14 @@ VIS_SQL = """(EXISTS (SELECT 1 FROM clinlims.sample_item si JOIN clinlims.analys
 
 
 def _num(vs):
-    return [v for v in vs if re.fullmatch(r"\d{1,18}", v)]
+    return [v for v in vs if re.fullmatch(r"[0-9]{1,18}", v)]
 
 
 def out_of_scope(ids, ident, is_reception, rel):
     """Return (kind,value) of the first id that resolves to existing data outside the user's lab units, else None."""
     p = dict(u=sorted(ident["units"]), me=ident["sys_id"] or -1, rec=bool(is_reception))
+    if ids.get("bad"):
+        return ("unresolvable", ",".join(sorted(ids["bad"])))   # fail closed
     samples = set()
     if ids["acc"]:
         accs = set(ids["acc"])
@@ -337,7 +350,7 @@ def kill_session(cookie, sess):
 
 
 def sid_of(cookie):
-    m = re.search(r"JSESSIONID=([^;]+)", cookie or "")
+    m = re.search(r"(?:^|;)\s*JSESSIONID=([^;\s]+)", cookie or "")
     return hashlib.sha256((m.group(1) if m else cookie or "").encode()).hexdigest()
 
 
