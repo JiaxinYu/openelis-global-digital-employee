@@ -9,8 +9,15 @@ WORKDIR /app
 # Create non-root user for security hardening
 RUN groupadd -r oeagent && useradd -r -g oeagent oeagent
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+# Apply Debian security updates (fixed libc6/openssl/libzstd CVEs lag behind the published base tag)
+# and refresh the build tooling bundled with the base image (setuptools 70.x: CVE-2025-47273).
+RUN apt-get update && apt-get -y --no-install-recommends upgrade \
+    && rm -rf /var/lib/apt/lists/*
+
+# requirements.lock.txt is generated from requirements.txt (see docs/security/DEPENDENCY_SCAN_1211.md):
+#   uv pip compile requirements.txt --generate-hashes --universal --python-version 3.12 -o requirements.lock.txt
+COPY requirements.txt requirements.lock.txt /app/
+RUN pip install --upgrade pip "setuptools>=78.1.1" && pip install --require-hashes -r /app/requirements.lock.txt
 
 COPY app /app/app
 COPY migrations /app/migrations
