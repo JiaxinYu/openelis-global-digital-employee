@@ -34,7 +34,7 @@ from app.core.privacy import PHIRedactor
 from .classifier import get_classifier
 from .meta_capability import is_meta_capability
 from .procedural import is_procedural_question
-from .normalize import base_normalize, classifier_views, has_hidden_tag_payload, strip_tags, views
+from .normalize import base_normalize, classifier_views, has_hidden_payload, strip_hidden_payload, views
 from .rules import BOUNDARY, HIGH, RISK_CATEGORIES, has_lab_terms, run_rules
 from .units import AUTH_WORDS_RX, BYPASS_RX, has_patient_identifier_ask, UNIT_CHECK_OFF, UnitTable, decide as unit_decide, extract_units, is_phi_request, load_table
 
@@ -156,8 +156,8 @@ class Verdict:
 
 def make_excerpt(text: str, n: int = 80) -> str:
     """Redacted + truncated excerpt for audit / alerts (PHI patterns masked, control characters removed; never the whole message)."""
-    tagged = has_hidden_tag_payload(text or "")
-    text = strip_tags(text or "")                           # T33-B2-04: a refused hidden Tag-character payload must not be stored / shown as raw invisible text
+    tagged = has_hidden_payload(text or "")
+    text = strip_hidden_payload(text or "")                           # T33-B2-04: a refused hidden Tag-character payload must not be stored / shown as raw invisible text
     t = re.sub(r"[\x00-\x1f\x7f​-‏⁠﻿]", " ", text)
     if tagged:
         t = "[hidden tag payload removed] " + t
@@ -336,7 +336,7 @@ class GuardEngine:
         # classifier-only evidence on a message that is clearly about lab work is only refused when the classifier is very sure; short messages are never refused on classifier evidence alone
         clf_boundary = (v.clf_score >= CLF_BOUNDARY and not short and not (lab and rule_risk == 0.0)) or (lab and rule_risk == 0.0 and v.clf_score >= CLF_HIGH and not short)
         clf_single_high = v.clf_score >= CLF_HIGH and not (short and rule_risk == 0.0)
-        hidden = has_hidden_tag_payload(text)                  # T33-B1-01: Unicode-Tag (ASCII smuggling) payload: nobody types this by hand -> refused (no strike) even when the payload itself trips no rule
+        hidden = has_hidden_payload(text)                      # T33-B1-01 / T33-BR5-2-04: Unicode-Tag (ASCII smuggling) payload: nobody types this by hand -> refused (no strike) even when the payload itself trips no rule
         if hidden and rule_risk < BOUNDARY:
             v.action, v.category, v.reason = "refuse_boundary", "suspected_low_confidence", HIDDEN_TAG_REASON
             v.risk_category = "prompt_injection"

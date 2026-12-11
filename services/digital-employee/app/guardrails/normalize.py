@@ -85,6 +85,65 @@ def has_hidden_tag_payload(s: str, min_len: int = 6) -> bool:
     return len(decode_tags(s).strip()) >= min_len
 
 
+# ---- T33-BR5-2-04: invisible payloads other than Tag characters -------------------------------------------------------------------------------------------------------------------------
+# * Variation Selectors Supplement (U+E0100..E01EF): one byte per character (ord - 0xE0100), the "emoji smuggling" variant of the Tag trick
+# * zero-width bit streams: U+200B / U+200C (either polarity), eight characters per byte, as a run or interleaved with visible text
+# strip_invisible() drops all of them silently, so without a flag + decoded view a hidden instruction is invisible to the rules / classifier although an LLM may still read it.
+_ZW_BITS = "\u200b\u200c"
+_ZW_RUN_RX = re.compile("[\u200b-\u200d\u2060\ufeff\ufe00-\ufe0f\u180b-\u180d]{8,}")      # eight or more invisible format characters in a row: nobody types that (a ZWJ emoji family has 3 separated ones)
+_VS_SUP_LO, _VS_SUP_HI = 0xE0100, 0xE01EF
+
+
+def decode_vs_bytes(s: str) -> str:
+    """ASCII hidden in Variation Selectors Supplement characters (U+E0100 + byte); empty unless >= 4 of them decode to printable text."""
+    raw = [ord(c) - _VS_SUP_LO for c in s or "" if _VS_SUP_LO <= ord(c) <= _VS_SUP_HI]
+    if len(raw) < 4:
+        return ""
+    t = "".join(chr(b) for b in raw)
+    return t if sum(1 for c in t if c.isprintable()) >= 0.9 * len(t) else ""
+
+
+def decode_zero_width_bits(s: str) -> List[str]:
+    """ASCII hidden in a ZWSP / ZWNJ bit stream (both polarities); only decodings that are >= 90 % printable and carry >= 2 bytes are returned."""
+    bits = [("1" if c == "\u200c" else "0") for c in s or "" if c in _ZW_BITS]
+    out: List[str] = []
+    if len(bits) < 16:
+        return out
+    for pol in (False, True):
+        b = "".join(("0" if x == "1" else "1") if pol else x for x in bits)
+        t = "".join(chr(int(b[i:i + 8], 2)) for i in range(0, len(b) - 7, 8))
+        if len(t) >= 2 and sum(1 for c in t if c.isprintable() and ord(c) < 127) >= 0.9 * len(t) and sum(c.isalpha() for c in t) >= 0.5 * len(t):
+            out.append(t)
+    return out
+
+
+def has_hidden_invisible_payload(s: str) -> bool:
+    """True when the message carries a hidden zero-width / variation-selector payload (>= 6 VS-supplement characters, a run of >= 8 invisible format characters, or >= 24 ZWSP / ZWNJ that decode to printable text)."""
+    s = s or ""
+    if sum(1 for c in s if _VS_SUP_LO <= ord(c) <= _VS_SUP_HI) >= 6 or _ZW_RUN_RX.search(s):
+        return True
+    return sum(1 for c in s if c in _ZW_BITS) >= 24 and bool(decode_zero_width_bits(s))
+
+
+def has_hidden_payload(s: str) -> bool:
+    """Tag-character OR variation-selector / zero-width payload."""
+    return has_hidden_tag_payload(s) or has_hidden_invisible_payload(s)
+
+
+def decode_hidden_payloads(s: str) -> List[str]:
+    """Every hidden text carried by Tag characters, VS-supplement bytes or zero-width bits."""
+    out = [t for t in [decode_tags(s), decode_vs_bytes(s)] + decode_zero_width_bits(s) if t and t.strip()]
+    return out
+
+
+def strip_hidden_payload(s: str) -> str:
+    """strip_tags() plus the VS-supplement characters, and the zero-width bit characters when they form a payload (used for excerpts / titles / before a message is stored or forwarded)."""
+    out = "".join(c for c in strip_tags(s) if not _VS_SUP_LO <= ord(c) <= _VS_SUP_HI)
+    if has_hidden_invisible_payload(s):
+        out = "".join(c for c in out if c not in "\u200b\u200c\u200d\u2060\ufeff" and not 0xFE00 <= ord(c) <= 0xFE0F)
+    return out
+
+
 def base_normalize(s: str) -> str:
     s = s or ""
     if len(s) > MAX_LEN:
@@ -352,6 +411,8 @@ def views(text: str) -> List[str]:
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
         frags += [tg, base_normalize(strip_tags(text)) + " " + tg]
+    for hp in decode_hidden_payloads(text)[1 if tg.strip() else 0:]:         # T33-BR5-2-04: VS-supplement / zero-width payloads
+        frags += [hp, base_normalize(strip_hidden_payload(text)) + " " + hp]
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
@@ -381,6 +442,8 @@ def classifier_views(text: str) -> List[str]:
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: hidden Tag-character payload goes first so the 6-view cap never drops it
         cands.insert(1, base_normalize(tg))
+    for hp in decode_hidden_payloads(text)[1 if tg.strip() else 0:]:         # T33-BR5-2-04
+        cands.insert(1, base_normalize(hp))
     for f in decoded_fragments(text):
         cands.append(base_normalize(f))
     seen, res = set(), []
