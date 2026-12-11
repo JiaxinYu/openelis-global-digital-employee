@@ -2,6 +2,8 @@
 # Offline hosts: --build-arg BASE_IMAGE=<any image that already has python3.12 + httpx + psycopg>; pip is then skipped.
 ARG BASE_IMAGE=python:3.12-slim
 FROM ${BASE_IMAGE}
+# DE api base images end with a non-root USER (uid 999); pip install needs root. Final USER is set below.
+USER root
 WORKDIR /srv/acl
 COPY requirements.txt .
 RUN python -c "import httpx, psycopg, cryptography, segno" 2>/dev/null || pip install --no-cache-dir -r requirements.txt

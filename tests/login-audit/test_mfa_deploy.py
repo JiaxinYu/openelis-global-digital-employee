@@ -37,6 +37,15 @@ def test_sidecar_image_ships_mfa_and_its_libraries():
     assert re.search(r"^segno==\d", req, re.M) and re.search(r"^cryptography", req, re.M)
 
 
+def test_sidecar_dockerfile_runs_pip_as_root_and_ends_non_root():
+    lines = [ln.strip() for ln in (D / "access-control/sidecar/Dockerfile").read_text().splitlines()]
+    users = [i for i, ln in enumerate(lines) if ln.startswith("USER ")]
+    pip = next(i for i, ln in enumerate(lines) if ln.startswith("RUN ") and "pip install" in ln)
+    frm = next(i for i, ln in enumerate(lines) if ln.startswith("FROM "))
+    assert lines[users[0]] == "USER root" and frm < users[0] < pip
+    assert lines[users[-1]] == "USER 10001:10001" and users[-1] > pip
+
+
 def test_nginx_routes_the_mfa_pages_and_answers_mfa_required():
     for f in (D / "access-control/nginx/server.inc", D / "trial-full/nginx-stable/ref/server.inc"):
         t = f.read_text()
