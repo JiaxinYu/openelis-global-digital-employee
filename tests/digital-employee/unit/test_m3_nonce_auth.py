@@ -128,7 +128,7 @@ def test_demo_login_refused_when_acl_allow_demo_false_and_accepted_when_true():
     h = _hdr({"login_name": "astai2026", "user_id": "7"})
     req = _Req({"X-OE-Agent-Context": h["X-OE-Agent-Context"], "X-OE-Agent-Timestamp": h["X-OE-Agent-Timestamp"], "X-OE-Agent-Signature": h["X-OE-Agent-Signature"]})
     ctx = _run(get_current_user(req, _settings(ACL_ALLOW_DEMO="true")))
-    assert ctx.is_demo and ctx.scope_all
+    assert ctx.is_demo and not ctx.scope_all and ctx.lab_units == []     # OWC1-01: DEMO is never whole-hospital; no ACL_DEMO_UNIT -> no unit scope
 
 
 def test_non_demo_ordinary_user_does_not_request_all_scope():
@@ -149,4 +149,4 @@ def test_scoped_flag_values():
     from app.db.scoped import scope_all_flag
     assert scope_all_flag(AgentUserContext(user_id="1", login_name="a", roles=["Results"])) == ""
     assert scope_all_flag(AgentUserContext(user_id="1", login_name="a", roles=["Global Administrator"])) == "ALL"
-    assert scope_all_flag(AgentUserContext(user_id="1", login_name="a", roles=["Results"], is_demo=True)) == "ALL"
+    assert scope_all_flag(AgentUserContext(user_id="1", login_name="a", roles=["Results"], is_demo=True)) == ""      # OWC1-01

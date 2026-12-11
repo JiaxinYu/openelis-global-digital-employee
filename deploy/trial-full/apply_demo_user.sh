@@ -19,6 +19,17 @@ tag = "$oe_demo_hash$"
 assert tag not in h
 sql = open(os.path.join(os.environ["TRIAL_DIR"], "demo_user_astai.template.sql"), encoding="utf-8").read()
 sql = sql.replace("'__PW_HASH__'", tag + h + tag)
+# OWC1-01: the DEMO account is bound to ONE lab unit: ACL_DEMO_UNIT = test_section id or name (empty -> AllLabUnits in OE, but gateway and DE then give the account NO unit scope)
+unit = os.environ.get("ACL_DEMO_UNIT", "").strip()
+pg = dict(env={**os.environ, "PGPASSWORD": os.environ["ADMIN_PASSWORD"]})
+base = ["psql", "-h", "127.0.0.1", "-p", os.environ["DB_PORT"], "-U", "admin", "-d", "clinlims", "-v", "ON_ERROR_STOP=1", "-Atq"]
+if unit and not unit.isdigit():
+    r = subprocess.run(base, input="SELECT id FROM clinlims.test_section WHERE lower(name)=lower($u$%s$u$) LIMIT 1;" % unit.replace("$u$", ""), text=True, capture_output=True, **pg)
+    unit = r.stdout.strip()
+    if r.returncode != 0 or not unit.isdigit():
+        raise SystemExit("ACL_DEMO_UNIT does not name a lab unit (test_section) of this site")
+lab_unit = unit or "AllLabUnits"
+sql = sql.replace("__LAB_UNIT__", lab_unit)
 subprocess.run(["psql", "-h", "127.0.0.1", "-p", os.environ["DB_PORT"], "-U", "admin", "-d", "clinlims", "-v", "ON_ERROR_STOP=1", "-Atq"],
                input=sql, text=True, check=True, env={**os.environ, "PGPASSWORD": os.environ["ADMIN_PASSWORD"]})
 PY

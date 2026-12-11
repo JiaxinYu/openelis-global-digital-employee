@@ -29,7 +29,7 @@
 | 3 | 未登入 → 照 OE 原行為（放行，由 OE 回 401/302） | |
 | 4 | 帳號停用／鎖定／`system_user.is_active≠Y` → 403 `account_disabled`（**每請求查 DB，不快取**），並用該 cookie 呼叫 `/Logout` 盡力結束 session | `identity()` |
 | 5 | 閒置逾時（見 §4）→ 401 `session_idle_timeout` | |
-| 6 | DEMO（`ACL_DEMO_LOGINS`，預設 `astai2026`）：`ACL_ALLOW_DEMO=false` → 一律 403 `demo_disabled`（僅 `/Logout` 放行）；true → 視為不限科別，但仍受 allowlist | |
+| 6 | DEMO（`ACL_DEMO_LOGINS`，預設 `astai2026`）：`ACL_ALLOW_DEMO=false` → 一律 403 `demo_disabled`（僅 `/Logout` 放行）；true → **只限單一單位**（`ACL_DEMO_UNIT`＝單位名稱或 test_section id；未指定時 DEMO 無任何單位範圍，非公開路徑一律 403 `no_lab_unit`），不再是全院，且仍受 allowlist（OWC1-01） | |
 | 7 | admin（`login_user.is_admin=Y` 或角色 Global Administrator）→ 不受 allowlist 限制 | |
 | 8 | 非 admin、非 DEMO 且**沒有任何非 AllLabUnits 的科別指派** → 403 `no_lab_unit`（只放行 `/session`、`/Logout`、`/LoginPage`、`/ValidateLogin`、`/ChangePasswordLogin`、`open-configuration-properties`）。（兩種指派並存時，gateway 只以「非 AllLabUnits」科別計範圍，比 OE 原生嚴格） | |
 | 9 | allowlist：`/rest/**` 與少數非 REST 路徑，分 `public/all/role:X/admin` 四層；不在清單 → 403 `not_in_allowlist`；角色不符 → `role_required`；管理員專屬（管理 dashboard、TAT 等）→ 403 | `policy/rest_allowlist.conf` |
@@ -67,7 +67,7 @@
 - box：`source /workspace/acl-env/acl_env.sh; bash scripts/apply_box.sh`；還原：`bash scripts/rollback_box.sh`（不停容器）。
 - Mac（`~/astai-trial`）：`bash <repo>/deploy/access-control/scripts/apply_mac.sh`。步驟：備份（`*.bak-acl-<時間>`）→ 複製檔案到 `~/astai-trial/acl/`＋`compose.acl.yml` → 建 `oe_acl_ro`（`openssl rand -hex 24`，寫入 `.env`，chmod 600，不印）→ 就地 patch nginx（保留 `/auth/google/`，並比對前後數量）→ patch `start.sh` 的 compose 指令加上 `-f compose.acl.yml`（否則重開機後 nginx 沒有 auth 目標）→ `build`＋`up access-gateway` → 重建 `proxy`（新增 `./acl/nginx` 唯讀掛載）→ 重新 `envsubst '$OE_HTTPS_PORT'`＋`nginx -t`＋`reload` → 煙霧測試（/login 200、/session 200、/fhir 403、Basic 403，並以 `.creds_demo` 登入檢查首頁／menu；憑證不印）。
 - 還原：`bash scripts/rollback_mac.sh [--purge]`（就地還原 nginx 與 start.sh、移除 sidecar、重建 proxy、reload；`--purge` 另刪 DB 角色與 `acl/`）。
-- 組態（`.env` 或環境變數）：`ACL_ALLOW_DEMO`、`ACL_DEMO_LOGINS`、`ACL_SEARCH_LIMIT`（20）、`ACL_IDLE_MINUTES`（15）、`ACL_BASIC_EXCEPTIONS`、`ACL_MODE`（`enforce`｜`report`：只記 `WOULD_DENY` 不擋，用於上線前觀察）。
+- 組態（`.env` 或環境變數）：`ACL_ALLOW_DEMO`、`ACL_DEMO_LOGINS`、`ACL_DEMO_UNIT`（DEMO 綁定的單一單位；閘道、DE api 皆需設定相同值；`apply_demo_user.sh` 也會把 OE 端單位指派改成該單位）、`ACL_SEARCH_LIMIT`（20）、`ACL_IDLE_MINUTES`（15）、`ACL_BASIC_EXCEPTIONS`、`ACL_MODE`（`enforce`｜`report`：只記 `WOULD_DENY` 不擋，用於上線前觀察）。
 
 ## 7. 限制（誠實聲明）
 1. **只擋經過 gateway 的流量**。容器網路內直打 `oe:8443`（數位員工、de-bridge、其他容器）、獨立 HAPI（`fhir.openelis.org:8080`）不受控（見報告）。

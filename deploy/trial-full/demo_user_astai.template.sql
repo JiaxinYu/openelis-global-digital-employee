@@ -23,14 +23,15 @@ BEGIN
   -- 全域角色：不給 Global Administrator / User Account Administrator
   DELETE FROM clinlims.system_user_role WHERE system_user_id=sid;
   INSERT INTO clinlims.system_user_role(system_user_id,role_id) VALUES (sid,4),(sid,5),(sid,10),(sid,7);
-  -- 實驗室單位角色：AllLabUnits 上的 Reception / Results / Validation / Reports
+  -- 實驗室單位角色（OWC1-01）：DEMO 只綁單一單位（__LAB_UNIT__ = ACL_DEMO_UNIT 的 test_section id；未指定時為 AllLabUnits，但閘道／DE 對未指定單位的 DEMO 一律無範圍）上的 Reception / Results / Validation / Reports
   SELECT lab_unit_role_map_id INTO mapid FROM clinlims.lab_unit_roles WHERE system_user_id=sid;
   IF mapid IS NULL THEN
     mapid := nextval('clinlims.lab_unit_role_map_lab_unit_role_map_id_seq');
-    INSERT INTO clinlims.lab_unit_role_map(lab_unit_role_map_id,lab_unit) VALUES (mapid,'AllLabUnits');
+    INSERT INTO clinlims.lab_unit_role_map(lab_unit_role_map_id,lab_unit) VALUES (mapid,'__LAB_UNIT__');
     INSERT INTO clinlims.user_lab_unit_roles(system_user_id,last_updated) VALUES (sid,now()) ON CONFLICT DO NOTHING;
     INSERT INTO clinlims.lab_unit_roles(system_user_id,lab_unit_role_map_id) VALUES (sid,mapid);
   END IF;
+  UPDATE clinlims.lab_unit_role_map SET lab_unit='__LAB_UNIT__' WHERE lab_unit_role_map_id=mapid;
   DELETE FROM clinlims.lab_roles WHERE lab_unit_role_map_id=mapid;
   INSERT INTO clinlims.lab_roles(lab_unit_role_map_id,role) VALUES (mapid,4),(mapid,5),(mapid,10),(mapid,7);
 END $do$;

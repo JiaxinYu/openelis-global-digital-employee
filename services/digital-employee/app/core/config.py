@@ -45,9 +45,11 @@ class Settings(BaseSettings):
     de_allow_free_sql: bool = Field(default=False, alias="DE_ALLOW_FREE_SQL")
     # When a clinlims query FAILS on a real engine, fabricate hard-coded demo rows (old behaviour) or fail closed (default).
     de_demo_fallback: bool = Field(default=False, alias="DE_DEMO_FALLBACK")
-    # DEMO account(s): whole-hospital view (== all lab units).  Refused when ACL_ALLOW_DEMO=false.
+    # DEMO account(s): shared trial account, refused when ACL_ALLOW_DEMO=false.  OWC1-01: when allowed it is bound to ONE lab unit (ACL_DEMO_UNIT = unit name or
+    # OpenELIS test_section id); it is never a whole-hospital scope.  Unset -> the DEMO account has NO unit scope (every patient-level request is refused).
     acl_allow_demo: bool = Field(default=False, alias="ACL_ALLOW_DEMO")
     acl_demo_logins: str = Field(default="astai2026", alias="ACL_DEMO_LOGINS")
+    acl_demo_unit: str = Field(default="", alias="ACL_DEMO_UNIT")
 
     # M4: audit database (separate DB oe_audit, role with EXECUTE on audit.append_events only).  "" = disabled (spool/file only).
     oe_audit_database_url: str = Field(default="", alias="OE_AUDIT_DATABASE_URL")
@@ -196,6 +198,10 @@ class Settings(BaseSettings):
     @property
     def guard_test_prefix_list(self) -> List[str]:
         return [x.strip() for x in self.guard_test_prefixes.split(",") if x.strip()]
+
+    @property
+    def demo_unit(self) -> str:
+        return (self.acl_demo_unit or "").strip()
 
     @property
     def demo_logins(self) -> List[str]:

@@ -233,15 +233,11 @@ apply_sql(){
     [ "$f" = 001_agent_meta_and_roles.sql ] && continue          # 001 is applied by the DE migrate service as before; only 002/003/006 are new (006 = R5 micro / patient_ref views, needs 002)
     psql_a -d clinlims < "$PAY/de-service/migrations/$f" >/dev/null 2>"$WORK/sql3.err" || { failstep sql "clinlims $f: $(head -c 300 "$WORK/sql3.err")"; return 1; }
   done
-  # whole-hospital logins (DEMO) for the scoped views: only when ACL_ALLOW_DEMO=true; admins are always "all" inside the views
-  local allow logins sqlf="$WORK/demo.sql"
-  allow="$(envget "$SECRETS_FILE" ACL_ALLOW_DEMO)"; logins="$(envget "$SECRETS_FILE" ACL_DEMO_LOGINS)"
-  { echo "DELETE FROM de_scope.all_scope_logins;"
-    if [ "$allow" = "true" ]; then
-      echo "$logins" | tr ',' '\n' | while read -r l; do
-        case "$l" in ""|*[!A-Za-z0-9_.@-]*) ;; *) echo "INSERT INTO de_scope.all_scope_logins(login_name) VALUES ('$l') ON CONFLICT DO NOTHING;";; esac
-      done
-    fi; } > "$sqlf"
+  # OWC1-01: the DEMO account is bound to ONE lab unit (ACL_DEMO_UNIT, enforced by the gateway, the DE api and its own OE unit assignment); it is NEVER a whole-hospital login,
+  # so de_scope.all_scope_logins is always emptied (admins are always "all" inside the views).
+  local allow sqlf="$WORK/demo.sql"
+  allow="$(envget "$SECRETS_FILE" ACL_ALLOW_DEMO)"
+  echo "DELETE FROM de_scope.all_scope_logins;" > "$sqlf"
   psql_a -d clinlims < "$sqlf" >/dev/null 2>"$WORK/sql4.err" || { failstep sql "demo scope sync: $(head -c 300 "$WORK/sql4.err")"; return 1; }
   pass sql "oe_audit (roles, db, schema), de_scope views + roles, bridge_nonces; all_scope_logins synced (ACL_ALLOW_DEMO=$allow)"
 }

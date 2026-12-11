@@ -90,12 +90,13 @@ class AgentUserContext:
     last_name: str = ""
     nonce: str = ""
     client_ip: str = ""
-    is_demo: bool = False  # login is one of ACL_DEMO_LOGINS (shared whole-hospital DEMO account)
+    is_demo: bool = False  # login is one of ACL_DEMO_LOGINS (shared DEMO account; bound to the single unit ACL_DEMO_UNIT, OWC1-01)
 
     @property
     def scope_all(self) -> bool:
-        """Whole-hospital request (admin or DEMO).  Only a REQUEST: the database honours it for admins / de_scope.all_scope_logins only."""
-        return self.is_global_admin or self.is_demo
+        """Whole-hospital request (administrators only).  OWC1-01: the shared DEMO account is NEVER whole-hospital; it carries one unit (or none).
+        Only a REQUEST: the database honours it for admins / de_scope.all_scope_logins only."""
+        return self.is_global_admin and not self.is_demo
 
     @property
     def normalized_roles(self) -> Set[str]:
@@ -301,6 +302,11 @@ def verify_bridge_headers(
     else:
         locale = "en"
 
+    is_demo = login_name in set(settings.demo_logins)
+    if is_demo:
+        # OWC1-01: whatever the session says (OE gives the shared account "AllLabUnits"), the DEMO account is bound to ONE unit from the environment; unset -> no unit scope
+        lab_units = [settings.demo_unit] if settings.demo_unit else []
+        roles = [r for r in roles if normalize_role(r) not in (ROLE_GLOBAL_ADMIN, ROLE_ADMIN)]
     return AgentUserContext(
         user_id=user_id,
         login_name=login_name or user_id,
@@ -311,7 +317,7 @@ def verify_bridge_headers(
         last_name=str(payload.get("last_name") or ""),
         nonce=nonce,
         client_ip=client_ip,
-        is_demo=login_name in set(settings.demo_logins),
+        is_demo=is_demo,
     )
 
 

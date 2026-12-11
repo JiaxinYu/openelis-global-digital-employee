@@ -22,6 +22,7 @@ services:
       - DE_DEMO_FALLBACK=false
       - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}
       - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}
+      - ACL_DEMO_UNIT=${ACL_DEMO_UNIT:-}                          # OWC1-01: the DEMO account is bound to this ONE lab unit (name or test_section id); empty = no unit scope (never whole-hospital)
       - OE_AUDIT_DATABASE_URL=postgresql+psycopg://oe_audit_de:${OE_AUDIT_DE_PASSWORD}@db.openelis.org:5432/oe_audit
       - OE_AUDIT_FAIL_CLOSED=${OE_AUDIT_FAIL_CLOSED:-false}
       - OE_AUDIT_SPOOL_FILE=/tmp/oe_de_audit_spool.jsonl
