@@ -180,3 +180,7 @@ volume/nce-attachments/
 
 # Local installation credentials
 /secrets/
+
+# local test artifacts
+tests/digital_employee_dev.db
+*.orig
