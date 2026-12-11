@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.llm.lang import language_name
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import PHIRedactor
@@ -46,7 +47,7 @@ class AnthropicProvider(LLMProvider):
             }
             for m in redacted_msgs
         ]
-        lang = "Traditional Chinese (zh-TW)" if (locale or "en").lower().startswith("zh") else "English"
+        lang = language_name(locale)
         payload = {
             "model": self.model,
             "max_tokens": 1024,

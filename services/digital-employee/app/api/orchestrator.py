@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
+from app.llm.lang import canonical_reply_locale
 from app.analytics.entity_check import extract_entities, resolve_message
 from app.analytics.templates import AnalyticsEngine
 from app.audit.service import record_audit_log
@@ -111,6 +112,8 @@ class AgentOrchestrator:
         t0 = time.monotonic()
         metrics_registry.inc("chat_requests_total")
 
+        # reply language for the LLM: the request-body locale (OpenELIS "Select Locale") wins over the signed identity locale
+        reply_locale = canonical_reply_locale(locale or getattr(user_ctx, "reply_locale", None) or user_ctx.locale)
         eff_locale = locale or user_ctx.locale or "en"
         if eff_locale.lower().startswith("zh"):
             eff_locale = "zh-TW"
@@ -210,7 +213,7 @@ class AgentOrchestrator:
 
         llm_resp = await self.llm_provider.generate(
             messages=llm_messages,
-            locale=eff_locale,
+            locale=reply_locale,
             page_context=page_context,
             allowed_templates=user_ctx.allowed_templates(),
         )

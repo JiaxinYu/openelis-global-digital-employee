@@ -109,7 +109,7 @@ cat logs/current_url.txt   # 目前公開網址（每次重開通道都會變）
 
 OE 前端啟動時用 `localStorage.getItem("locale") || navigator.language`，OE 的「default language locale」設定只管後端。
 `locale_en.sh` 在主程式前插入 `localStorage.setItem("locale", "en")`，所以不論瀏覽器語言都先顯示英文。
-數位員工 Widget 用自己的 `de_locale`，不受影響。
+數位醫檢師 Widget 沒有自己的語言設定，跟隨 OE 的 `locale`（只有首次造訪會預設 en，之後保留 Select Locale 的選擇）。
 
 ## 數位員工頭像
 
