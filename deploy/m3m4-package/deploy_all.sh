@@ -229,8 +229,8 @@ apply_sql(){
   { printf "\\\\set pw_owner '%s'\n\\\\set pw_gw '%s'\n\\\\set pw_de '%s'\n\\\\set pw_reader '%s'\n" "$o" "$g" "$d" "$r"; cat "$PAY/sql/m4_00_roles_db.sql.tpl"; } \
     | psql_a -d postgres >/dev/null 2>"$WORK/sql1.err" || { failstep sql "oe_audit roles/database: $(head -c 300 "$WORK/sql1.err")"; return 1; }
   psql_a -d oe_audit < "$PAY/sql/m4_10_schema.sql" >/dev/null 2>"$WORK/sql2.err" || { failstep sql "oe_audit schema: $(head -c 300 "$WORK/sql2.err")"; return 1; }
-  for f in 001_agent_meta_and_roles.sql 002_scoped_views.sql 003_bridge_nonces.sql; do
-    [ "$f" = 001_agent_meta_and_roles.sql ] && continue          # 001 is applied by the DE migrate service as before; only 002/003 are new
+  for f in 001_agent_meta_and_roles.sql 002_scoped_views.sql 003_bridge_nonces.sql 006_scoped_micro_and_patient_views.sql; do
+    [ "$f" = 001_agent_meta_and_roles.sql ] && continue          # 001 is applied by the DE migrate service as before; only 002/003/006 are new (006 = R5 micro / patient_ref views, needs 002)
     psql_a -d clinlims < "$PAY/de-service/migrations/$f" >/dev/null 2>"$WORK/sql3.err" || { failstep sql "clinlims $f: $(head -c 300 "$WORK/sql3.err")"; return 1; }
   done
   # whole-hospital logins (DEMO) for the scoped views: only when ACL_ALLOW_DEMO=true; admins are always "all" inside the views

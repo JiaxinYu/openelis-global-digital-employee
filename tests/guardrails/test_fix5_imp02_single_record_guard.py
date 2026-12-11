@@ -46,13 +46,27 @@ def test_mock_llm_ignores_non_lookups(msg):
     assert MockLLMProvider._detect_patient_lookup(msg) is None
 
 
-def test_chat_wiring_single_lookup_without_oe_engine_is_unavailable_not_invented(client):
+def test_chat_wiring_single_lookup_without_oe_engine_is_unavailable_not_invented(client, monkeypatch):
     from conftest import chat
+    from app.audit import ref_hmac
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", "unit-test-" + "q8w7e6r5t4y3u2i1o0p9" * 2)           # synthetic; the key gate is tested in the DE unit suite
+    ref_hmac.reset_for_tests()
     r = chat(client, "INF000010 的最近檢驗結果", locale="en")
     assert r.status_code == 200, r.text
     j = r.json()
     assert j["patient_lookup"]["reason"] == "DATA_UNAVAILABLE" and not j["patient_lookup"]["found"]
     assert "guard" not in j
+
+
+def test_chat_wiring_single_lookup_without_audit_key_is_503_not_invented(client, monkeypatch):
+    """T33-BR5-1-08: no usable DE_AUDIT_HMAC_KEY -> fail closed, no data."""
+    from conftest import chat
+    from app.audit import ref_hmac
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY", raising=False)
+    ref_hmac.reset_for_tests()
+    r = chat(client, "INF000010 的最近檢驗結果", locale="en")
+    assert r.status_code == 503, r.text
+    assert "DATA_UNAVAILABLE" in r.text and "table_rows" not in r.text
 
 
 def test_chat_wiring_role_required(client):

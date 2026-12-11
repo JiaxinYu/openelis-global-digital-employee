@@ -110,7 +110,7 @@ esac
 $D exec "$DB" psql -X -q -t -A -U admin -d postgres -c "select 1 from pg_database where datname='oe_audit'" 2>/dev/null | grep -q 1 || { say "STOP: database oe_audit missing - M4 is not deployed; apply M4 first"; exit 1; }
 # the RUNNING DE api must already carry the M3 code (checked inside the container: works for the baked image on the Mac and for the bind-mounted tree on the box)
 if [ "$DRY_RUN" != 1 ]; then $D exec "$API_CT" test -f /app/migrations/002_scoped_views.sql >/dev/null 2>&1 || { say "STOP: running DE api ($API_CT) has no migrations/002_scoped_views.sql - M3 code is not live"; exit 1; }; fi
-for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py digital-employee-app/app/analytics/entity_check.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
+for f in digital-employee-app/app/guardrails/engine.py de_bridge.py sidecar/guard_client.py nginx/server.inc migrations/004_guardrails.sql migrations/005_weekly_rating.sql migrations/006_scoped_micro_and_patient_views.sql digital-employee-app/app/audit/ref_hmac.py digital-employee-app/app/rating/store.py digital-employee-app/app/api/rating_routes.py digital-employee-app/app/analytics/entity_check.py frontend/rename_map.tsv; do [ -e "$HERE/payload/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 for f in guard-admin.sh.tpl judge-switch.sh.tpl check_home_lang.py zhtw_lib.sh accounts/ensure_account.sql.tpl accounts/remove_account.sql.tpl payload/digital-employee-app/app/guardrails/cli.py payload/digital-employee-app/app/guardrails/meta_capability.py payload/sidecar/policy/rest_allowlist.conf payload/sidecar/policy/report_allowlist.conf; do [ -e "$HERE/$f" ] || { say "STOP: package incomplete ($f)"; exit 1; }; done
 ( cd "$HERE" && [ -f MANIFEST.sha256 ] && { shasum -a 256 -c MANIFEST.sha256 >/dev/null 2>&1 || sha256sum -c MANIFEST.sha256 >/dev/null 2>&1; } ) || { say "STOP: MANIFEST.sha256 check failed"; exit 1; }
 if command -v python3 >/dev/null 2>&1 && [ -d "$HERE/payload/frontend/files" ]; then
@@ -242,7 +242,7 @@ CHANGED=1
 
 # ---- 4. DB migration (additive, idempotent)
 step "db-migrate"
-for m in 004_guardrails.sql 005_weekly_rating.sql; do
+for m in 004_guardrails.sql 005_weekly_rating.sql 006_scoped_micro_and_patient_views.sql; do   # 006 (R5 micro / patient_ref views) needs 002_scoped_views.sql, which every M3/M4 target already has
   $D exec -i "$DB" psql -X -q -v ON_ERROR_STOP=1 -U admin -d clinlims < "$HERE/payload/migrations/$m" >/dev/null || rollback "db migration $m"
 done
 
@@ -252,6 +252,8 @@ step "test-accounts"; ensure_accounts
 # ---- 5. secrets (token generated with openssl, stored chmod 600, never printed)
 step "token"
 if ! grep -q '^GUARD_STATUS_TOKEN=' .env 2>/dev/null; then ( umask 077; printf 'GUARD_STATUS_TOKEN=%s\n' "$(openssl rand -hex 24)" >> .env ) && echo GUARD_STATUS_TOKEN >> "$BK/env-added.txt"; fi
+# T33-BR5-1-08: audit HMAC key for the single-patient lookup, generated once if absent (never printed; deliberately NOT in env-added.txt: a rollback must not delete the key that signed audit rows)
+if ! grep -Eq '^DE_AUDIT_HMAC_KEY=.{32,}' .env 2>/dev/null; then ( umask 077; grep -v '^DE_AUDIT_HMAC_KEY=' .env > .env.hk$$ 2>/dev/null; printf 'DE_AUDIT_HMAC_KEY=%s\n' "$(openssl rand -hex 32)" >> .env.hk$$; cat .env.hk$$ > .env; rm -f .env.hk$$ ); say "DE_AUDIT_HMAC_KEY generated into .env (value not shown)"; fi
 chmod 600 .env
 JUDGE_DEFAULT=1; [ "$JUDGE_WANT" = 0 ] && JUDGE_DEFAULT=0
 for kv in "GUARD_DEMO_MAX_SUSPEND_SECONDS=${GUARD_DEMO_MAX_SUSPEND_SECONDS:-1800}" "GUARD_FAIL_MODE=${GUARD_FAIL_MODE:-open}" "RATING_ENABLED=${RATING_ENABLED:-true}" "GUARD_LLM_JUDGE=$JUDGE_DEFAULT"; do k="${kv%%=*}"; grep -q "^$k=" .env || { printf '%s\n' "$kv" >> .env; echo "$k" >> "$BK/env-added.txt"; }; done
