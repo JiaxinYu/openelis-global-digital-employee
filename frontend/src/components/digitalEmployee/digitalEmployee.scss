@@ -357,19 +357,22 @@
   text-align: center;
   line-height: 1.2;
   display: inline-flex;
+  flex-direction: column; /* icon above the label: the label gets the full tab width */
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 10px 6px;
+  gap: 3px;
+  padding: 8px 3px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: #161616;
   font-size: calc(12px * var(--de-fs, 1));
   font-weight: 500;
+  position: relative;
   cursor: pointer;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
 
   svg {
     flex-shrink: 0;
@@ -389,6 +392,9 @@
 }
 
 .de-tab-count {
+  position: absolute; /* badge sits on the tab corner now that the tab content is stacked */
+  top: 3px;
+  right: 4px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
