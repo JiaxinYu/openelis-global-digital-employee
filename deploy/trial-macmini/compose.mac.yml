@@ -127,6 +127,10 @@ services:
       digital-employee-migrate: { condition: service_completed_successfully }
     environment:
       - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET}
+      - DE_AUDIT_HMAC_KEY=${DE_AUDIT_HMAC_KEY:-}                    # T33-BR5-1-08: audit ref HMAC key (>= 32 bytes; openssl rand -hex 32); empty/weak = single-patient lookup answers 503 DATA_UNAVAILABLE
+      - DE_AUDIT_HMAC_KEY_PREVIOUS=${DE_AUDIT_HMAC_KEY_PREVIOUS:-}  # optional: comma separated older keys, used only to verify old audit rows
+      - DE_CHAT_RATE_PER_MIN=${DE_CHAT_RATE_PER_MIN:-20}
+      - DE_CHAT_RATE_WINDOW_S=${DE_CHAT_RATE_WINDOW_S:-60}
       - BRIDGE_MAX_SKEW_SECONDS=30
       - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
       - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims
@@ -174,12 +178,19 @@ services:
     environment: [ FULL_FRONT_PORT=18082, FULL_FRONT_HOST=0.0.0.0, FULL_OE_HOST=proxy, FULL_OE_HTTPS_PORT=443, FULL_FRONT_SSE=off ]
     ports: [ "127.0.0.1:18082:18082" ]
     volumes: [ ./front_proxy.mjs:/fp/front_proxy.mjs:ro ]
+    # OWC3-03: the ONLY peer whose CF-Connecting-IP the origin nginx believes (login / chat rate limit key): cloudflared -> front-proxy -> nginx, so nginx sees THIS container.
+    # Pinned so the trusted address is exact, not a whole private range.  Apply with  NGX_TRUSTED_PROXIES=172.20.9.50  when generating the nginx config
+    # (deploy/trial-full/nginx-stable/nginx_stable.py; alias DE_TRUSTED_PROXY_CIDRS).  Unset = nobody trusted (every client is keyed by its socket peer).
+    networks:
+      default:
+        ipv4_address: 172.20.9.50
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     mem_limit: 256m
     depends_on: [ front-proxy ]
+    # NGX_TRUSTED_PROXIES=172.20.9.50   # = front-proxy 的固定位址（cloudflared 經 front-proxy 到 nginx）：OWC3-03 受信任 proxy 範例
     # named tunnel（取代 quick tunnel）：設定與 credentials 在 ./cloudflared（credentials 權限 600，內容不印出）
     user: "501:20"
     command: [ "tunnel", "--config", "/etc/cloudflared/config.yml", "run", "astai-trial" ]

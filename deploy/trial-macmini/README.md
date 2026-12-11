@@ -58,3 +58,12 @@ launchd 自動啟動：把 `pro.astai.trial.plist` 的 `__HOME__` 換成家目�
 
 - 雲端通道 credentials、Azure 金鑰、DB 密碼都只在 Mac mini 本地，不在 repo。
 - `db/clinlims.dump` 不在 repo（體積大）；需要時從既有合成 DB 重新匯出。
+
+## 受信任 proxy：CF-Connecting-IP（OWC3-03）
+
+- 路徑：Cloudflare → `cloudflared` → `front-proxy` → origin nginx。nginx 看到的連線對端是 **front-proxy 容器**（`compose.mac.yml` 固定為 `172.20.9.50`）。
+- 登入（`POST /ValidateLogin`）與聊天（`POST …/digital-employee/chat`）的每來源限流，**只在對端是受信任 proxy 時才採信 `CF-Connecting-IP`**；其他連線一律以實際對端位址計數，轉換標頭換不到新額度。
+- **預設不信任任何 proxy**（不再是「所有私網」）。要信任 tunnel，產生 nginx 設定時明確設定：`NGX_TRUSTED_PROXIES=172.20.9.50`（別名 `DE_TRUSTED_PROXY_CIDRS`；逗號分隔多個；
+  只接受確切位址或小範圍 CIDR，`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`0.0.0.0/0` 這類整段私網會被拒絕並 `STOP`）。
+  **沒設定時**，經 tunnel 進來的所有使用者會共用 front-proxy 的位址作為限流 key（保守，但會互相影響額度）；因此 Mac 部署請務必設定上面的值。
+- 位址若改動（換 subnet／換 front-proxy 位址），`compose.mac.yml` 的 `ipv4_address` 與 `NGX_TRUSTED_PROXIES` 要同步。

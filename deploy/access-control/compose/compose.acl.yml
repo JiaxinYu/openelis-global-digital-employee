@@ -21,6 +21,7 @@ services:
       - ACL_DB_URL=postgresql://oe_acl_ro:${OE_ACL_RO_PASSWORD}@db.openelis.org:5432/clinlims
       - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}
       - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}
+      - ACL_DEMO_UNIT=${ACL_DEMO_UNIT:-}                          # OWC1-01: the DEMO account is bound to this ONE lab unit (name or test_section id); empty = no unit scope (never whole-hospital)
       - ACL_SEARCH_LIMIT=${ACL_SEARCH_LIMIT:-20}
       - ACL_IDLE_MINUTES=${ACL_IDLE_MINUTES:-15}
       - ACL_BASIC_EXCEPTIONS=${ACL_BASIC_EXCEPTIONS:-}

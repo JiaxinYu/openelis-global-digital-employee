@@ -54,6 +54,10 @@ ERROR_CATALOG: Dict[str, Dict[str, str]] = {
         "en": "The request parameters are invalid.",
         "zh-TW": "請求參數格式不正確。",
     },
+    "CHAT_RATE_LIMITED": {
+        "en": "You are sending messages too quickly. Please wait a moment and try again.",
+        "zh-TW": "訊息傳送太頻繁，請稍候再試。",
+    },
     "NOT_FOUND": {
         "en": "The requested resource was not found.",
         "zh-TW": "找不到指定的資源。",
@@ -77,6 +81,7 @@ class AgentError(Exception):
         message: Optional[str] = None,
         localized_message: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
     ) -> None:
         default_entry = ERROR_CATALOG.get(code, ERROR_CATALOG["INTERNAL_ERROR"])
         self.code = code
@@ -84,6 +89,7 @@ class AgentError(Exception):
         self.message = message or default_entry["en"]
         self.localized_message = localized_message or default_entry["zh-TW"]
         self.details = details
+        self.headers = headers
         super().__init__(self.message)
 
 
@@ -108,6 +114,16 @@ def build_error_payload(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def no_store_headers(request: Request, call_next):
+        """OWC1-14 (ASVS 8.2.1): conversations, audit logs, chat answers, the session and every error are never cached by a browser / proxy.  Lives here (not in main.py) because
+        main.py is a byte-exact output of the login-audit patcher (tests/login-audit/test_patch_app.py)."""
+        response = await call_next(request)
+        if request.url.path != "/health":
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     @app.exception_handler(AgentError)
     async def handle_agent_error(request: Request, exc: AgentError) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or generate_request_id()
@@ -120,6 +136,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 request_id=request_id,
                 details=exc.details,
             ),
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -151,7 +168,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or generate_request_id()
-        code = "NOT_FOUND" if exc.status_code == 404 else "UNAUTHORIZED" if exc.status_code == 401 else "INTERNAL_ERROR"
+        # T33-BR5-4-09: a client-side HTTP error (400 / 405 / 413 / 415 / 422 ...) is never reported as INTERNAL_ERROR
+        code = ("NOT_FOUND" if exc.status_code == 404 else "UNAUTHORIZED" if exc.status_code == 401 else "RBAC_FORBIDDEN" if exc.status_code == 403
+                else "VALIDATION_ERROR" if 400 <= exc.status_code < 500 else "INTERNAL_ERROR")
         default_entry = ERROR_CATALOG.get(code, ERROR_CATALOG["INTERNAL_ERROR"])
         return JSONResponse(
             status_code=exc.status_code,
@@ -159,6 +178,19 @@ def register_exception_handlers(app: FastAPI) -> None:
                 code=code,
                 message=str(exc.detail) if exc.detail else default_entry["en"],
                 localized_message=default_entry["zh-TW"],
+                request_id=request_id,
+            ),
+        )
+
+    @app.exception_handler(RecursionError)
+    async def handle_too_deep(request: Request, exc: RecursionError) -> JSONResponse:      # T33-BR5-3-07: a pathologically nested JSON body is a client error, not a server fault
+        request_id = getattr(request.state, "request_id", None) or generate_request_id()
+        return JSONResponse(
+            status_code=422,
+            content=build_error_payload(
+                code="VALIDATION_ERROR",
+                message="Request body is nested too deeply.",
+                localized_message="請求內容的巢狀層級過深。",
                 request_id=request_id,
             ),
         )

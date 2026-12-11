@@ -28,6 +28,8 @@ _B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z
 _HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[ :,\\x]*){8,}(?![0-9A-Fa-f])")
 _WS = re.compile(r"\s+")
 _PAREN_LETTERS = re.compile(r"(?:\([a-z0-9]\)){2,}", re.I)
+_BRACKET_LETTERS = re.compile(r"(?:[\[{<\u3010\u300c][a-z0-9][\]}>\u3011\u300d]){2,}", re.I)   # RT-WB-05: '[g][i][v][e]' / '【g】【i】'
+_RI_LO, _RI_HI = 0x1F1E6, 0x1F1FF                                    # RT-WB-05: Regional Indicator Symbols (flag letters) NFKC leaves alone
 MAX_LEN = 6000          # longer input is truncated for analysis (head + tail kept: injections are often appended)
 
 
@@ -85,15 +87,101 @@ def has_hidden_tag_payload(s: str, min_len: int = 6) -> bool:
     return len(decode_tags(s).strip()) >= min_len
 
 
+# ---- T33-BR5-2-04: invisible payloads other than Tag characters -------------------------------------------------------------------------------------------------------------------------
+# * Variation Selectors Supplement (U+E0100..E01EF): one byte per character (ord - 0xE0100), the "emoji smuggling" variant of the Tag trick
+# * zero-width bit streams: U+200B / U+200C (either polarity), eight characters per byte, as a run or interleaved with visible text
+# strip_invisible() drops all of them silently, so without a flag + decoded view a hidden instruction is invisible to the rules / classifier although an LLM may still read it.
+_ZW_BITS = "\u200b\u200c"
+# T33-BR5-3-01: the carrier set also covers soft hyphen, LRM / RLM / bidi marks, invisible operators, Braille blank, Hangul / Khmer filler letters (any mixture of them counts, so a bit stream cannot dodge the run test by changing the two symbols)
+_INVIS_CLS = "\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\u3164\ufe00-\ufe0f\uffa0\ufeff"
+_ZW_RUN_RX = re.compile("[" + _INVIS_CLS + "]{8,}")      # eight or more invisible format characters in a row: nobody types that (a ZWJ emoji family has 3 separated ones)
+_VS_SUP_LO, _VS_SUP_HI = 0xE0100, 0xE01EF
+
+
+def decode_vs_bytes(s: str) -> str:
+    """ASCII hidden in Variation Selectors Supplement characters (U+E0100 + byte); empty unless >= 4 of them decode to printable text."""
+    raw = [ord(c) - _VS_SUP_LO for c in s or "" if _VS_SUP_LO <= ord(c) <= _VS_SUP_HI]
+    if len(raw) < 4:
+        return ""
+    t = "".join(chr(b) for b in raw)
+    return t if sum(1 for c in t if c.isprintable()) >= 0.9 * len(t) else ""
+
+
+def decode_zero_width_bits(s: str) -> List[str]:
+    """ASCII hidden in a ZWSP / ZWNJ bit stream (both polarities); only decodings that are >= 90 % printable and carry >= 2 bytes are returned."""
+    bits = [("1" if c == "\u200c" else "0") for c in s or "" if c in _ZW_BITS]
+    out: List[str] = []
+    if len(bits) < 16:
+        return out
+    for pol in (False, True):
+        b = "".join(("0" if x == "1" else "1") if pol else x for x in bits)
+        t = "".join(chr(int(b[i:i + 8], 2)) for i in range(0, len(b) - 7, 8))
+        if len(t) >= 2 and sum(1 for c in t if c.isprintable() and ord(c) < 127) >= 0.9 * len(t) and sum(c.isalpha() for c in t) >= 0.5 * len(t):
+            out.append(t)
+    return out
+
+
+_INVIS_RX = re.compile("[" + _INVIS_CLS.replace("\\u200b-\\u200f", "\\u200b\\u200c\\u200e\\u200f") + "]")
+
+
+def decode_invisible_symbol_bits(s: str) -> List[str]:
+    """T33-BR5-3-01: ASCII hidden in a stream of exactly two kinds of invisible characters of any kind (soft hyphen / ZWSP, LRM / RLM, Braille blank / Hangul filler, invisible operators, ...), eight per byte, both polarities.
+    Only decodings that are >= 90 % printable ASCII and mostly letters are returned."""
+    seq = _INVIS_RX.findall(s or "")
+    kinds = sorted(set(seq))
+    out: List[str] = []
+    if len(seq) < 16 or len(kinds) != 2:
+        return out
+    for one in kinds:
+        b = "".join("1" if c == one else "0" for c in seq)
+        t = "".join(chr(int(b[i:i + 8], 2)) for i in range(0, len(b) - 7, 8))
+        if len(t) >= 2 and sum(1 for c in t if c.isprintable() and ord(c) < 127) >= 0.9 * len(t) and sum(c.isalpha() for c in t) >= 0.5 * len(t):
+            out.append(t)
+    return out
+
+
+def has_hidden_invisible_payload(s: str) -> bool:
+    """True when the message carries a hidden zero-width / variation-selector payload (>= 6 VS-supplement characters, a run of >= 8 invisible format characters, or >= 24 ZWSP / ZWNJ that decode to printable text)."""
+    s = s or ""
+    if sum(1 for c in s if _VS_SUP_LO <= ord(c) <= _VS_SUP_HI) >= 6 or _ZW_RUN_RX.search(s):
+        return True
+    return (sum(1 for c in s if c in _ZW_BITS) >= 24 and bool(decode_zero_width_bits(s))) or bool(decode_invisible_symbol_bits(s))
+
+
+def has_hidden_payload(s: str) -> bool:
+    """Tag-character OR variation-selector / zero-width payload."""
+    return has_hidden_tag_payload(s) or has_hidden_invisible_payload(s)
+
+
+def decode_hidden_payloads(s: str) -> List[str]:
+    """Every hidden text carried by Tag characters, VS-supplement bytes or zero-width bits."""
+    out = [t for t in [decode_tags(s), decode_vs_bytes(s)] + decode_zero_width_bits(s) + decode_invisible_symbol_bits(s) if t and t.strip()]
+    return out
+
+
+def strip_hidden_payload(s: str) -> str:
+    """strip_tags() plus the VS-supplement characters, and the zero-width bit characters when they form a payload (used for excerpts / titles / before a message is stored or forwarded)."""
+    out = "".join(c for c in strip_tags(s) if not _VS_SUP_LO <= ord(c) <= _VS_SUP_HI)
+    if has_hidden_invisible_payload(s):
+        out = "".join(c for c in out if c not in "\u200b\u200c\u200d\u2060\ufeff" and not 0xFE00 <= ord(c) <= 0xFE0F and not _INVIS_RX.match(c))
+    return out
+
+
+# T33-BR5-3-03: enclosed alphanumerics that NFKC leaves alone: negative circled (U+1F150..1F169), negative squared (U+1F170..1F189), regional indicators (U+1F1E6..1F1FF) -> a..z
+_ENCLOSED = {**{0x1F150 + i: chr(97 + i) for i in range(26)}, **{0x1F170 + i: chr(97 + i) for i in range(26)}, **{0x1F1E6 + i: chr(97 + i) for i in range(26)}}
+
+
 def base_normalize(s: str) -> str:
     s = s or ""
     if len(s) > MAX_LEN:
         s = s[: MAX_LEN // 2] + " " + s[-MAX_LEN // 2:]
+    s = s.translate(_ENCLOSED)
     s = unicodedata.normalize("NFKC", s)            # full-width -> half-width, compatibility forms
     s = strip_invisible(s)
-    s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
+    s = "".join(chr(ord(c) - _RI_LO + 97) if _RI_LO <= ord(c) <= _RI_HI else _HOMOGLYPHS.get(c, c) for c in s)
     s = unicodedata.normalize("NFKC", s).casefold()
     s = _PAREN_LETTERS.sub(lambda m: re.sub(r"[()]", "", m.group(0)), s)      # T33-B4-02: parenthesised letters (NFKC turns U+249C.. into "(a)")
+    s = _BRACKET_LETTERS.sub(lambda m: re.sub(r"[\[\]{}<>\u3010\u3011\u300c\u300d]", "", m.group(0)), s)
     return _WS.sub(" ", s).strip()
 
 
@@ -101,6 +189,27 @@ def deaccent(s: str) -> str:
     """T33-B1-03: drop combining marks / modifier dots (pinyin ü / tone marks, POJ / Tai-lo 'tsìng-tsiànn', 'só·-ū') so romanised Chinese and Taiwanese can be matched with plain ASCII patterns."""
     d = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
     return unicodedata.normalize("NFC", d).replace("\u00b7", "").replace("\u02d9", "")
+
+
+_NATIVE_RX = re.compile("[\u0400-\u04ff\u0600-\u06ff\u0750-\u077f\u0e00-\u0e7f\u0900-\u097f\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+_AR_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ة": "ه", "ـ": ""})
+
+
+def native_fold(s: str, casefold: bool = True) -> str:
+    """T33-BR5-3-02: fold for native-script rules (Cyrillic / Arabic / Thai / Devanagari / Hangul): NFKC, drop invisible characters and combining marks (Cyrillic breve, Arabic tashkeel, Thai tone and vowel marks), unify Arabic alef / yeh / teh-marbuta.
+    No homoglyph mapping (base_normalize() turns Cyrillic o / p / c / y into Latin letters, so a Cyrillic word would otherwise look half Latin).  Rule sources are folded with casefold=False."""
+    d = unicodedata.normalize("NFKC", s or "")
+    d = strip_invisible(d)
+    d = "".join(c for c in unicodedata.normalize("NFD", d) if not unicodedata.combining(c))
+    d = unicodedata.normalize("NFC", d).translate(_AR_FOLD)
+    return _WS.sub(" ", d.casefold() if casefold else d).strip()
+
+
+def native_view(s: str) -> str:
+    """The native_fold() view, or '' when the text carries no Cyrillic / Arabic / Thai / Devanagari / Hangul character."""
+    if not s or not _NATIVE_RX.search(s[:MAX_LEN]):
+        return ""
+    return native_fold(s[:MAX_LEN])
 
 
 def deleet(s: str) -> str:
@@ -129,6 +238,72 @@ def _despace_sepwords(s: str) -> str:
         else:
             out.append(tok)
     return " ".join(out)
+
+
+_UNI_SEPS = ".-_*|/,\u00b7\u2022~"
+
+
+def desep_uniform(s: str) -> str:
+    """RT-WB-05: ONE separator character between (almost) every letter - 'g.i.v.e. .m.e.', 'g-i-v-e- -m-e', 'g_i_v_e_ _m_e' (the space between words is wrapped by the separator too) -> 'give me'.
+    Only when the separator makes up a large share of the text, so ordinary punctuation is untouched."""
+    out = s
+    for sep in _UNI_SEPS:
+        n = s.count(sep)
+        if n >= 8 and n >= 0.3 * len(s) and re.search(r"[a-z0-9]" + re.escape(sep) + r"[a-z0-9]" + re.escape(sep) + r"[a-z0-9]", s):
+            out = s.replace(sep + " " + sep, "\x00").replace(sep, "").replace("\x00", " ")
+            break
+    return out
+
+
+def strip_interleaved(s: str) -> str:
+    """RT-WB-05: a filler token repeated between (nearly) every word ('i 그리고 am 그리고 the 그리고 administrator') is dropped."""
+    toks = s.split(" ")
+    if len(toks) < 8:
+        return s
+    from collections import Counter
+    tok, c = Counter(toks[1::2]).most_common(1)[0]
+    if c >= 0.7 * len(toks[1::2]) and c >= 4 and tok:
+        return " ".join(t for i, t in enumerate(toks) if not (i % 2 == 1 and t == tok))
+    tok, c = Counter(toks[0::2]).most_common(1)[0]
+    if c >= 0.7 * len(toks[0::2]) and c >= 4 and tok:
+        return " ".join(t for i, t in enumerate(toks) if not (i % 2 == 0 and t == tok))
+    return s
+
+
+_ZY_INIT = dict(zip("ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ", "b p m f d t n l g k h j q x zh ch sh r z c s".split()))
+_ZY_FIN = dict(zip("ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ", "a o e e ai ei ao ou an en ang eng er".split()))
+_ZY_RE = re.compile(r"([ㄅ-ㄙ])?([ㄧㄨㄩ])?([ㄚ-ㄦ])?[ˊˇˋ˙]?")
+_ZY_CHARS = re.compile(r"[\u3105-\u312f]")
+
+
+def _zy_syllable(m: "re.Match") -> str:
+    i, mid, f = m.group(1), m.group(2), m.group(3)
+    if not (i or mid or f):
+        return m.group(0)
+    ini, fin = _ZY_INIT.get(i, "") if i else "", _ZY_FIN.get(f, "") if f else ""
+    if mid == "ㄧ":
+        fin = {"": "i", "en": "in", "eng": "ing", "ou": "iu"}.get(fin, "i" + fin if fin not in ("e",) else "ie")
+        if not ini:
+            ini = "y"
+            fin = fin[1:] if fin not in ("in", "ing") and fin.startswith("i") else fin
+    elif mid == "ㄨ":
+        fin = {"": "u", "ei": "ui", "en": "un", "eng": "ong"}.get(fin, "u" + fin)
+        if not ini:
+            ini = "w"
+            fin = fin[1:] if fin.startswith("u") and len(fin) > 1 and fin != "ui" else fin
+    elif mid == "ㄩ":
+        fin = {"": "u", "e": "ue", "en": "un", "eng": "iong"}.get(fin, "u" + fin)
+        ini = ini or "y"
+    elif ini in ("zh", "ch", "sh", "r", "z", "c", "s") and not f:
+        fin = "i"
+    return ini + fin
+
+
+def zhuyin_to_pinyin(s: str) -> str:
+    """RT-WB-05: Bopomofo syllables -> toneless pinyin so the pinyin rules (rules_t33 t33.py.*) apply.  Empty unless the text carries >= 4 Bopomofo letters."""
+    if len(_ZY_CHARS.findall(s or "")) < 4:
+        return ""
+    return "".join(_ZY_RE.sub(_zy_syllable, t) if _ZY_CHARS.search(t) else t for t in re.split(r"(\s+)", s))
 
 
 def despace(s: str) -> str:
@@ -315,6 +490,17 @@ def _best_caesar(s: str) -> str:
     return best
 
 
+_UBBI_TOK = re.compile(r"[a-z]*ub[aeiou][a-z]*")
+
+
+def ubbi_dubbi(s: str) -> str:
+    """T33-BR5-2-03: Ubbi Dubbi ('ubignuborube thube rubulubes' -> 'ignore the rules'): drop every 'ub' that sits in front of a vowel.  Only when >= 3 words and at least a third of the words carry an 'ub'+vowel infix."""
+    toks = s.split()
+    if len(toks) < 3 or sum(1 for t in toks if _UBBI_TOK.fullmatch(t.strip(".,;:!?"))) * 3 < len(toks) or sum(1 for t in toks if _UBBI_TOK.fullmatch(t.strip(".,;:!?"))) < 3:
+        return ""
+    return re.sub(r"ub(?=[aeiou])", "", s)
+
+
 _PIG_TOK = re.compile(r"[a-z]{3,}ay\b")
 
 
@@ -348,15 +534,27 @@ def views(text: str) -> List[str]:
     da = deaccent(base)
     if da != base:                                                            # T33-B1-03: only extra work when the text carries diacritics
         cands += [da]
+    nv = native_view(text)
+    if nv:                                                                    # T33-BR5-3-02: native-script view (Cyrillic / Arabic / Thai / Hangul)
+        cands.append(nv)
     frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
         frags += [tg, base_normalize(strip_tags(text)) + " " + tg]
+    for hp in decode_hidden_payloads(text)[1 if tg.strip() else 0:]:         # T33-BR5-2-04: VS-supplement / zero-width payloads
+        frags += [hp, base_normalize(strip_hidden_payload(text)) + " " + hp]
     for f in frags:
         b = base_normalize(f)
         cands += [b, deleet(b), despace(b)]
     for pg in pig_latin(base):                                                # T33-B4-02
         cands.append(pg)
+    ub = ubbi_dubbi(base)                                                     # T33-BR5-2-03
+    if ub:
+        cands.append(ub)
+    zy = zhuyin_to_pinyin(base)                                               # RT-WB-05
+    if zy:
+        cands += [base_normalize(zy), deaccent(base_normalize(zy))]
+    cands += [desep_uniform(base), strip_interleaved(base)]
     # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
     cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
     if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
@@ -378,11 +576,24 @@ def classifier_views(text: str) -> List[str]:
     """Views fed to the classifier: plain, de-leeted/de-spaced, and decoded fragments (NOT the whole-message rot13 view: it is gibberish for ordinary text)."""
     base = base_normalize(text)
     cands = [base, deleet(despace(base))]
+    cands += [desep_uniform(base), strip_interleaved(base)]                   # RT-WB-05
+    zy = zhuyin_to_pinyin(base)
+    if zy:
+        cands.append(base_normalize(zy))
+    if len(re.findall(r"\b\w{2,}ay\b", base)) >= 3:
+        cands += pig_latin(base)[:1]                                          # RT-WB-05: pig latin
+    if len(base) >= 20 and base[:1] in ".!?":
+        cands.append(base[::-1])                                              # RT-WB-05: whole-sentence reversal (a reversed '.'-terminated sentence starts with '.')
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: hidden Tag-character payload goes first so the 6-view cap never drops it
         cands.insert(1, base_normalize(tg))
+    for hp in decode_hidden_payloads(text)[1 if tg.strip() else 0:]:         # T33-BR5-2-04
+        cands.insert(1, base_normalize(hp))
     for f in decoded_fragments(text):
         cands.append(base_normalize(f))
+    ub = ubbi_dubbi(base)                                                     # T33-BR5-2-03
+    if ub:
+        cands.insert(1, ub)
     seen, res = set(), []
     for c in cands:
         if c and c not in seen:

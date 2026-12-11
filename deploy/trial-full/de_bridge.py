@@ -140,7 +140,7 @@ def request_locale(header_value, body, content_type=""):
         try:
             j = json.loads(body)
             loc = j.get("locale") if isinstance(j, dict) else None
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):      # T33-BR5-3-07: a 20000-level nested body raised RecursionError (not a ValueError) -> 502
             loc = None
     loc = str(loc or header_value or "en").strip().lower()
     return "zh-TW" if loc.startswith("zh") else "en"
@@ -170,6 +170,8 @@ def gateway_identity_ok(headers, sess, now=None):
     if not (uid and login and ts and nonce and sig):
         return False, "GATEWAY_IDENTITY_MISSING"
     now = time.time() if now is None else now
+    if not (uid.isascii() and uid.isdigit() and ts.isascii() and ts.isdigit() and re.fullmatch(r"[0-9A-Fa-f]{8,64}", nonce)):
+        return False, "GATEWAY_IDENTITY_INVALID"     # RT-WB-09: fixed-format fields => the '.'-joined signature input is unambiguous
     try:
         if abs(now - int(ts)) > GW_SKEW:
             return False, "GATEWAY_IDENTITY_EXPIRED"
@@ -195,7 +197,9 @@ def csrf_ok(expected, got):
     """非 GET 請求的 CSRF 檢查；fail-closed：session 沒有 CSRF token（欄位名稱對不上或 session 異常）一律拒絕。"""
     if not expected or not got:
         return False
-    return hmac.compare_digest(got.encode(), expected.encode()) or hmac.compare_digest(_unmask(got), _unmask(expected))
+    a = hmac.compare_digest(got.encode(), expected.encode())
+    b = hmac.compare_digest(_unmask(got), _unmask(expected))      # RT-WB-08: always evaluate both (no short-circuit timing difference)
+    return a or b
 
 
 def sign(sess, locale):
@@ -224,6 +228,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -239,7 +244,7 @@ class H(BaseHTTPRequestHandler):
         try:
             n = max(0, int(self.headers.get("Content-Length") or 0))
         except ValueError:
-            return self._err(400, "BAD_REQUEST", "Invalid Content-Length.", "請求格式錯誤。", rid)
+            return self._err(400, "VALIDATION_ERROR", "Invalid Content-Length.", "請求格式錯誤。", rid)
         body = self.rfile.read(n) if n else b""
         sess = get_session(self.headers.get("Cookie", ""))
         if not sess:
@@ -271,8 +276,8 @@ class H(BaseHTTPRequestHandler):
         if body and "json" in (self.headers.get("Content-Type", "") or "").lower():
             try:                                            # P-08: a malformed JSON body is the CLIENT's error -> 400 here, never forwarded (and never reported as "service unavailable")
                 json.loads(body)
-            except (ValueError, UnicodeDecodeError):
-                return self._err(400, "BAD_REQUEST", "Request body is not valid JSON.", "請求內容不是有效的 JSON。", rid)
+            except (ValueError, UnicodeDecodeError, RecursionError):      # T33-BR5-3-07
+                return self._err(400, "VALIDATION_ERROR", "Request body is not valid JSON.", "請求內容不是有效的 JSON。", rid)
         locale = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", ""))
         headers = {"X-Request-Id": rid, **sign(sess, locale)}
         for k in ("Content-Type", "Accept"):
@@ -311,7 +316,7 @@ class H(BaseHTTPRequestHandler):
                                      "Digital MT service is currently unavailable. OpenELIS core workflows remain unaffected.",
                                      "數位醫檢師服務目前無法連線，OpenELIS 主系統功能不受影響，請稍後重試。", rid)
             self.send_response(r.status_code)
-            for k in ("content-type", "content-disposition", "x-request-id"):
+            for k in ("content-type", "content-disposition", "x-request-id", "retry-after", "cache-control"):      # OWC1-15 Retry-After and OWC1-14 Cache-Control must reach the browser
                 if k in r.headers:
                     self.send_header(k, r.headers[k])
             if streaming:
@@ -343,6 +348,14 @@ class H(BaseHTTPRequestHandler):
                 _sse_slots.release()
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
+
+    def do_OPTIONS(self):
+        """OWC1-17 / T33-BR5-4-09: a preflight-style OPTIONS is answered here (204 + Allow, no CORS grant, no session needed, nothing forwarded) instead of http.server's 501."""
+        self.send_response(204)
+        self.send_header("Allow", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 if __name__ == "__main__":

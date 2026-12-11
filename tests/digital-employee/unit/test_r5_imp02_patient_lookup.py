@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.audit import ref_hmac as H
 from app.clinical import patient_lookup as P
 from app.core.auth import AgentUserContext
 from app.core.errors import AgentError
@@ -60,8 +61,15 @@ class Conn:
         return _Res([])
 
 
+KEY1 = "k1-" + "a1b2c3d4e5f60718293a4b5c6d7e8f90" * 2         # synthetic test keys (>= 32 bytes, not placeholders)
+KEY2 = "k2-" + "0f9e8d7c6b5a49382716a5b4c3d2e1f0" * 2
+
+
 @pytest.fixture()
 def env(monkeypatch):
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", KEY1)
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY_PREVIOUS", raising=False)
+    H.reset_for_tests()
     P.reset_rate_limit()
     log, events = [], []
     visible = {"patients": {"INF000010": 49}, "accessions": {"ACL26-0031": 49}}
@@ -94,7 +102,7 @@ def test_own_unit_patient_results_are_returned_and_audited(env):
     assert out["table_columns"] == ["accession", "test", "value", "date", "status"]
     a = db.rows[0]
     assert a.action_type == "PHI_ACCESS" and a.tool_name == "lookup_patient_records" and a.outcome == "SUCCESS" and a.user_id == "2001"
-    assert a.input_summary["phi_access"]["patient_pseudo_id"].startswith("pp:") and a.input_summary["ref_sha256_16"] == P.ref_hash("INF000010") and "INF000010" not in repr(a.input_summary)
+    assert a.input_summary["phi_access"]["patient_pseudo_id"].startswith("pp:") and a.input_summary["ref_hmac_sha256_16"] == P.ref_hash("INF000010") and "INF000010" not in repr(a.input_summary)
     ev = env.events[0]
     assert ev["action"] == "DE_PATIENT_LOOKUP" and ev["patient_ids"] == [49] and ev["result"] == "ALLOW" and ev["purpose"] == "VALIDATION" and ev["rows"] == 2
 
@@ -173,3 +181,123 @@ def test_answer_has_no_identity_columns(env):
     for w in ("first_name", "last_name", "birth", "address", "phone"):
         assert w not in blob
     assert all("person" not in s and "first_name" not in s and "last_name" not in s for s, _ in env.log)       # the queries never touch names
+
+
+def test_ref_hash_is_keyed_not_plain_sha256(env):
+    """T33-BR5-1-08: the audit reference hash must not be reproducible from the public id alone (6-digit ids are enumerable), and must depend on the key."""
+    import hashlib
+    h1 = P.ref_hash("INF000010")
+    assert h1 == P.ref_hash("inf000010") and len(h1) == 16 and h1 != P.ref_hash("INF000011")
+    assert h1 != hashlib.sha256(b"INF000010").hexdigest()[:16]                       # the old, enumerable form
+    assert not any(hashlib.sha256(f"INF{n:06d}".encode()).hexdigest()[:16] == h1 for n in range(0, 100))
+
+
+def test_same_ref_different_key_differs(env, monkeypatch):
+    h1 = H.ref_digest("INF000010")
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", KEY2)
+    h2 = H.ref_digest("INF000010")
+    assert h1[1] != h2[1] and h1[0] != h2[0]
+
+
+def test_key_id_is_fingerprint_of_key_not_the_key(env):
+    import hashlib
+    import hmac
+    kid, _ = H.ref_digest("INF000010")
+    assert kid == hmac.new(KEY1.encode(), b"oe-de-audit-key-id-v1", hashlib.sha256).hexdigest()[:8] and len(kid) == 8
+    assert kid not in KEY1 and kid != hashlib.sha256(KEY1.encode()).hexdigest()[:8]
+
+
+def test_audit_rows_carry_key_id_and_hash(env):
+    _, db = _go(env, "results of INF000010")
+    s = db.rows[0].input_summary
+    assert s["key_id"] == "k" + H.current_key().key_id and s["ref_hmac_sha256_16"] == H.ref_digest("INF000010")[1]
+
+
+@pytest.mark.parametrize("bad", ["", "short-key", "x" * 31, "<generate: openssl rand -hex 32>", "change-me-" + "z9y8x7w6v5u4t3s2r1q0" * 2, "a" * 64, "0123456789abcdef0123456789abcdef"[:31]])
+def test_missing_or_weak_key_fails_closed(env, monkeypatch, bad):
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", bad)
+    H.reset_for_tests()
+    assert H.current_key() is None
+    with pytest.raises(H.AuditKeyUnavailable):
+        H.ref_digest("INF000010")
+    with pytest.raises(AgentError) as ei:
+        _go(env, "results of INF000010")
+    assert ei.value.code == "DATA_UNAVAILABLE" and ei.value.status_code == 503
+    assert env.log == []                                                               # no scoped query was issued
+    db = FakeDb()
+    with pytest.raises(AgentError):
+        P.lookup_patient_records(db, None, CTX, {"ref": "INF000010"}, "results of INF000010", locale="en", engine=env.engine)
+    assert db.rows[0].error_code == "DATA_UNAVAILABLE" and db.rows[0].input_summary["ref_hmac_sha256_16"] is None and db.rows[0].input_summary["key_id"] is None
+
+
+def test_no_random_fallback_when_unset(env, monkeypatch):
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY")
+    H.reset_for_tests()
+    assert H.current_key() is None and not H.key_available()
+
+
+def test_not_derived_from_bridge_shared_secret(env, monkeypatch):
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY")
+    monkeypatch.setenv("BRIDGE_SHARED_SECRET", "b" * 8 + "Q7x!pL2#vR9$wE5&tY1*uI3(oP6)aS4" + "zz")
+    H.reset_for_tests()
+    assert H.current_key() is None
+    with pytest.raises(AgentError):
+        _go(env, "results of INF000010")
+    monkeypatch.setenv("DE_AUDIT_REF_HMAC_KEY", KEY1)                                    # the pre-release name is not honoured either
+    H.reset_for_tests()
+    assert H.current_key() is None
+
+
+def test_rotation_new_rows_use_new_key_old_rows_verify_with_previous(env, monkeypatch):
+    old_kid, old_digest = H.ref_digest("INF000010")                                      # written while KEY1 was current
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", KEY2)
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY_PREVIOUS", " ," + KEY1 + ", ")
+    H.reset_for_tests()
+    new_kid, new_digest = H.ref_digest("INF000010")
+    assert new_kid != old_kid and new_digest != old_digest and new_kid == H.current_key().key_id
+    _, db = _go(env, "results of INF000010")
+    assert db.rows[0].input_summary["key_id"] == "k" + new_kid and db.rows[0].input_summary["ref_hmac_sha256_16"] == new_digest
+    assert H.verify_ref("INF000010", new_digest) and H.verify_ref("inf000010", old_digest)
+    assert H.verify_ref("INF000010", old_digest, key_id=old_kid) and not H.verify_ref("INF000010", old_digest, key_id=new_kid)
+    assert not H.verify_ref("INF000011", old_digest) and not H.verify_ref("INF000010", "0" * 16)
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY_PREVIOUS")                                     # without PREVIOUS the old row can no longer be matched
+    H.reset_for_tests()
+    assert not H.verify_ref("INF000010", old_digest)
+
+
+def test_weak_previous_key_is_ignored(env, monkeypatch):
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY_PREVIOUS", "short," + KEY2)
+    H.reset_for_tests()
+    assert H.verify_ref("INF000010", H.ref_digest("INF000010")[1]) and len(H._load()[1]) == 1
+
+
+def test_logs_and_errors_never_contain_key_material(env, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    secret_weak = "weak-secret-value-xyz"
+    for val in ("", secret_weak, "<generate: openssl rand -hex 32>"):
+        monkeypatch.setenv("DE_AUDIT_HMAC_KEY", val)
+        monkeypatch.setenv("DE_AUDIT_HMAC_KEY_PREVIOUS", secret_weak + ",PREVSECRET")
+        H.reset_for_tests()
+        with pytest.raises(AgentError) as ei:
+            _go(env, "results of INF000010")
+        with pytest.raises(H.AuditKeyUnavailable) as e2:
+            H.ref_digest("INF000010")
+        for t in (repr(ei.value), str(ei.value), str(e2.value), caplog.text):
+            assert secret_weak not in t and "PREVSECRET" not in t
+    assert "DE_AUDIT_HMAC_KEY" in caplog.text                                             # a warning naming the variable (not the value) was logged
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY", KEY1)
+    monkeypatch.setenv("DE_AUDIT_HMAC_KEY_PREVIOUS", KEY2)
+    H.reset_for_tests()
+    _, db = _go(env, "results of INF000010")
+    H.ref_digest("INF000010"); H.verify_ref("INF000010", "0" * 16)
+    assert KEY1 not in caplog.text and KEY2 not in caplog.text and KEY1 not in repr(db.rows[0].input_summary) and KEY1 not in repr(env.events)
+
+
+def test_missing_key_warning_logged_once(env, monkeypatch, caplog):
+    monkeypatch.delenv("DE_AUDIT_HMAC_KEY")
+    H.reset_for_tests()
+    for _ in range(3):
+        with pytest.raises(AgentError):
+            _go(env, "results of INF000010")
+    assert sum("DE_AUDIT_HMAC_KEY" in r.getMessage() for r in caplog.records) == 1

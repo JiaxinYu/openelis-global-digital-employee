@@ -29,6 +29,7 @@ API = "/api/OpenELIS-Global"
 DB_URL = E("ACL_DB_URL", "")
 DEMO_LOGINS = {x.strip() for x in E("ACL_DEMO_LOGINS", "astai2026").split(",") if x.strip()}
 ALLOW_DEMO = E("ACL_ALLOW_DEMO", "false").lower() == "true"
+DEMO_UNIT = E("ACL_DEMO_UNIT", "").strip()      # OWC1-01: the shared DEMO account is bound to ONE lab unit (OE test_section id or name); unset -> the DEMO account has no unit scope (never whole-hospital)
 BASIC_EXCEPTIONS = [x.strip() for x in E("ACL_BASIC_EXCEPTIONS", "").split(",") if x.strip()]   # path prefixes allowed to carry Authorization (default none)
 IDLE_SECONDS = int(E("ACL_IDLE_MINUTES", "15")) * 60                                           # 0 = off
 SEARCH_LIMIT = int(E("ACL_SEARCH_LIMIT", "20"))
@@ -149,6 +150,40 @@ def identity(login):
     return dict(login=login, sys_id=int(sid) if sid is not None else None, is_admin=is_admin == "Y", disabled=dis == "Y" or locked == "Y" or active != "Y",
                 units=units, has_all=has_all)
 
+_demo_cache = {"t": 0.0, "units": frozenset()}
+
+
+def demo_units():
+    """test_section ids (+ child sections) of ACL_DEMO_UNIT.  Unset / unknown / DB error -> empty set = no scope (fail closed)."""
+    if not DEMO_UNIT:
+        return frozenset()
+    now = time.time()
+    if now - _demo_cache["t"] < 30 and _demo_cache["units"]:
+        return _demo_cache["units"]
+    try:
+        if DEMO_UNIT.isdigit():
+            base = {DEMO_UNIT}
+        else:
+            base = {str(r[0]) for r in q("SELECT id::text FROM clinlims.test_section WHERE lower(name)=lower(%s)", (DEMO_UNIT,))}
+        units = set(base)
+        if base:
+            for (cid,) in q("SELECT id::text FROM clinlims.test_section WHERE parent_test_section::text = ANY(%s)", (sorted(base),)):
+                units.add(cid)
+    except Exception:       # noqa: BLE001
+        return frozenset()
+    _demo_cache.update(t=now, units=frozenset(units))
+    return _demo_cache["units"]
+
+
+def bind_demo(ident):
+    """OWC1-01: whatever OE stores for the shared DEMO login (AllLabUnits / is_admin), the gateway sees exactly the one configured unit and no admin / all-units flag."""
+    ident = dict(ident)
+    ident["units"] = set(demo_units())
+    ident["has_all"] = False
+    ident["is_admin"] = False
+    return ident
+
+
 # ───────────── scope (lab-unit) checks ─────────────
 KEYS_ACC = {"accessionnumber", "accessiondirect", "highaccessiondirect", "labnumber", "labno", "accession", "upperrangeaccessionnumber",
             "labnumberfrom", "labnumberto", "lab_number", "accession_number"}
@@ -165,11 +200,23 @@ PATH_IDS = [  # (regex on path relative to API, kind, group)  -- only formats co
     (r"^/rest/sample-type-requests/sample/(\d+)/", "smp"), (r"^/rest/order/(\d+)/items$", "smp"),
 ]
 PATH_IDS = [(re.compile(a), b) for a, b in PATH_IDS]
-DEMOGRAPHIC_ONLY = ("/rest/patient-details", "/rest/patient-id-documents", "/rest/patient-photos")   # Reception may read any patient's demographics (D2)
+DEMOGRAPHIC_ONLY = ("/rest/patient-details", "/rest/patient-photos")   # Reception may read any patient's demographics + photo (D2, the patient-search card shows both)
+# RT-AB-B (supersedes AUTHZ-06 for ID documents): scanned identity documents are NOT demographics.  A Reception user may read them only for a patient that is visible in
+# one of the user's units (same VIS_SQL rule as every other patient id check).  A patient with no sample at all belongs to no unit yet (just registered) -> not "another unit's" patient.
+# Writes (PUT/DELETE /{documentId}) carry a document id, not a patient id, so they keep the previous Reception exception (see AB_DONE caveats).
+ID_DOC_PREFIX = "/rest/patient-id-documents"
+
+
+def _is_id_doc(rel):
+    return rel == ID_DOC_PREFIX or rel.startswith(ID_DOC_PREFIX + "/")
+
+
+MAX_WALK_DEPTH, MAX_WALK_LIST = 12, 5000
 
 
 def collect_ids(rel, query, body):
-    ids = {"acc": set(), "pat": set(), "smp": set(), "ana": set(), "item": set()}
+    # "bad" collects reasons why the request cannot be judged by id (RT-WB-01/03): non-ASCII digits, walk limits. Non-empty => fail closed.
+    ids = {"acc": set(), "pat": set(), "smp": set(), "ana": set(), "item": set(), "bad": set()}
     for rx, kind in PATH_IDS:
         m = rx.match(rel)
         if m:
@@ -177,6 +224,8 @@ def collect_ids(rel, query, body):
     for k, vals in urllib.parse.parse_qs(query, keep_blank_values=False).items():
         kl = k.lower()
         for v in vals:
+            v = v.strip()                       # RT-WB-10: same normalisation as body values
+            if not v: continue
             if kl in KEYS_ACC: ids["acc"].add(v)
             elif kl in KEYS_PAT: ids["pat"].add(v)
             elif kl == "sampleid": ids["smp"].add(v)
@@ -184,7 +233,8 @@ def collect_ids(rel, query, body):
             elif kl in KEYS_ANA: ids["ana"].add(v)
     if body is not None:
         def walk(o, depth=0):
-            if depth > 12: return
+            if depth > MAX_WALK_DEPTH:
+                ids["bad"].add("depth"); return     # RT-WB-03: never silently ignore what is below the limit
             if isinstance(o, dict):
                 for k, v in o.items():
                     kl = str(k).lower()
@@ -198,8 +248,12 @@ def collect_ids(rel, query, body):
                     else:
                         walk(v, depth + 1)
             elif isinstance(o, list):
-                for x in o[:5000]: walk(x, depth + 1)
+                if len(o) > MAX_WALK_LIST: ids["bad"].add("list")
+                for x in o[:MAX_WALK_LIST]: walk(x, depth + 1)
         walk(body)
+    for kind in ("pat", "smp", "ana", "item"):
+        if any(not v.isascii() and any(c.isdigit() for c in v) for v in ids[kind]):
+            ids["bad"].add("nonascii_digit")    # RT-WB-01: \d matches Unicode Nd; upstream may normalise them to a real id
     return ids
 
 
@@ -209,12 +263,14 @@ VIS_SQL = """(EXISTS (SELECT 1 FROM clinlims.sample_item si JOIN clinlims.analys
 
 
 def _num(vs):
-    return [v for v in vs if re.fullmatch(r"\d{1,18}", v)]
+    return [v for v in vs if re.fullmatch(r"[0-9]{1,18}", v)]
 
 
-def out_of_scope(ids, ident, is_reception, rel):
+def out_of_scope(ids, ident, is_reception, rel, method="GET"):
     """Return (kind,value) of the first id that resolves to existing data outside the user's lab units, else None."""
     p = dict(u=sorted(ident["units"]), me=ident["sys_id"] or -1, rec=bool(is_reception))
+    if ids.get("bad"):
+        return ("unresolvable", ",".join(sorted(ids["bad"])))   # fail closed
     samples = set()
     if ids["acc"]:
         accs = set(ids["acc"])
@@ -235,8 +291,14 @@ def out_of_scope(ids, ident, is_reception, rel):
             return ("sample", sorted(bad)[0])
     if ids["pat"]:
         pats = _num(ids["pat"])
-        if rel.startswith(DEMOGRAPHIC_ONLY) and is_reception:
+        if is_reception and (rel.startswith(DEMOGRAPHIC_ONLY) or (_is_id_doc(rel) and method != "GET")):
             return None
+        if is_reception and _is_id_doc(rel):      # RT-AB-B: ID-document read -> same-unit only
+            ok = {str(r[0]) for r in q(f"SELECT DISTINCT sh.patient_id FROM clinlims.sample_human sh JOIN clinlims.sample s ON s.id=sh.samp_id WHERE sh.patient_id::text = ANY(%(pp)s) AND {VIS_SQL}", dict(p, pp=pats))}
+            owned = {str(r[0]) for r in q("SELECT DISTINCT patient_id FROM clinlims.sample_human WHERE patient_id::text = ANY(%s)", (pats,))}
+            existing = {str(r[0]) for r in q("SELECT id FROM clinlims.patient WHERE id::text = ANY(%s)", (pats,))}
+            bad = (existing & owned) - ok
+            return ("patient", sorted(bad)[0]) if bad else None
         ok = {str(r[0]) for r in q(f"SELECT DISTINCT sh.patient_id FROM clinlims.sample_human sh JOIN clinlims.sample s ON s.id=sh.samp_id WHERE sh.patient_id::text = ANY(%(pp)s) AND {VIS_SQL}", dict(p, pp=pats))}
         existing = {str(r[0]) for r in q("SELECT id FROM clinlims.patient WHERE id::text = ANY(%s)", (pats,))}
         bad = existing - ok
@@ -337,7 +399,7 @@ def kill_session(cookie, sess):
 
 
 def sid_of(cookie):
-    m = re.search(r"JSESSIONID=([^;]+)", cookie or "")
+    m = re.search(r"(?:^|;)\s*JSESSIONID=([^;\s]+)", cookie or "")
     return hashlib.sha256((m.group(1) if m else cookie or "").encode()).hexdigest()
 
 
@@ -367,6 +429,9 @@ def decide_login(method, raw_uri, login):
     path = normalize(raw_uri.partition("?")[0])
     if path is None or not path.startswith(API) or path[len(API):] != LOGIN_PATH:
         return None
+    locked, left = login_audit.lock_state(login)             # OWC1-03: account lockout (any IP; known and unknown names alike); refused before OE sees the password
+    if locked:
+        return Decision(False, 403, "login_locked", ident=dict(login=login), roles=set(), ctx=dict(retry_after=left))
     gst = guard_client.check(login.lower())
     if gst and gst.get("suspended"):
         return Decision(False, 403, "guard_suspended", ident=dict(login=login), roles=set(),
@@ -403,6 +468,9 @@ def decide(method, raw_uri, headers, body=None):
     if ident is None or ident["disabled"]:
         kill_session(cookie, sess)
         return Decision(False, 403, "account_disabled", ident=ident or dict(login=login), roles=roles)
+    if login in DEMO_LOGINS:
+        ident = bind_demo(ident)
+        roles = {r for r in roles if r != ADMIN_ROLE}
     ident["roles"] = roles
     # AI guardrails: an account suspended for prompt abuse is blocked on EVERY /api request (except Logout); expiry / early lift are handled by the DE api (<=10 s cache)
     gst = guard_client.check(login)
@@ -432,14 +500,14 @@ def decide(method, raw_uri, headers, body=None):
     if is_demo and not ALLOW_DEMO and rel != "/Logout":
         return Decision(False, 403, "demo_disabled", ident=ident, roles=roles)
     is_admin = ident["is_admin"] or ADMIN_ROLE in roles
-    is_rec = "Reception" in roles
+    is_rec = "Reception" in roles and not is_demo      # OWC1-01: the whole-hospital Reception demographics search is not available to the unit-bound DEMO account
     d = Decision(True, 200, "ok", ident=ident, roles=roles)
     rules = REST_RULES if rel.startswith("/rest/") else NONREST_RULES
     sub = rel[len("/rest/"):] if rel.startswith("/rest/") else rel
     hit = next((r for r in rules if r.match(method, sub)), None)
     if is_admin:
         pass
-    elif is_demo or ident["units"]:
+    elif ident["units"]:
         if hit is None:
             return Decision(False, 403, "not_in_allowlist", ident=ident, roles=roles)
         if hit.tier == "admin":
@@ -463,15 +531,15 @@ def decide(method, raw_uri, headers, body=None):
             return Decision(False, 403, "search_too_broad", ident=ident, roles=roles)
     ids = collect_ids(rel, query, body)
     d.ctx["ids"] = ids; d.ctx["rel"] = rel
-    if not is_admin and not is_demo and not (is_search and is_rec):
+    if not is_admin and not (is_search and is_rec):
         if any(ids.values()):
-            bad = out_of_scope(ids, ident, is_rec, rel)
+            bad = out_of_scope(ids, ident, is_rec, rel, method)
             if bad:
                 return Decision(False, 403, "out_of_lab_unit_scope", ident=ident, roles=roles, ctx=dict(resource=bad[0], resource_id_hash=audit.qhash(hkey(), bad[1])))
     # (d) patient search: Reception = whole hospital but capped; others = only patients with a visible sample; always audited
     if is_search:
         d.filt = "search"
-        d.ctx.update(scoped=not (is_admin or is_demo or is_rec), cap=(SEARCH_LIMIT if (is_rec and not is_admin) else None), rel=rel)
+        d.ctx.update(scoped=not (is_admin or is_rec), cap=(SEARCH_LIMIT if (is_rec and not is_admin) else None), rel=rel)
         d.audit_it = True
     d.ctx["is_rec"] = is_rec; d.ctx["is_admin"] = is_admin; d.ctx["is_demo"] = is_demo
     return d
@@ -555,7 +623,7 @@ def db_event(ev, d=None, patient_id=None, action=None):
             ("GATEWAY_DENY" if ev.get("result") in ("DENY", "WOULD_DENY") else "GATEWAY")),
             "resource": ev.get("path", "")[:200], "result": ev.get("result"), "reason_code": ev.get("reason_code", ""),
             "user_id": str(who.get("user_id") or ""), "login_name": who.get("login_name") or "", "roles": who.get("roles") or [],
-            "lab_unit": ",".join(who.get("lab_units") or []) if not (d and d.ctx.get("is_demo") or d and d.ctx.get("is_admin")) else "ALL",
+            "lab_unit": ",".join(who.get("lab_units") or []) if not (d and d.ctx.get("is_admin")) else "ALL",
             "patient_id": patient_id, "purpose": ev.get("purpose", "UNSPECIFIED"), "client_ip": ev.get("client_ip", ""),
             "request_id": ev.get("request_id", ""), "rows_returned": ev.get("rows_returned"),
             "sample_ref_hash": ev.get("resource_id_hash") or ev.get("sample_ref_hash"),
@@ -627,7 +695,11 @@ def parse_content_length(headers):
     so the chunk bytes would be parsed as the NEXT request on a keep-alive connection (request smuggling behind a proxy that forwards chunked bodies)."""
     if headers.get("Transfer-Encoding"):
         return None
-    raw = (headers.get("Content-Length") or "0").strip()
+    get_all = getattr(headers, "get_all", None)
+    values = [str(v).strip() for v in (get_all("Content-Length") or [])] if get_all else []
+    if len(set(values)) > 1:                 # T33-BR5-1-07: several Content-Length headers with different values (RFC 9112 6.3) must not be resolved by "first one wins"
+        return None
+    raw = (values[0] if values else (headers.get("Content-Length") or "0")).strip()
     if not (raw.isascii() and raw.isdigit()) or len(raw) > 12:
         return None
     return int(raw)
@@ -677,6 +749,9 @@ class H(BaseHTTPRequestHandler):
         # [login-audit:begin deny-body]
         extra.update(login_audit.superseded_fields(d))
         # [login-audit:end deny-body]
+        if d.reason == "login_locked":
+            extra.update(login_audit.lock_fields(d))
+            hdrs_out.append(("Retry-After", str(d.ctx.get("retry_after") or 60)))
         body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway.", **extra}).encode()
         return self._send(d.status, body, hdrs_out)
 
@@ -685,6 +760,13 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/_acl/health"):
             try: q("SELECT 1"); return self._send(200, b'{"ok":true}')
             except Exception: return self._send(503, b'{"ok":false}')
+        if self.path.startswith("/_acl/lockout/"):                     # OWC1-03: machine endpoint (token) for the DE admin API / scripts/unlock_login.sh; never reachable through nginx
+            n = parse_content_length(self.headers)
+            raw = self.rfile.read(n) if n and n <= 4096 else b""
+            try: jb = json.loads(raw) if raw else None
+            except ValueError: jb = None
+            st, doc = login_audit.admin_api(method, self.path.split("?")[0], self.headers.get("X-Guard-Token", ""), jb)
+            return self._send(st, json.dumps(doc).encode())
         auth_mode = self.path.startswith("/_acl/auth")
         raw_uri = self.headers.get("X-Original-URI") if auth_mode else self.path
         method = (self.headers.get("X-Original-Method") or method) if auth_mode else method
@@ -768,7 +850,7 @@ def main():
     login_audit.start()
     # [login-audit:end start]
     srv = Quiet(("0.0.0.0", int(E("ACL_PORT", "8080"))), H); srv.daemon_threads = True
-    print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
+    print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} demo_unit={DEMO_UNIT or "(none)"} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
     srv.serve_forever()
 
 

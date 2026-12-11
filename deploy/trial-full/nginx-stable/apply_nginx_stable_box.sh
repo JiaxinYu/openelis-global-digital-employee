@@ -32,6 +32,7 @@ fi
 V=$($D run --rm --entrypoint nginx "$IMG" -v 2>&1) ; log "target image: $V"
 echo "$V" | grep -q "nginx/$WANT_VER" || die "image is not nginx/$WANT_VER"
 python3 -I "$SRC/nginx-stable/nginx_stable.py" check "$BOX/acl/nginx/server.inc" >/dev/null 2>&1 && log "note: live server.inc already stable-form"
+log "trusted proxies for CF-Connecting-IP (OWC3-03): ${NGX_TRUSTED_PROXIES:-${DE_TRUSTED_PROXY_CIDRS:-<none: header never believed>}}"
 
 # ---- 1. stage new files (separate dir; live files untouched)
 STAGE=$BOX/nginx-stable

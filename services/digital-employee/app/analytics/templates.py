@@ -105,6 +105,18 @@ FREE_QUERY_UNAVAILABLE_ZH = (
 )
 
 
+
+def _own_unit_rows_only(result: Dict[str, Any], user_ctx: Any) -> None:
+    """Staged TAT rows carry a lab-unit column; keep only the caller's units (the DB path is already scoped by de_scope, this covers the fallback rows)."""
+    cols = [str(c).lower() for c in (result.get("table_columns") or [])]
+    idx = next((i for i, c in enumerate(cols) if c in ("lab unit", "科別")), None)
+    if idx is None:
+        return
+    own = {str(u).strip().lower() for u in (getattr(user_ctx, "lab_units", None) or [])}
+    result["table_rows"] = [r for r in result["table_rows"] if str(r[idx]).strip().lower() in own]
+    if result.get("chart_spec"):
+        result["chart_spec"]["data"] = []
+
 class AnalyticsEngine:
     """Two-layer clinical analytics engine: Semantic Templates + AST-Guarded Read-Only SQL."""
 
@@ -288,7 +300,7 @@ class AnalyticsEngine:
             result = self._run_lab_volume(days=days, is_zh=is_zh)
         elif template_code == "REPORT_TAT_SUMMARY":
             if str(cfg.get("mode", "")).lower() == "staged":
-                # G3：分段 TAT（REPORT_TAT_SUMMARY 的唯讀變體；不新增模板代碼，allowed_templates 維持 6 個、RBAC 同為 Reports）
+                # G3：分段 TAT（REPORT_TAT_SUMMARY 的唯讀變體；不新增模板代碼，allowed_templates 維持 6 個、RBAC 同為 Reports／Results／Validation）
                 result = self._run_tat_staged(days=days, is_zh=is_zh)
             else:
                 result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
@@ -311,6 +323,8 @@ class AnalyticsEngine:
             )
 
         data_source = _DATA_SOURCE.get()
+        if template_code == "REPORT_TAT_SUMMARY" and data_source != "db" and not user_ctx.scope_all:
+            _own_unit_rows_only(result, user_ctx)       # OWC2-06: the built-in demo rows never show another unit to a unit-scoped user
         result["data_source"] = data_source
         result["metrics"]["data_source"] = data_source
         if data_source != "db":

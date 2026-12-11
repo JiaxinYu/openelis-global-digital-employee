@@ -356,6 +356,7 @@ class SchedulerService:
                 roles=live_roles or (schedule.owner_roles or []),
                 locale=caller_ctx.locale if caller_ctx else "en",
                 is_demo=is_demo_owner,
+                lab_units=([self.settings.demo_unit] if self.settings.demo_unit else []) if is_demo_owner else [],   # OWC1-01
             )
 
             run_row = ScheduleRun(

@@ -13,6 +13,7 @@ Audit: agent_meta PHI_ACCESS entry (random pseudonym, purpose, outcome, count) +
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 import re
 import threading
 import time
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.analytics.entity_check import Entity, build_not_found_message
 from app.audit.oe_audit import get_oe_audit
+from app.audit.ref_hmac import AuditKeyUnavailable, key_available, ref_digest
 from app.audit.phi_access import DEFAULT_PSEUDONYMS, build_phi_access_entry
 from app.audit.service import record_audit_log
 from app.core.auth import ROLE_RESULTS, ROLE_VALIDATION, AgentUserContext
@@ -49,15 +51,20 @@ _RATE_LOCK = threading.Lock()
 
 def extract_refs(message: str) -> List[str]:
     seen: List[str] = []
-    for m in _REF_IN_TEXT.finditer(message or ""):
-        r = m.group(0).upper()
-        if r not in seen:
-            seen.append(r)
+    raw = message or ""
+    # RT-WB-06: also scan the NFKC / zero-width-stripped view so full-width or ZW-split refs count towards "more than one ref".
+    folded = "".join(c for c in unicodedata.normalize("NFKC", raw) if unicodedata.category(c) not in ("Cf", "Cc") or c in "\n\t ")
+    for text in (raw, folded):
+        for m in _REF_IN_TEXT.finditer(text):
+            r = m.group(0).upper()
+            if r not in seen:
+                seen.append(r)
     return seen
 
 
 def ref_hash(ref: str) -> str:
-    return hashlib.sha256(ref.upper().encode("utf-8")).hexdigest()[:16]
+    """Keyed audit hash of the reference (T33-BR5-1-08); raises AuditKeyUnavailable without a usable DE_AUDIT_HMAC_KEY."""
+    return ref_digest(ref)[1]
 
 
 def _rate_ok(user_id: str) -> bool:
@@ -90,10 +97,10 @@ def _window(args: Dict[str, Any], today: Optional[date] = None) -> Tuple[date, d
             if isinstance(days_v, bool):
                 raise ValueError
             d = DEFAULT_DAYS if days_v in (None, "") else int(days_v)
-            until, since = today, today - timedelta(days=d)
-            if d < 1:
+            if not (1 <= d <= MAX_DAYS):          # range check BEFORE timedelta (RT-WB-04)
                 raise ValueError
-    except (TypeError, ValueError):
+            until, since = today, today - timedelta(days=d)
+    except (TypeError, ValueError, OverflowError):   # RT-WB-04: int(inf) / timedelta overflow -> 422, never a 500
         raise bad() from None
     span = (until - since).days
     if span < 0 or span > MAX_DAYS:
@@ -105,7 +112,12 @@ def _audit(db: Session, ctx: AgentUserContext, *, outcome: str, error_code: Opti
            window: Optional[Tuple[date, date]], duration_ms: int) -> None:
     pseudo = DEFAULT_PSEUDONYMS.for_subject(ref.upper())
     entry = build_phi_access_entry(ctx.user_id, ctx.roles, TOOL_NAME, purpose, pseudo, DataClass.L1, count, "chat_response", outcome)
-    detail = {"ref_kind": kind, "ref_sha256_16": ref_hash(ref), "purpose": purpose, "window": [window[0].isoformat(), window[1].isoformat()] if window else None}
+    try:
+        key_id, ref_h = ref_digest(ref)
+    except AuditKeyUnavailable:
+        key_id, ref_h = None, None                                        # fail-closed path: the row is still written, without a hash
+    detail = {"ref_kind": kind, "ref_hmac_sha256_16": ref_h, "key_id": f"k{key_id}" if key_id else None,   # "k" prefix: an all-digit 8-hex id would otherwise be redacted as a phone number by the audit scrubber
+                   "purpose": purpose, "window": [window[0].isoformat(), window[1].isoformat()] if window else None}
     record_audit_log(db, user_id=ctx.user_id, login_name=ctx.login_name, user_roles=ctx.roles, action_type="PHI_ACCESS", tier=0, tool_name=TOOL_NAME,
                      input_summary={"phi_access": entry, **detail}, outcome=outcome, error_code=error_code, duration_ms=duration_ms, client_ip=ctx.client_ip, commit=False)
     w = get_oe_audit()
@@ -129,6 +141,10 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
         _audit(db, ctx, outcome="DENIED", error_code="RBAC_FORBIDDEN", kind="unknown", ref=ref or "-", purpose=purpose, count=0, patient_ids=[], window=None, duration_ms=ms())
         raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Results, Validation or Global Administrator role is required to look up a patient's records.",
                          localized_message="需要 Results、Validation 或系統管理員角色才能查詢單一病人的紀錄。")
+    if not key_available():                                               # fail-closed: no usable DE_AUDIT_HMAC_KEY -> no lookup, no data access (warning already logged once, no key material)
+        _audit(db, ctx, outcome="FAILED", error_code="DATA_UNAVAILABLE", kind="unknown", ref=ref or "-", purpose=purpose, count=0, patient_ids=[], window=None, duration_ms=ms())
+        raise AgentError(code="DATA_UNAVAILABLE", status_code=503, message="Single-patient lookup is unavailable: the audit key is not configured; no data is shown.",
+                         localized_message="單筆病人查詢目前無法使用（稽核金鑰未設定），不顯示任何資料。")
     typed = extract_refs(message_text)
     if len(typed) > 1:
         _audit(db, ctx, outcome="DENIED", error_code="MULTIPLE_REFS", kind="unknown", ref="multi", purpose=purpose, count=0, patient_ids=[], window=None, duration_ms=ms())
@@ -149,6 +165,7 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
         return _out(zh, found=False, reason="DATA_UNAVAILABLE", ref=ref, kind="none", text_zh="目前無法讀取 OpenELIS 資料，無法查詢單筆紀錄，也不會推測或編造任何數值。",
                     text_en="OpenELIS data cannot be read right now, so the record cannot be looked up; nothing will be guessed or made up.")
     want_status = str(args.get("kind") or "").lower() == "status"
+    hidden_ids: list = []
     try:
         with scoped_connection(engine, ctx, settings, 10000) as conn:
             pids = [int(r[0]) for r in conn.execute(text("SELECT patient_id FROM de_scope.patient_ref WHERE upper(national_id) = :r LIMIT 2"), {"r": ref}).fetchall()]
@@ -175,6 +192,11 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
                     "FROM de_scope.sample s JOIN de_scope.sample_item si ON si.samp_id = s.id JOIN de_scope.analysis a ON a.sampitem_id = si.id LEFT JOIN de_scope.test t ON t.id = a.test_id "
                     "WHERE upper(s.accession_number) = :r ORDER BY t.description LIMIT :n"), {"r": ref, "n": MAX_ROWS}).fetchall()
                 patient_ids = [int(r[0]) for r in conn.execute(text("SELECT DISTINCT patient_id FROM de_scope.sample_patient WHERE upper(accession_number) = :r"), {"r": ref}).fetchall()]
+                try:                                                        # OWASP-1211: the owner's national id is seen here but never shown -> registered with the output guard (R4)
+                    for pid in patient_ids[:5]:
+                        hidden_ids += [str(r[0]) for r in conn.execute(text("SELECT national_id FROM de_scope.patient_ref WHERE patient_id = :p"), {"p": pid}).fetchall() if r[0]]
+                except Exception:  # noqa: BLE001 - best effort only
+                    pass
     except AgentError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -198,6 +220,7 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
                 if table else f"No records of patient {ref} for {w_zh} inside your lab-unit scope.")
     lines = [" | ".join(["accession", "test", "value", "date", "status"])] + [" | ".join("" if c is None else c for c in r) for r in table[:MAX_ROWS]]
     out = _out(zh, found=True, reason="", ref=ref, kind=kind, text_zh=zh_t + "\n" + "\n".join(lines), text_en=en_t + "\n" + "\n".join(lines))
+    out["_sensitive"] = [{"kind": "id", "value": v} for v in hidden_ids]   # popped by the orchestrator (output guard); never serialised
     out.update({"table_columns": ["accession", "test", "value", "date", "status"], "table_rows": table, "window": {"since": since.isoformat(), "until": until.isoformat()}})
     return out
 

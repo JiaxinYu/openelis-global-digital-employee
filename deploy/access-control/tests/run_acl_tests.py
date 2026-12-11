@@ -173,7 +173,11 @@ def main():
     r2 = Rc.get(R + q + "&page=2"); rec("T71", "R cannot bypass the cap via ?page=2", r2.status_code == 200 and len(r2.json()["patientSearchResults"]) == 0, f"page2 rows={len(r2.json()['patientSearchResults'])}")
     r3 = Rc.get(R + "patient-search-results?lastName=SYN-B"); rec("T72", "R finds U2 patients (SYN-B) although R is assigned to U1 only (whole-hospital demographics search)", r3.status_code == 200 and sum(1 for x in r3.json()["patientSearchResults"] if x["lastName"].startswith("SYN-B")) == 3, f"rows={nm(r3.json()['patientSearchResults'])}")
     r4 = Rc.get(R + "patient-search-results?lastName=%25"); rec("T73", "R wildcard-only search refused", gw_denied(r4, "search_too_broad"), f"HTTP {r4.status_code} reason={r4.headers.get('X-ACL-Reason')}")
-    r5 = Rc.get(R + f"patient-details?patientID={pb[0]}"); rec("T74", "R can read demographics (patient-details) of a U2 patient (D2 documented exception)", r5.status_code == 200, f"HTTP {r5.status_code}")
+    r5 = Rc.get(R + f"patient-details?patientID={pb[0]}"); rec("T74", "R can read demographics (patient-details) of a U2 patient (D2 documented exception; ID documents excluded since RT-AB-B)", r5.status_code == 200, f"HTTP {r5.status_code}")
+    # RT-AB-B: ID documents are NOT part of the D2 demographics exception - same-unit only (pa = a U1 patient, pb = a U2 patient; R is assigned to U1)
+    r5b = Rc.get(R + f"patient-id-documents/{pb[0]}"); rec("T74b", "R cannot read ID documents of a U2 patient (cross-unit, RT-AB-B)", gw_denied(r5b, "out_of_lab_unit_scope") or r5b.status_code in (401, 403), f"HTTP {r5b.status_code} reason={r5b.headers.get('X-ACL-Reason')}")
+    r5c = Rc.get(R + f"patient-id-documents/{pb[0]}/1/full"); rec("T74c", "R cannot read a full-size ID document of a U2 patient", gw_denied(r5c, "out_of_lab_unit_scope") or r5c.status_code in (401, 403), f"HTTP {r5c.status_code} reason={r5c.headers.get('X-ACL-Reason')}")
+    r5d = Rc.get(R + f"patient-id-documents/{pa[0]}"); rec("T74d", "R can read ID documents of a U1 (same-unit) patient", r5d.status_code == 200, f"HTTP {r5d.status_code}")
     r6 = Rc.get(R + "accession-results?accessionNumber=ACL26-B-0001"); rec("T75", "R cannot read the U2 sample's results", not (r6.status_code == 200) and gw_denied(r6) or r6.status_code in (401, 403), f"HTTP {r6.status_code} reason={r6.headers.get('X-ACL-Reason')}")
     ev = [e for e in audit_lines() if e.get("reason_code") == "patient_search" and (e.get("who") or {}).get("login_name") == "acl_rcp_r"]
     last = ev[-1] if ev else {}

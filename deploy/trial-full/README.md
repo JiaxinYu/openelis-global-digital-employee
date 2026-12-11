@@ -228,3 +228,30 @@ Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGH
 - **SSE**：front_proxy 仍對 `/notifications/stream` 回 204，`fe-dist/index.html` 仍注入 `window.__DE_DISABLE_SSE__ = true`（Widget 用 30 秒輪詢）。
 - **限制**：etunnel 是第三方服務，試用站流量（只有合成資料）會經過它；匿名 tunnel **3 小時到期**，之後重連會換新網址（以 `logs/current_url.txt` 為準）；
   免費方案頻寬約 1 Mbps，首次載入 OE 前端主 JS（gzip 約 1.4 MB）約 11 秒。
+
+## 部署備註：RT-01 聊天速率限制
+
+- 數位員工 `POST /internal/v1/chat`：每個 user_id 滑動視窗限流，預設 **20 則／60 秒**，超過回 429＋`Retry-After`。環境變數 `DE_CHAT_RATE_PER_MIN`（未設或無效＝20，`0`＝停用）、`DE_CHAT_RATE_WINDOW_S`（預設 60）。計數存 DE 資料庫 `agent_meta.chat_rate_event`，多個 worker 共用；資料庫故障時 fail-open。
+- 需要套用 migration `007_chat_rate_limit.sql`：重建並重跑 `digital-employee-migrate`，再重建 `digital-employee-api`。
+- nginx 另有 `POST …/rest/digital-employee/chat` 的 per-IP 限流（60r/m、burst 20）：用 `nginx-stable/nginx_stable.py` 重新產生 nginx 設定後再套用。
+- `.env.example`（trial-full、trial-macmini）已加入註解範例 `#DE_CHAT_RATE_PER_MIN=20`；`compose.full.yml`／`compose.mac.yml` 已把 `DE_CHAT_RATE_PER_MIN`、`DE_CHAT_RATE_WINDOW_S` 傳入 digital-employee-api 容器（預設 20／60），在 `.env` 設值後重建該容器即生效。
+
+## 受信任 proxy：CF-Connecting-IP（OWC3-03）
+
+- `nginx-stable/nginx_stable.py` 產生的登入／聊天限流只在「連線對端」是**明確列出**的 proxy 時才採信 `CF-Connecting-IP`：環境變數 `NGX_TRUSTED_PROXIES`（別名 `DE_TRUSTED_PROXY_CIDRS`，逗號分隔位址／CIDR）。
+- **預設為空＝不信任任何對端**（以前預設為全部私網，已取消）；整段私網（`10/8`、`172.16/12`、`192.168/16`、`127/8`、`0.0.0.0/0`）會被拒絕並 `STOP`。
+- 經 cloudflared tunnel 的部署（Mac 正式環境：cloudflared → front-proxy → nginx）把 **front-proxy 容器的確切位址**列入，例如 `NGX_TRUSTED_PROXIES=172.20.9.50`（見 `../trial-macmini/compose.mac.yml` 與其 README）。
+  box 若沒有 tunnel（直接連線）就不要設定：標頭不會被採信。要查 nginx 看到的對端位址：`docker network inspect <network>` 找 front-proxy／tunnel 容器的 IPv4，或看 nginx access log 的 remote address。
+- 套用：`NGX_TRUSTED_PROXIES=<位址> bash nginx-stable/apply_nginx_stable_box.sh`（變數傳入產生器；之後 `nginx -T | grep -A3 oe_trusted_proxy` 確認只有列出的位址）。
+- live 驗證：對 `POST /api/OpenELIS-Global/ValidateLogin` 連續換 `CF-Connecting-IP`（不同假值）送 25 次錯誤請求，應在約 20 次內出現 429（由同一來源計數）。
+
+## `/session`（含 CSRF token）no-store 的 live 驗證（OWC2-07）
+
+nginx 層（`nginx_stable.py` 的 `location = /api/OpenELIS-Global/session`，不改 OpenELIS 本體）對 `/session` 回 `Cache-Control: no-store`＋`Pragma: no-cache`。部署後以任一合成帳號驗證（cookie jar 存檔、不印出 cookie／token）：
+
+```bash
+curl -sk -c /tmp/jar_v1.txt -o /dev/null -X POST https://127.0.0.1:18443/api/OpenELIS-Global/ValidateLogin ...   # 合成帳號登入（略；密碼由環境讀取，不放命令列）
+curl -sk -b /tmp/jar_v1.txt -D - -o /dev/null https://127.0.0.1:18443/api/OpenELIS-Global/session | grep -i -E '^(HTTP|cache-control|pragma)'
+# 期望：HTTP/... 200、Cache-Control: no-store、Pragma: no-cache（且不再有 private）
+```
+單元測試：`pytest tests/nginx -k session`。

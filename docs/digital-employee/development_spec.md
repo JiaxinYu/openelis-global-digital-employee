@@ -149,7 +149,7 @@ sequenceDiagram
 | 模板代碼 | 類別 | 預設功能說明 | 預設建議頻率 | 所需最小 RBAC 權限 |
 | :--- | :--- | :--- | :--- | :--- |
 | `REPORT_LAB_VOLUME` | 排程報表 | 統計指定期間檢體接收量、檢驗項目分布與科別佔比 | 每日 / 每週 | `Reports` 或 `Results` |
-| `REPORT_TAT_SUMMARY` | 排程報表 | 計算各檢驗項目平均/P90 週轉時間（TAT）與超標清單 | 每日 / 每週 | `Reports` |
+| `REPORT_TAT_SUMMARY` | 排程報表 | 計算各檢驗項目平均/P90 週轉時間（TAT）與超標清單 | 每日 / 每週 | `Reports`、`Results` 或 `Validation`（技師僅限本單位彙總數字，不含逐病人列與他單位） |
 | `REPORT_PENDING_VALIDATION` | 排程報表 | 彙整已輸入結果但尚未驗證的檢驗數量與最久等待時間 | 每 4 小時 / 每日 | `Validation` 或 `Reports` |
 | `MONITOR_OVERDUE_TESTS` | 巡檢警示 | 偵測超過設定閾值（預設 24h）未完成的檢驗單並觸發警示 | 每小時 | `Results` 或 `Validation` |
 | `MONITOR_ABNORMAL_RESULTS` | 巡檢警示 | 偵測超出參考區間或標記為異常/危急值的最新結果並警示 | 每 30 分鐘 | `Results` 或 `Validation` |

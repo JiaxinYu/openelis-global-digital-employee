@@ -85,7 +85,7 @@ def call(port, method, sub, cookie="good", body=None, headers=None):
 def test_malformed_json_is_400_and_never_forwarded(stack, raw):
     mod, port = stack
     st, body = call(port, "POST", "/chat", body=raw.encode("latin-1"), headers={"Content-Type": "application/json"})
-    assert st == 400 and body["error"]["code"] == "BAD_REQUEST"
+    assert st == 400 and body["error"]["code"] == "VALIDATION_ERROR"
     assert not any(h.startswith("POST") for h in Fake.hits)
 
 

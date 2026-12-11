@@ -13,9 +13,15 @@
    cookie, kept in memory only), an admin alert (account, old IP, new IP, time) is posted to the DE api machine endpoint (fail-open).
    A login that CARRIES the registered session's own cookie (same browser signing in again) never counts as "elsewhere".
 State: hashes only, in memory + atomically written JSON next to the audit key (/audit volume) -> survives a sidecar restart.
+4. Account lockout (OWC1-03).  Failed logins are counted PER LOGIN NAME across every client IP (an unknown name is counted exactly like a known one, so the answer never says whether the
+   account exists).  ACL_LOCKOUT_THRESHOLD failures within ACL_LOCKOUT_WINDOW_S lock the name for ACL_LOCKOUT_SECONDS: every login for that name is answered 403 `login_locked`
+   (generic text, Retry-After) BEFORE OE is asked, so even the correct password does not log in while the lock lasts.  The lock is time-limited, failures during a lock are not counted and
+   do not extend it (an attacker can not keep an administrator locked out for good), and an administrator can lift it at once: DE admin API (another administrator) or the gateway-local
+   machine endpoint (/_acl/lockout/unlock, token) used by scripts/unlock_login.sh on the host.  When a lock is set an audit row (LOGIN_LOCKOUT) is written and an admin alert is posted
+   to the same guard alert list as the session-superseded alerts - nothing is sent outside (no e-mail / SMS).
 Flags: ACL_LOGIN_AUDIT (default true), ACL_SINGLE_SESSION (default true); both false = v1.6.1 behaviour.  Every hook is fail-open (never blocks a login).
 """
-import ipaddress, json, os, queue, re, sys, threading, time, uuid
+import hmac, ipaddress, json, os, queue, re, sys, threading, time, unicodedata, uuid
 
 import httpx
 
@@ -36,6 +42,10 @@ LOGIN_AUDIT = _flag("ACL_LOGIN_AUDIT", True)
 SINGLE_SESSION = _flag("ACL_SINGLE_SESSION", True)
 UA_MAX = max(16, int(E("ACL_LOGIN_UA_MAX", "200")))
 DEFAULT_TRUSTED = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,169.254.0.0/16"
+LOCKOUT = _flag("ACL_LOCKOUT", True)
+LOCK_THRESHOLD = max(3, int(E("ACL_LOCKOUT_THRESHOLD", "10")))          # failed logins (any IP) within the window that lock the name
+LOCK_WINDOW = max(60, int(E("ACL_LOCKOUT_WINDOW_S", "900")))
+LOCK_SECONDS = max(30, int(E("ACL_LOCKOUT_SECONDS", "900")))            # fixed lock length (no escalation, no extension)
 SUP_TTL = max(1, int(E("ACL_SUPERSEDED_TTL_HOURS", "24"))) * 3600
 MAX_ENTRIES = 5000
 MSG_ZH, MSG_EN = "您的帳號已在其他地方登入", "Your account was signed in elsewhere"
@@ -46,6 +56,7 @@ _lock = threading.RLock()
 _users = {}                                 # login(lower) -> {sid, ip, ts, last, login}      (sid = HMAC hash)
 _sup = {}                                   # sid hash -> {login, ts, old_ip, new_ip}
 _raw = {}                                   # sid hash -> raw JSESSIONID, MEMORY ONLY (best-effort OE kill of the old session); never written anywhere
+_fails = {}                                 # name hash -> {"t": [failure timestamps], "until": lock end, "login": name (only while locked)}
 _alerts = queue.Queue(maxsize=1000)
 _worker = []
 _warned = set()
@@ -195,7 +206,8 @@ def _persist():
         with _plock:
             p = _state_path(); tmp = "%s.tmp%d.%d.%s" % (p, os.getpid(), threading.get_ident(), uuid.uuid4().hex[:8])
             with _lock:
-                doc = {"v": 1, "users": {k: {x: v[x] for x in ("sid", "ip", "ts", "login")} for k, v in _users.items()}, "superseded": dict(_sup)}
+                doc = {"v": 1, "users": {k: {x: v[x] for x in ("sid", "ip", "ts", "login")} for k, v in _users.items()}, "superseded": dict(_sup),
+                       "locks": {k: {"until": v["until"], "login": v.get("login", "")} for k, v in _fails.items() if v.get("until", 0) > time.time()}}
                 _dirty = False
             try:
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -240,6 +252,10 @@ def load():
             for k, v in (doc.get("users") or {}).items():
                 _users[k] = dict(v, last=v.get("ts", now))
             _sup.update(doc.get("superseded") or {}); _prune(now)
+            _fails.clear()
+            for k, v in (doc.get("locks") or {}).items():
+                if isinstance(v, dict) and float(v.get("until", 0)) > now:
+                    _fails[k] = {"t": [], "until": float(v["until"]), "login": str(v.get("login", ""))[:128]}
     except FileNotFoundError:
         pass
     except Exception as e:      # noqa: BLE001
@@ -254,7 +270,7 @@ def start():
 
 def reset_for_tests():
     with _lock:
-        _users.clear(); _sup.clear(); _raw.clear()
+        _users.clear(); _sup.clear(); _raw.clear(); _fails.clear()
     _warned.clear()
 
 
@@ -324,8 +340,11 @@ def after_login(ctx, status, rh):
                     _warn("verify", "login verification via OE /session failed:", type(e).__name__)
         if not sess:
             emit(ctx, "LOGIN", "DENY", "login_failed", ctx["name"], "failure", http_status=status)
+            if status < 500:                                        # an OE outage is not a wrong password
+                note_failure(ctx)
             return
         login = _clean(sess.get("loginName") or ctx["name"], 128)
+        note_success(ctx["name"]); note_success(login)
         shs = shash(sid_raw)
         info = _register(login, sid_raw, shs, ctx) if SINGLE_SESSION else {"kind": "untracked"}
         emit(ctx, "LOGIN", "ALLOW", "login_success", login, "success", user_id=str(sess.get("userId") or ""), roles=[str(r) for r in (sess.get("roles") or [])],
@@ -430,6 +449,118 @@ def superseded_fields(d):
     return {"message": MSG_ZH + " / " + MSG_EN, "message_zh": MSG_ZH, "message_en": MSG_EN}
 
 
+# ───────────── account lockout (OWC1-03) ─────────────
+def _lkey(name):
+    n = unicodedata.normalize("NFKC", _UNSAFE_CHARS.sub("", str(name or ""))).strip().casefold()
+    return audit.qhash(_A.hkey(), "lk:" + n) if n else ""
+
+
+def lock_state(name, now=None):
+    """(locked, seconds left).  Same answer for a known and an unknown name: the state is keyed by the typed name only."""
+    if not LOCKOUT:
+        return False, 0
+    k, now = _lkey(name), now or time.time()
+    if not k:
+        return False, 0
+    with _lock:
+        e = _fails.get(k)
+        if not e:
+            return False, 0
+        if e.get("until", 0) > now:
+            return True, int(e["until"] - now) + 1
+        if e.get("until"):                                      # lock over: start clean
+            _fails.pop(k, None)
+    return False, 0
+
+
+def note_failure(ctx):
+    """One failed login for the typed name (any IP).  Reaching the threshold inside the window sets the lock, writes the audit row and queues the admin alert."""
+    try:
+        if not LOCKOUT:
+            return
+        name, k, now = ctx["name"], _lkey(ctx["name"]), time.time()
+        if not k:
+            return
+        newly = False
+        with _lock:
+            e = _fails.setdefault(k, {"t": [], "until": 0.0, "login": ""})
+            if e.get("until", 0) > now:
+                return                                          # already locked: never extended
+            e["t"] = [t for t in e["t"] if now - t < LOCK_WINDOW] + [now]
+            if len(e["t"]) >= LOCK_THRESHOLD:
+                e.update(t=[], until=now + LOCK_SECONDS, login=name)
+                newly = True
+            if len(_fails) > MAX_ENTRIES:                       # unknown names must not grow memory without bound: drop the oldest quiet counters
+                for kk in sorted((x for x in _fails if _fails[x].get("until", 0) <= now), key=lambda x: (_fails[x]["t"] or [0])[-1])[:len(_fails) - MAX_ENTRIES]:
+                    _fails.pop(kk, None)
+        if newly:
+            _persist()
+            emit(ctx, "LOGIN_LOCKOUT", "DENY", "account_locked", name, "locked", threshold=LOCK_THRESHOLD, window_s=LOCK_WINDOW, lock_s=LOCK_SECONDS)
+            _enqueue(dict(kind="account_locked", login=name, new_ip=ctx["ip"], until=now + LOCK_SECONDS))
+    except Exception as e:      # noqa: BLE001
+        print("login-audit note_failure failed:", type(e).__name__, file=sys.stderr, flush=True)
+
+
+def note_success(name):
+    """A correct login clears the failure counter of that name (a lock that is still running is never cleared by it - login is refused before OE)."""
+    k = _lkey(name)
+    if k:
+        with _lock:
+            e = _fails.get(k)
+            if e and not e.get("until"):
+                _fails.pop(k, None)
+
+
+def lock_fields(d):
+    """_deny() hook: generic body for login_locked.  Identical for every name."""
+    if d.reason != "login_locked":
+        return {}
+    return {"message": "Too many failed sign-in attempts. Try again later or ask an administrator to unlock the account.",
+            "message_zh": "登入失敗次數過多，請稍後再試，或請管理者解除鎖定。", "retry_after": d.ctx.get("retry_after")}
+
+
+def locked_logins():
+    now = time.time()
+    with _lock:
+        return sorted(({"login": v.get("login", ""), "seconds_left": int(v["until"] - now) + 1} for v in _fails.values() if v.get("until", 0) > now), key=lambda x: x["login"])
+
+
+def unlock(name, by="local"):
+    """Lift the lock (and the failure counter) of a name.  True when a lock was running."""
+    k = _lkey(name)
+    if not k:
+        return False
+    with _lock:
+        e = _fails.pop(k, None)
+    was = bool(e and e.get("until", 0) > time.time())
+    _persist()
+    try:
+        if LOGIN_AUDIT:
+            stored = audit.append(_A.AUDIT_FILE, {"source": "GATEWAY", "action": "LOGIN_UNLOCK", "result": "ALLOW", "reason_code": "account_unlocked", "method": "POST",
+                                                  "path": _A.API + "/ValidateLogin", "who": {"login_name": _clean(name, 128), "roles": [], "lab_units": []}, "purpose": "UNSPECIFIED",
+                                                  "unlocked_by": _clean(by, 64), "was_locked": was})
+            if stored:
+                audit_db.submit(_db_event(stored))
+    except Exception as e:      # noqa: BLE001
+        print("login-audit unlock audit failed:", type(e).__name__, file=sys.stderr, flush=True)
+    return was
+
+
+def admin_api(method, path, token, body):
+    """Machine endpoint used by the DE admin API and scripts/unlock_login.sh (header X-Guard-Token = the guard token).  Returns (status, dict)."""
+    tok = guard_client.TOKEN
+    if not tok or not token or not hmac.compare_digest(str(token).encode(), tok.encode()):
+        return 403, {"error": "forbidden"}
+    if method == "GET" and path == "/_acl/lockout/list":
+        return 200, {"locked": locked_logins(), "threshold": LOCK_THRESHOLD, "window_s": LOCK_WINDOW, "lock_s": LOCK_SECONDS}
+    if method == "POST" and path == "/_acl/lockout/unlock":
+        login = str((body or {}).get("login") or "").strip() if isinstance(body, dict) else ""
+        if not login:
+            return 422, {"error": "login_required"}
+        return 200, {"login": login, "was_locked": unlock(login, by=str((body or {}).get("by") or "admin"))}
+    return 404, {"error": "not_found"}
+
+
 # ───────────── admin alert (DE api machine endpoint, fail-open) ─────────────
 def _alert_url():
     if ALERT_URL:
@@ -470,6 +601,9 @@ def _work():
 def process(job):
     """End the old OE session best-effort, then tell the admins.  Never raises."""
     try:
+        if job.get("kind") == "account_locked":
+            send_alert(job["login"], "", job.get("new_ip", ""), kind="account_locked", until=job.get("until"))
+            return
         raw = _raw.pop(job["old_sid"], None)
         alive = True
         if raw:
@@ -487,11 +621,13 @@ def process(job):
         print("login-audit alert job failed:", type(e).__name__, file=sys.stderr, flush=True)
 
 
-def send_alert(login, old_ip, new_ip):
+def send_alert(login, old_ip, new_ip, kind="session_superseded", until=None):
     url = _alert_url()
     if not url or not guard_client.TOKEN:
         _warn("noalert", "admin alert not sent: GUARD_STATUS_URL / token not configured"); return False
-    body = {"login": login, "old_ip": old_ip, "new_ip": new_ip, "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z", "kind": "session_superseded"}
+    body = {"login": login, "old_ip": old_ip, "new_ip": new_ip, "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z", "kind": kind}
+    if until:
+        body["until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(until)) + "Z"
     for attempt in (0, 1):
         try:
             r = _client().post(url, json=body, headers={"X-Guard-Token": guard_client.TOKEN})
@@ -502,7 +638,7 @@ def send_alert(login, old_ip, new_ip):
             if attempt:
                 print("login-audit: admin alert failed (login not affected):", type(e).__name__, str(e)[:80], file=sys.stderr, flush=True)
                 try:
-                    if LOGIN_AUDIT: audit.append(_A.AUDIT_FILE, {"source": "GATEWAY", "action": "SESSION_ALERT", "result": "ERROR", "reason_code": "alert_failed",
+                    if LOGIN_AUDIT: audit.append(_A.AUDIT_FILE, {"source": "GATEWAY", "action": "SESSION_ALERT", "result": "ERROR", "reason_code": "alert_failed", "alert_kind": kind,
                                                                   "who": {"login_name": login, "roles": [], "lab_units": []}, "purpose": "UNSPECIFIED"})
                 except Exception: pass
             else:

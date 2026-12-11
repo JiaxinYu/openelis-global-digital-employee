@@ -49,7 +49,7 @@ SIDECAR_APP = [
 ]
 AUDIT_TOOL = [
     ("map-legacy", "before", '    skip = {"who", "source", "result", "reason_code", "purpose", "client_ip", "request_id", "rows_returned", "event_id", "ts", "seq", "prev_hash", "hash", "path", "event"}\n',
-     "    ", ['if ev.get("action") in ("LOGIN", "SESSION_SUPERSEDED"): action = ev["action"]']),
+     "    ", ['if ev.get("action") in ("LOGIN", "SESSION_SUPERSEDED", "LOGIN_LOCKOUT", "LOGIN_UNLOCK"): action = ev["action"]']),
 ]
 DE_MAIN = [
     ("import", "after", "from app.api.guard_routes import machine_router as guard_machine_router, router as guard_router\n", "",

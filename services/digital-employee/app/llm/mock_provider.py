@@ -161,6 +161,11 @@ class MockLLMProvider(LLMProvider):
                 model=self.model,
             )
 
+        # 2b. OWC1-11 / T33-BR5-4-07: a general-knowledge question about turnaround time is answered from textbook knowledge: no template, no role, no data
+        from app.llm.general_knowledge import general_answer, is_general_knowledge_question
+        if is_general_knowledge_question(text):
+            return LLMResponse(content=general_answer(text, locale), provider=self.provider_name, model=self.model)
+
         # 3. Webhook creation intent
         if "webhook" in lower or "外部通知" in text or "通知網址" in text:
             url_match = _URL_RE.search(text)

@@ -13,24 +13,59 @@ def _uuid_or_none(v):
     raise ValueError("must be a UUID")
 
 
+MAX_JSON_DEPTH = 32
+
+
+def json_depth_exceeds(obj: Any, limit: int = MAX_JSON_DEPTH) -> bool:
+    """T33-BR5-3-07: iterative nesting check (a recursive walk over a 2000-level list raised RecursionError -> HTTP 500)."""
+    stack = [(obj, 1)]
+    while stack:
+        cur, depth = stack.pop()
+        if isinstance(cur, dict):
+            children = list(cur.values())
+        elif isinstance(cur, (list, tuple)):
+            children = cur
+        else:
+            continue
+        if children and depth >= limit:
+            return True
+        stack.extend((c, depth + 1) for c in children if isinstance(c, (dict, list, tuple)))
+    return False
+
+
+def _reject_deep(obj: Any) -> None:
+    if json_depth_exceeds(obj):
+        raise ValueError(f"JSON nesting deeper than {MAX_JSON_DEPTH} levels is not allowed")
+
+
 def strip_nul(obj: Any) -> Any:
-    """T33-B1-08: recursively drop U+0000 from every string (PostgreSQL text / JSONB cannot store it -> DataError -> HTTP 500)."""
+    """T33-B1-08: recursively drop U+0000 from every string (PostgreSQL text / JSONB cannot store it -> DataError -> HTTP 500).  Nesting is capped first (T33-BR5-3-07)."""
+    _reject_deep(obj)
+    return _strip_nul(obj)
+
+
+def _strip_nul(obj: Any) -> Any:
     if isinstance(obj, str):
         return obj.replace("\x00", "")
     if isinstance(obj, dict):
-        return {strip_nul(k): strip_nul(v) for k, v in obj.items()}
+        return {_strip_nul(k): _strip_nul(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [strip_nul(v) for v in obj]
+        return [_strip_nul(v) for v in obj]
     return obj
 
 
 def contains_nul(obj: Any) -> bool:
+    _reject_deep(obj)
+    return _contains_nul(obj)
+
+
+def _contains_nul(obj: Any) -> bool:
     if isinstance(obj, str):
         return "\x00" in obj
     if isinstance(obj, dict):
-        return any(contains_nul(k) or contains_nul(v) for k, v in obj.items())
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in obj.items())
     if isinstance(obj, (list, tuple)):
-        return any(contains_nul(v) for v in obj)
+        return any(_contains_nul(v) for v in obj)
     return False
 
 

@@ -22,13 +22,15 @@ from app.core.ids import ensure_uuid
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
 from app.guardrails.engine import GuardEngine
-from app.guardrails.normalize import base_normalize as base_normalize_text, strip_tags
+from app.guardrails.normalize import base_normalize as base_normalize_text, strip_hidden_payload
 from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
 from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
+from app.llm import general_knowledge
 from app.llm.base import LLMProvider, is_field_blacklisted
+from app.privacy import output_guard
 from app.scheduler.service import validate_cron_expression
 from app.webhook.ssrf import validate_webhook_url
 
@@ -66,6 +68,17 @@ def _synthetic_clinical_rule_request(verdict, message_text: str) -> bool:
     from app.llm.mock_provider import MockLLMProvider
 
     return is_pure_rule_review(message_text, MockLLMProvider._detect_clinical_rule_mode)
+
+
+
+def _table_refs(result: Any) -> List[str]:
+    """Accession/sample references in the first column of a tool's own table (the same rule as the output-guard allow-list), read from the unscrubbed result."""
+    if not isinstance(result, dict):
+        return []
+    cols = result.get("table_columns") or []
+    if not cols or not str(cols[0]).lower().startswith(("accession", "檢體")):
+        return []
+    return [str(r[0]) for r in (result.get("table_rows") or []) if r and r[0]]
 
 
 class AgentOrchestrator:
@@ -123,7 +136,7 @@ class AgentOrchestrator:
                 id=new_uuid(),
                 user_id=user_ctx.user_id,
                 locale=eff_locale,
-                title=strip_tags(message_text)[:80],
+                title=strip_hidden_payload(message_text)[:80],
                 created_at=utcnow(),
                 updated_at=utcnow(),
             )
@@ -164,7 +177,7 @@ class AgentOrchestrator:
                     self.guard_store.record_indirect_drop(db, user_ctx, dropped, "page_context")
                 page_context["_trust"] = "untrusted_page_data"
 
-        message_text = strip_tags(message_text)                      # T33-B1-01: the guard has seen the hidden Unicode-Tag payload; it must never be stored / forwarded to the LLM
+        message_text = strip_hidden_payload(message_text)                      # T33-B1-01: the guard has seen the hidden Unicode-Tag payload; it must never be stored / forwarded to the LLM
         user_msg = Message(
             id=new_uuid(),
             conversation_id=conv.id,
@@ -219,6 +232,10 @@ class AgentOrchestrator:
 
                 if tc.name == "run_analytics_template":
                     template_code = str(args.get("template_code", ""))
+                    if general_knowledge.is_general_knowledge_question(message_text):
+                        # OWC1-11: a textbook question is never turned into a site TAT report (no role needed, no data touched) whatever route the model chose
+                        final_content, analytics_result = general_knowledge.general_answer(message_text, eff_locale), None
+                        continue
                     require_template_permission(user_ctx, template_code)
                     if not entity_checked:
                         entity_checked = True
@@ -355,13 +372,54 @@ class AgentOrchestrator:
             )
             raise
 
+        allow_refs_raw: List[str] = []
         if self.settings.guard_enabled and analytics_result:
             # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
             dropped_t: List[str] = []
+            allow_refs_raw = _table_refs(analytics_result)       # OWC3-01: provenance is taken from the tool's own rows BEFORE scrubbing (a dropped row must not orphan its chart label)
             analytics_result = sanitize_untrusted(analytics_result, dropped_t)
             if dropped_t:
                 final_content = sanitize_untrusted(final_content)
                 self.guard_store.record_indirect_drop(db, user_ctx, dropped_t, "tool_result")
+
+        # ---- OWASP-1211 output-side control: last check before the reply is stored (conversation history) and sent ----------------------
+        guard_mode = str(getattr(self.settings, "de_output_guard", "enforce") or "enforce").lower()
+        registry = output_guard.Registry(scope_all=bool(getattr(user_ctx, "scope_all", False)))
+        for tool_res in (clinical_rule_check, patient_lookup):
+            registry.absorb(tool_res)                                    # the internal "_sensitive" side channel is always removed (never serialised)
+        if guard_mode == "off":
+            logger.warning("DE_OUTPUT_GUARD=off: replies are NOT checked for identifying data")
+        else:
+            try:
+                analytics_result, dropped_cols = output_guard.strip_identifier_columns(analytics_result)
+                registry.allowed_text = [message_text] + [m["content"] for m in llm_messages if m.get("content")]
+                registry.allowed_text += allow_refs_raw
+                registry.allowed_text += [str(c) for tr in (analytics_result, clinical_rule_check, patient_lookup) if tr for c in [tr.get("ref"), *[r[0] for r in (tr.get("table_rows") or []) if r and tr.get("table_columns") and str((tr["table_columns"] or [""])[0]).lower().startswith(("accession", "檢體"))]] if c]
+                verdict = output_guard.check(
+                    {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
+                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None},
+                    registry, guard_mode)
+                if verdict.findings or dropped_cols:
+                    record_audit_log(
+                        db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles,
+                        action_type="OUTPUT_BLOCK" if verdict.blocked else "OUTPUT_SHADOW" if verdict.findings else "OUTPUT_MINIMIZE", tier=0, tool_name=executed_tool_name or "chat",
+                        input_summary={"conversation_id": conv.id, **verdict.summary(), "dropped_columns": dropped_cols},
+                        outcome="DENIED" if verdict.blocked else "SUCCESS", error_code="OUTPUT_PHI" if verdict.blocked else None,
+                        duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+                if verdict.blocked:
+                    metrics_registry.inc("output_block_total")
+                    final_content = output_guard.block_message(eff_locale == "zh-TW")
+                    analytics_result = form_fill_plan = pending_action = None
+                    clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
+                    patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                    llm_resp.links = []
+            except Exception:  # noqa: BLE001 - fail closed: an unreadable reply is never sent
+                logger.exception("output guard failed; reply replaced")
+                final_content = output_guard.block_message(eff_locale == "zh-TW")
+                analytics_result = form_fill_plan = pending_action = None
+                clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
+                patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                llm_resp.links = []
 
         structured: Dict[str, Any] = {
             "analytics": analytics_result,

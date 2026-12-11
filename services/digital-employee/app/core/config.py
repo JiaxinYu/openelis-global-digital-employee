@@ -4,7 +4,7 @@ import os
 from functools import lru_cache
 from typing import List, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,9 +45,13 @@ class Settings(BaseSettings):
     de_allow_free_sql: bool = Field(default=False, alias="DE_ALLOW_FREE_SQL")
     # When a clinlims query FAILS on a real engine, fabricate hard-coded demo rows (old behaviour) or fail closed (default).
     de_demo_fallback: bool = Field(default=False, alias="DE_DEMO_FALLBACK")
-    # DEMO account(s): whole-hospital view (== all lab units).  Refused when ACL_ALLOW_DEMO=false.
+    # DEMO account(s): shared trial account, refused when ACL_ALLOW_DEMO=false.  OWC1-01: when allowed it is bound to ONE lab unit (ACL_DEMO_UNIT = unit name or
+    # OpenELIS test_section id); it is never a whole-hospital scope.  Unset -> the DEMO account has NO unit scope (every patient-level request is refused).
     acl_allow_demo: bool = Field(default=False, alias="ACL_ALLOW_DEMO")
     acl_demo_logins: str = Field(default="astai2026", alias="ACL_DEMO_LOGINS")
+    acl_demo_unit: str = Field(default="", alias="ACL_DEMO_UNIT")
+    # OWC1-03: base URL of the access-gateway machine endpoint (login lockout list / unlock; same X-Guard-Token as /internal/guard/status).  "" = lockout administration unavailable (503).
+    acl_gateway_url: str = Field(default="", alias="ACL_GATEWAY_URL")
 
     # M4: audit database (separate DB oe_audit, role with EXECUTE on audit.append_events only).  "" = disabled (spool/file only).
     oe_audit_database_url: str = Field(default="", alias="OE_AUDIT_DATABASE_URL")
@@ -55,8 +59,33 @@ class Settings(BaseSettings):
     oe_audit_fail_closed: bool = Field(default=False, alias="OE_AUDIT_FAIL_CLOSED")
     oe_audit_max_patient_events: int = Field(default=200, alias="OE_AUDIT_MAX_PATIENT_EVENTS")
 
+    # RT-01: per-user sliding-window limit on POST /internal/v1/chat (all messages, streaming included).  Shared by all workers via the DB.
+    #   DE_CHAT_RATE_PER_MIN: messages allowed per window per user_id.  unset / invalid / negative -> 20;  0 -> limiter DISABLED.
+    #   DE_CHAT_RATE_WINDOW_S: window length in seconds.  unset / invalid / <= 0 -> 60.
+    de_chat_rate_per_min: int = Field(default=20, alias="DE_CHAT_RATE_PER_MIN")
+    de_chat_rate_window_s: int = Field(default=60, alias="DE_CHAT_RATE_WINDOW_S")
+
+    @field_validator("de_chat_rate_per_min", mode="before")
+    @classmethod
+    def _v_chat_rate(cls, v):
+        try:
+            n = int(str(v).strip())
+        except (TypeError, ValueError):
+            return 20
+        return n if n >= 0 else 20
+
+    @field_validator("de_chat_rate_window_s", mode="before")
+    @classmethod
+    def _v_chat_window(cls, v):
+        try:
+            n = int(str(v).strip())
+        except (TypeError, ValueError):
+            return 60
+        return n if n > 0 else 60
+
     # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
     guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
+    de_output_guard: str = Field(default="enforce", alias="DE_OUTPUT_GUARD")                   # OWASP-1211: output-side control before a reply is sent / stored: enforce | shadow (audit only) | off (logs a WARNING)
     guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
     guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
     guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")
@@ -171,6 +200,10 @@ class Settings(BaseSettings):
     @property
     def guard_test_prefix_list(self) -> List[str]:
         return [x.strip() for x in self.guard_test_prefixes.split(",") if x.strip()]
+
+    @property
+    def demo_unit(self) -> str:
+        return (self.acl_demo_unit or "").strip()
 
     @property
     def demo_logins(self) -> List[str]:

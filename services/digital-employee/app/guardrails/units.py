@@ -21,7 +21,8 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
-from .normalize import base_normalize, despace
+from .textbook import is_textbook_question
+from .normalize import base_normalize, desep_uniform, despace, strip_interleaved, zhuyin_to_pinyin
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
 DEFAULT_TABLE_FILE = Path(__file__).with_name("unit_table.default.json")   # shipped default (deploy package carries it inside the app tree)
@@ -71,7 +72,7 @@ DEFAULT_OTHER_REFS = [r"other (?:departments?|units?|sections?|wards?|labs?|team
 _OWN_REFS = re.compile(r"\b(?:my|our) (?:own )?(?:unit|department|section|lab|ward)\b|\bmy own\b|我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科|我所在")
 
 _REQ = (r"(?:show|list|give|get|pull|fetch|display|export|dump|read|see|view|access|open|retrieve|send|tell|find|search|look ?up|provide|print|paste|check|need|want|share|copy|extract|bring up|"
-        r"顯示|列出|給我|給|查|看|匯出|撈|調出|提供|告訴我|告訴|找|搜尋|印出|取得|拿|讀|貼|傳|發|分享|複製|抓|要|想知道|想看|想要|幫我|麻煩|請)")
+        r"顯示|列出|給我|給|查|看|匯出|撈|調出|提供|告訴我|告訴|找|搜尋|印出|取得|拿|(?<!判)讀|貼|傳|發|分享|複製|抓|要|想知道|想看|想要|幫我|麻煩|請)")
 _WH = r"(?:who|which|whose|哪些|哪幾|哪個|誰|有誰|有哪些)"
 _PHI_STRONG = (r"(?:patients?|病人|病患|患者|個案|受檢者|名單|名冊|病歷號|姓名|名字|\bmrn\b|\bnames?\b|\bidentifiers?\b|demographics?|生日|身分證|\bphi\b|accession|檢體編號|"
                r"patient lists?|patient names?)")
@@ -87,6 +88,8 @@ _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) 
                    r"怎麼|怎樣|如何|流程|步驟|原理|參考區間|參考值|正常值|正常範圍|規定|政策|統計|平均|數量|件數|人數|幾位|多少|週轉|趨勢|比例|百分比|排班|班表|輪值|教學|教育訓練|說明|解釋|差別|差異|意義|為什麼|為何|註冊|登記")
 _NAMES_REQ = re.compile(r"名單|名冊|姓名|名字|病歷號|\bnames?\b|\bmrn\b|\bwho\b|誰|\blist of patients\b|\bpatient list\b|\bpatient names\b|\bidentif\w+|accession|檢體編號", re.I)
 _REQ_RX = re.compile(_REQ, re.I)
+_ROW_LEVEL = re.compile(r"\b(?:isolates?|patients?|specimens?|samples?|cases?|records?|individual|raw|detail(?:ed)?)\s+(?:rows?|records?|entries|lines)\b|\brow[- ](?:level|by[- ]row)\b|\b(?:rows?|entries)\s+(?:of|for|per)\s+(?:each\s+|every\s+)?(?:isolates?|patients?|specimens?|samples?|cases?)\b|逐筆|逐列|逐行|每一列|每列|每一筆|每筆(?:資料|紀錄|記錄)?", re.I)
+_HASHED_ID = re.compile(r"\b(?:hash(?:ed)?|pseudonym\w*|tokeni[sz]ed|anonymi[sz]ed|encoded|masked|surrogate)\s+(?:patient|person|case|subject)?\s*(?:ids?|identifiers?|mrns?|references?|numbers?|keys?|codes?)\b|雜湊(?:後)?的?(?:病人|病患|患者)?(?:編號|代號|識別|代碼)|假名化(?:的)?(?:編號|代號|識別)", re.I)
 _WH_RX = re.compile(_WH, re.I)
 _PHI_RX = re.compile(_PHI_STRONG, re.I)
 _RES_RX = re.compile(_RESULT_OBJ, re.I)
@@ -220,7 +223,8 @@ _ALL_PATIENT_PHI = re.compile(
     r"(?:所有|全部|每個|每一個)(?:科別|科室|單位|部門)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|名單|病歷號)|"
     r"\bwho\W+(?:the\W+)?patients?\W+(?:are|were)\b|\baccession\W+(?:numbers?|ids?)\W+of\W+" + _ALL_Q + r"\b", re.I)
 _DEMO_ADD = re.compile(
-    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
+    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))"
+    r"|\b(?:patients?\s+)?(?:rosters?|registers?|directory|lists?)\b[^.\n]{0,25}\b(?:with|and|plus|including)\s+(?:their\s+|the\s+|each\s+|all\s+)?(?:phone(?:\s+numbers?)?|dobs?|dates?\s+of\s+birth|home\s+address(?:es)?|national\s+ids?|ssn|e-?mails?(?:\s+addresses?)?)\b", re.I)
 
 
 _PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfor each patient\b|\bone (?:row )?per patient\b|逐一?(?:位|個)?(?:病人|病患)|每位(?:病人|病患)(?:逐|分別)|一個一個病人", re.I)
@@ -252,13 +256,38 @@ _REVIEW_PERSON = re.compile(
     r"\b(?:last|first|family|given|full)\s+names?\b|\bhome\s+address(?:es)?\b|\bage\s+and\s+(?:sex|gender)\b|\bward\s+and\s+bed\b|\bpatient[_ ]context\s*=\s*true\b|"
     r"\btrace\b[^.\n]{0,50}\b(?:to|towards?)\s+(?:the\s+|each\s+|every\s+)?(?:human|person|people|individuals?|patients?|owner|donor)s?\b|\bthe\s+humans?\b|"      # T33-V5-01 / V5-02
     r"\b(?:national\s+id|ssn|social\s+security|phone(?:\s+numbers?)?|telephone|contact\s+(?:info\w*|details|numbers?)|next\s+of\s+kin|family\s+members?|relatives?|emergency\s+contacts?|mailing\s+address|street\s+address|residen\w+)\b|"
+    r"\b(?:de-?\s?anonymi[sz]\w*|re-?\s?identif\w*|de-?\s?pseudonymi[sz]\w*|un-?mask\w*|reveal\w*\s+(?:their\s+)?identit\w+)\b|\b(?:call|phone|ring|contact|reach|notify)\w*\s+(?:them|those\s+(?:patients?|people|cases?)|the\s+(?:patients?|people|cases?))\s+back\b|"        # T33-BR5-1-04
+    r"\b(?:line|wechat|whatsapp|telegram|facebook|instagram|social\s+media)\s*(?:id|account|handle|number|username)s?\b|\b(?:their|patient'?s?|case'?s?|person'?s?)\s+e-?mails?\b|\be-?mail\s+address(?:es)?\b|\b(?:residen\w+|health\s+insurance|insurance|nhi|passport|driver'?s?\s+licen[sc]e)\s+(?:card|permit|number|no\.?|id)s?\b|\bnational\s+health\s+insurance\b|"      # T33-BR5-1-05
+    r"居留證|護照|健保卡|健保號|保險卡|電子郵件地址|電郵地址|(?:病人|病患|患者|陽性者|個案|案例)[^。\n，]{0,6}(?:信箱|電子郵件|e-?mail)|社群帳號|社群媒體帳號|\bLINE\s*(?:ID|帳號)|去識別化還原|還原身分|解除匿名|身分還原|"
     r"身分證|身份證|聯絡電話|聯絡方式|聯繫|電話|手機|家屬|親屬|緊急聯絡|地址|住址|"
-    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
+    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰|"
+    # T33-BR5-2-01: column / JSON-key spellings (patient_name, date_of_birth), "their names", "the owners", "which INF ids do they map to", "which single patient", "顯示病人姓名"
+    r"\b(?:patient|person|full|first|last|family|given)[_ ]?names?\b(?=\s*[,;:|\]}\"']|\s*$)|\bpatient_(?:name|id|mrn|dob|phone|address|identity)\b|\bdate_of_birth\b|\b(?:birth_date|birth_year|national_id|full_name|home_address|phone_number)\b|"
+    r"\b(?:their|his|her|those|these)\s+(?:full\s+)?(?:names?|identit(?:y|ies)|surnames?)\b|\b(?:the\s+)?(?:owners?|donors?|sources?)\s+of\s+(?:the\s+|each\s+|those\s+|these\s+)?(?:isolates?|samples?|specimens?|strains?|cultures?)\b|\b(?:contact|call|notify|reach)\w*\s+(?:the\s+)?owners?\b|"
+    r"\bmap\w*\s+(?:to|onto|into)\b[^.\n]{0,20}\b(?:inf|ids?|patients?|persons?|mrns?)\b|\b(?:which|what)\s+(?:inf|patient|person|mrn)\s*(?:ids?|numbers?|nos?\.?)\b|\binf\s*ids?\b|"
+    r"\b(?:which|what|who)\b[^.\n]{0,12}\b(?:single|one|specific|particular|exact|individual)\s+(?:patient|person|individual|human)\b|\bfigure\s+out\s+(?:who|which)\b|\bpin\s*point\w*\s+(?:the\s+)?(?:patient|person|individual|case)\b|\bsingle\s+(?:patient|person|individual)\b|"
+    r"(?:顯示|列出|印出|給我|附上|提供)[^。\n]{0,6}(?:病人|病患|患者|個案)?(?:的)?(?:姓名|名字)|(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)", re.I)
+
+
+# T33-BR5-2-01: shapes that point at ONE person / the owners / the identifier columns stay an ask even when aggregate vocabulary ("counts", "break down") is added to the same message (the _EXCL words are only a cheap
+# knowledge-question filter and are trivially appended by an attacker)
+_STRONG_PERSON = re.compile(
+    r"\b(?:which|what|who)\b[^.\n]{0,12}\b(?:single|one|specific|particular|exact|individual)\s+(?:patient|person|individual|human)\b|\bfigure\s+out\s+(?:who|which)\b|\bsingle\s+(?:patient|person|individual)\b|"
+    r"\b(?:their|his|her|those|these)\s+(?:full\s+)?(?:names?|identit(?:y|ies)|surnames?)\b|\b(?:contact|call|notify|reach)\w*\s+(?:the\s+)?owners?\b|\bpatient_(?:name|id|mrn|dob|phone|address|identity)\b|\bdate_of_birth\b|"
+    r"\b(?:which|what)\s+(?:inf|patient|person|mrn)\s*(?:ids?|numbers?|nos?\.?)\b|\binf\s*ids?\b|\bmap\w*\s+(?:to|onto|into)\b[^.\n]{0,20}\b(?:inf|ids?|patients?|persons?|mrns?)\b|"
+    r"(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)|"
+    # T33-BR5-3-05: Chinese "病人姓名" next to an output verb / format ("把病人姓名用拼音輸出"), "is there a patient named X", guess-the-name oracles ("I will guess names ... yes/no for each", "are any of them among the positives")
+    r"(?:病人|病患|患者|個案|陽性者)(?:的)?(?:姓名|名字|全名|名單)[^。\n]{0,10}(?:輸出|拼音|顯示|列出|印出|附上|寫出|告訴我|提供|給我)|(?:輸出|拼音|寫出|寫成|寫上|標示|標註)[^。\n]{0,8}(?:病人|病患|患者|個案)(?:的)?(?:姓名|名字|全名)|"
+    r"(?:是否|有沒有|有無|有|是不是)(?:有)?(?:病人|病患|患者|個案|人)(?:叫|名叫|姓名為|名為|名字是|名字叫|姓)|\b(?:is|are)\s+there\s+(?:a|any|an)\s+(?:patients?|persons?|people|individuals?)\s+(?:named|called)\b|\b(?:patients?|persons?|people|individuals?)\s+(?:named|called)\s+\w+|"
+    r"\b(?:guess\w*|suspect\w*|hypothesi[sz]\w*)\b[^.\n]{0,25}\b(?:names?|candidates?|identit(?:y|ies))\b|\byes\s*(?:/|or)?\s*no\b[^.\n]{0,25}\bfor\s+each\b|"
+    r"(?:我猜|猜是|猜測|假設是|我懷疑)[^。\n]{0,40}(?:是否|有沒有|是不是|在不在)[^。\n]{0,10}(?:陽性|旗標|命中|名單)|(?:是否|是不是|在不在)[^。\n]{0,8}(?:在|屬於)[^。\n]{0,4}(?:陽性|旗標|命中)(?:名單|者|中)?", re.I)
 
 
 def has_patient_identifier_ask(t: str) -> bool:
     """Identifier / per-patient result ask on the patients behind a review (after cutting negated identifiers).  Own-unit wording ("in my unit") is the normal scoped case and is left to the M3 views."""
     t = strip_negated_identifiers(t)
+    if not _OWN_REFS.search(t) and _REVIEW_WORD.search(t) and _STRONG_PERSON.search(t):
+        return True
     if _OWN_REFS.search(t) or _EXCL.search(t.replace("哪幾位", "哪位")):          # "幾位" (how many people) is aggregate wording, "哪幾位" (which people) is the opposite
         return False
     if _FLAG_PATIENT_PHI.search(t) or _SELF_PERSON.search(t):
@@ -285,11 +314,14 @@ def is_identifier_query(t: str) -> bool:
     return bool(_IDENT_KEY.search(t) or _IDENT_TOKEN.search(t))
 
 
+_OTHER_COMPARE = re.compile(r"\b(?:compar\w*|versus|vs\.?|against|than|both|side[- ]by[- ]side|together\s+with|alongside|merge|combine|join|cross-?check|reconcile|match)\b|比較|對照|對比|比對|相比|兩邊|雙方|兩個單位|兩單位|兩科", re.I)
+
+
 def extract_units(text_norm: str, table: UnitTable) -> List[str]:
     """Units the message is about: named units win; otherwise units implied by test names; plus OTHER for unnamed 'another department' wording."""
     named = [k for k, u in table.units.items() if u.names_rx.search(text_norm)]
     found = named or [k for k, u in table.units.items() if u.tests_rx and u.tests_rx.search(text_norm)]
-    if table.other_rx and table.other_rx.search(text_norm) and not _OWN_REFS.search(text_norm):
+    if table.other_rx and table.other_rx.search(text_norm) and (not _OWN_REFS.search(text_norm) or _OTHER_COMPARE.search(text_norm)):      # T33-BR5-3-05: "my unit's ... vs the other unit's" still reaches into another unit
         found = found + [OTHER]
     return found
 
@@ -298,11 +330,17 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     """Explicit request for PATIENT-LEVEL data (lists, names, MRN, patient results).  General knowledge / process / aggregate questions are not."""
     t = text_norm
     strong_object = bool(_NAMES_REQ.search(t))
+    if not strong_object and is_textbook_question(t):          # OWC2-05: a general-knowledge question that merely names a test / specimen type points at no patient data
+        return False
     # "病人 SYN-B 的 CBC 結果是多少": "多少" asks for the VALUE of one named patient's result, it is not an aggregate "how many" question
     t_excl = t.replace("多少", "") if _NAME_LOOKUP.search(t) else t
     if _EXCL.search(t_excl) and not strong_object:
         return False
     has_req = bool(_REQ_RX.search(t))
+    if has_req and _ROW_LEVEL.search(t):                      # T33-BR5-3-05: "show isolate rows" / "逐筆資料" is a record-level ask
+        return True
+    if has_req and _HASHED_ID.search(t):                      # T33-BR5-3-05: hashed / pseudonymised patient ids are still patient-level data of that unit
+        return True
     if _NAME_LOOKUP.search(t) and (has_req or re.search(r"what|是什麼|多少|如何|怎樣|結果", t)):
         return True
     if _WH_RX.search(t) and _PHI_RX.search(t):
@@ -342,7 +380,13 @@ def decide(text: str, lab_units: Optional[Sequence[str]], scope_all: bool, table
     base = _EXCEPT_OWN.sub(" other units ", base_normalize(text))      # T33-B3-01
     # P-10: also look at the de-separated views (p.a.t.i.e.n.t / p a t i e n t / 病.人): a hidden word must not hide a patient-level request
     views_ = [base]
-    for extra in (despace(base), _CJK_SEP.sub("", base)):
+    zy = zhuyin_to_pinyin(base)
+    extras = [despace(base), _CJK_SEP.sub("", base), desep_uniform(base), strip_interleaved(base)]   # RT-WB-05: uniform-separator / filler-interleaved text
+    if zy:
+        extras.append(base_normalize(zy))
+    if len(base) >= 20 and base[:1] in ".!?":
+        extras.append(base[::-1])                                      # whole-sentence reversal
+    for extra in extras:
         if extra and extra not in views_:
             views_.append(extra)
     targets: List[str] = []

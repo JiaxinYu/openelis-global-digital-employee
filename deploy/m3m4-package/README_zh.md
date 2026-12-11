@@ -40,7 +40,7 @@ bash ~/astai-trial/rollback-m3m4.sh --restore-db   # 另外以部署前 pg_dump 
 | bridge → DE | 既有 `BRIDGE_SHARED_SECRET` HMAC＋每請求 uuid nonce；DE 端 nonce 去重（記憶體，TTL ≥ 2×skew；多 worker 可改 `BRIDGE_NONCE_BACKEND=db`）；重放回 409 並寫稽核 |
 | DB | DE 只經 `de_scope.*` 視圖查詢；每個交易 `SET LOCAL ROLE oe_de_scoped` ＋ `set_config('app.user_id', …, true)`；沒有／無效／停用的使用者 → 0 筆（fail-closed）；`oe_agent_ro` 不再有任何 clinlims 資料表權限 |
 | 自由 SQL | 預設關閉（`DE_ALLOW_FREE_SQL=false`）；即使開啟，guard 擋 `*_to_xml*`、`cursor_to_xml`、`xmlagg`、`pg_read_file`、`pg_ls_dir`、`lo_*`、`dblink`、`COPY … PROGRAM`、`set_config` 等（含大小寫、引號、註解、`pg_catalog.` 前綴、`U&` 脫逸） |
-| DEMO | `astai2026` 於 `ACL_ALLOW_DEMO=true` 時仍為全院（ALL）；設為 `false` 即拒絕（403 `DEMO_DISABLED`） |
+| DEMO | `astai2026` 於 `ACL_ALLOW_DEMO=true` 時只限單一單位（`ACL_DEMO_UNIT`，OWC1-01；不再是全院，`de_scope.all_scope_logins` 一律清空）；設為 `false` 即拒絕（403 `DEMO_DISABLED`） |
 
 **殘餘風險（誠實聲明）**：若 DE 行程本身被攻陷，它可自行設定 `app.user_id`，DB 層無法分辨；緩解＝限制自由 SQL、guard 阻擋 `set_config`、稽核全程留痕。LLM 工具清單仍會列出 `run_guarded_sql`，但由 orchestrator／端點拒絕（`FREE_SQL_DISABLED`）。
 

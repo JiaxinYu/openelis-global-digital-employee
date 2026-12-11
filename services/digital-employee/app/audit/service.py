@@ -90,7 +90,25 @@ def query_audit_logs(
     stmt = stmt.order_by(desc(AuditLog.timestamp)).offset(safe_offset).limit(safe_limit)
 
     rows = db.execute(stmt).scalars().all()
-    return [serialize_audit_log(r) for r in rows]
+    out = [serialize_audit_log(r) for r in rows]
+    if not user_ctx.can_view_all_audit_logs():
+        for entry in out:                                   # T33-BR5-2-09: the SELF view hides internal audit fields (key id / keyed reference hash)
+            entry["input_summary"] = mask_internal_audit_fields(entry.get("input_summary"))
+    return out
+
+
+# internal audit-correlation fields: only the Global Administrator view shows them (T33-BR5-2-09)
+INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16"})
+MASKED = "[hidden]"
+
+
+def mask_internal_audit_fields(obj: Any) -> Any:
+    """Copy of *obj* (nested dict / list) with every INTERNAL_AUDIT_FIELDS value replaced by a fixed marker (None stays None so the shape is unchanged)."""
+    if isinstance(obj, dict):
+        return {k: (MASKED if k in INTERNAL_AUDIT_FIELDS and v is not None else mask_internal_audit_fields(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [mask_internal_audit_fields(v) for v in obj]
+    return obj
 
 
 def serialize_audit_log(row: AuditLog) -> Dict[str, Any]:
