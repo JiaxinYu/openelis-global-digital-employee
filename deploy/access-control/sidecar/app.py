@@ -429,6 +429,9 @@ def decide_login(method, raw_uri, login):
     path = normalize(raw_uri.partition("?")[0])
     if path is None or not path.startswith(API) or path[len(API):] != LOGIN_PATH:
         return None
+    locked, left = login_audit.lock_state(login)             # OWC1-03: account lockout (any IP; known and unknown names alike); refused before OE sees the password
+    if locked:
+        return Decision(False, 403, "login_locked", ident=dict(login=login), roles=set(), ctx=dict(retry_after=left))
     gst = guard_client.check(login.lower())
     if gst and gst.get("suspended"):
         return Decision(False, 403, "guard_suspended", ident=dict(login=login), roles=set(),
@@ -746,6 +749,9 @@ class H(BaseHTTPRequestHandler):
         # [login-audit:begin deny-body]
         extra.update(login_audit.superseded_fields(d))
         # [login-audit:end deny-body]
+        if d.reason == "login_locked":
+            extra.update(login_audit.lock_fields(d))
+            hdrs_out.append(("Retry-After", str(d.ctx.get("retry_after") or 60)))
         body = json.dumps({"error": "forbidden" if d.status == 403 else "unauthorized", "reason": d.reason, "message": "Access denied by the access gateway.", **extra}).encode()
         return self._send(d.status, body, hdrs_out)
 
@@ -754,6 +760,13 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/_acl/health"):
             try: q("SELECT 1"); return self._send(200, b'{"ok":true}')
             except Exception: return self._send(503, b'{"ok":false}')
+        if self.path.startswith("/_acl/lockout/"):                     # OWC1-03: machine endpoint (token) for the DE admin API / scripts/unlock_login.sh; never reachable through nginx
+            n = parse_content_length(self.headers)
+            raw = self.rfile.read(n) if n and n <= 4096 else b""
+            try: jb = json.loads(raw) if raw else None
+            except ValueError: jb = None
+            st, doc = login_audit.admin_api(method, self.path.split("?")[0], self.headers.get("X-Guard-Token", ""), jb)
+            return self._send(st, json.dumps(doc).encode())
         auth_mode = self.path.startswith("/_acl/auth")
         raw_uri = self.headers.get("X-Original-URI") if auth_mode else self.path
         method = (self.headers.get("X-Original-Method") or method) if auth_mode else method

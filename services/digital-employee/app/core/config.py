@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     acl_allow_demo: bool = Field(default=False, alias="ACL_ALLOW_DEMO")
     acl_demo_logins: str = Field(default="astai2026", alias="ACL_DEMO_LOGINS")
     acl_demo_unit: str = Field(default="", alias="ACL_DEMO_UNIT")
+    # OWC1-03: base URL of the access-gateway machine endpoint (login lockout list / unlock; same X-Guard-Token as /internal/guard/status).  "" = lockout administration unavailable (503).
+    acl_gateway_url: str = Field(default="", alias="ACL_GATEWAY_URL")
 
     # M4: audit database (separate DB oe_audit, role with EXECUTE on audit.append_events only).  "" = disabled (spool/file only).
     oe_audit_database_url: str = Field(default="", alias="OE_AUDIT_DATABASE_URL")

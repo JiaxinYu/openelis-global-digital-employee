@@ -87,3 +87,10 @@
 M3／M4 的架構、部署與回滾見 [`../m3m4-package/README_zh.md`](../m3m4-package/README_zh.md)。重點：DE 只經 `de_scope` 視圖並以 `SET LOCAL ROLE` 套用使用者範圍；
 bridge 驗證 gateway 簽章身分並防重放；稽核寫入獨立資料庫 `oe_audit`（hash chain、僅新增、6 年保存、含真實 patient_id＝ePHI）。
 sidecar JSONL 仍保留為本機備援（只含假名 hash）。
+
+## 登入失敗鎖定（OWC1-03）
+- 以「輸入的登入名稱」計數（跨 IP 累計；不存在的帳號同樣計數、同樣鎖定，回應一致，不洩漏帳號是否存在）：`ACL_LOCKOUT_THRESHOLD`（預設 10 次）/ `ACL_LOCKOUT_WINDOW_S`（900 秒）→ 鎖定 `ACL_LOCKOUT_SECONDS`（900 秒，固定，鎖定期間的嘗試不延長）。`ACL_LOCKOUT=false` 關閉。
+- 鎖定期間一律 403 `login_locked`（含 `Retry-After`），在詢問 OE 之前就回應，所以正確密碼也不能登入。OE 5xx 不算失敗；成功登入清除計數。
+- 鎖定時寫稽核事件 `LOGIN_LOCKOUT`，並在管理者的 guard 通知清單出現 `account_locked`（不寄 email／簡訊，沒有任何對外發送）。
+- 解鎖：① 另一位管理者：`POST .../digital-employee/admin/guard/lockouts/unlock {"login":...}`（列表 `GET .../admin/guard/lockouts`；DE 需設 `ACL_GATEWAY_URL`）；② 主機本機：`scripts/unlock_login.sh <login>`（在閘道容器內用 guard token 呼叫 `/_acl/lockout/unlock`，token 不外顯）。解鎖寫稽核 `LOGIN_UNLOCK`。
+- 鎖定有時限且不延長，因此無法被拿來永久鎖住管理者；要立刻恢復請用上述解鎖路徑。

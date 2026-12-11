@@ -131,6 +131,7 @@ services:
       - DE_CHAT_RATE_PER_MIN=${DE_CHAT_RATE_PER_MIN:-20}
       - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}                     # product default: the shared DEMO account is refused
       - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}
+      - ACL_GATEWAY_URL=${ACL_GATEWAY_URL:-}                        # OWC1-03: gateway machine endpoint for login lockout list / unlock (e.g. http://access-gateway:8080 when the ACL overlay is stacked)
       - ACL_DEMO_UNIT=${ACL_DEMO_UNIT:-}                            # OWC1-01: when DEMO is allowed it is bound to this ONE lab unit (name or test_section id); empty = no unit scope
       - DE_CHAT_RATE_WINDOW_S=${DE_CHAT_RATE_WINDOW_S:-60}
       - BRIDGE_MAX_SKEW_SECONDS=30

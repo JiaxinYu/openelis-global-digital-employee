@@ -19,6 +19,7 @@ services:
       - BRIDGE_NONCE_BACKEND=${BRIDGE_NONCE_BACKEND:-memory}
       - DE_SCOPED_ROLE=oe_de_scoped
       - DE_ALLOW_FREE_SQL=${DE_ALLOW_FREE_SQL:-false}
+      - ACL_GATEWAY_URL=${ACL_GATEWAY_URL:-http://access-gateway:8080}   # OWC1-03: DE admin API lists / lifts login lockouts through the gateway machine endpoint (guard token)
       - DE_DEMO_FALLBACK=false
       - ACL_ALLOW_DEMO=${ACL_ALLOW_DEMO:-false}
       - ACL_DEMO_LOGINS=${ACL_DEMO_LOGINS:-astai2026}

@@ -86,6 +86,38 @@ async def demo_unlock(admin: AgentUserContext = Depends(require_guard_admin), db
     return store.unlock_demo(db, admin)
 
 
+def _gateway_call(settings: Settings, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """OWC1-03: ask the access gateway (machine endpoint, guard token) about login lockouts.  Failure -> 503, never a silent success."""
+    import httpx
+    base = (settings.acl_gateway_url or "").rstrip("/")
+    tok = settings.guard_status_token
+    if not base or not tok:
+        raise AgentError(code="DATA_UNAVAILABLE", status_code=503, message="Login lockout administration is not configured (ACL_GATEWAY_URL).", localized_message="未設定登入鎖定管理（ACL_GATEWAY_URL）。")
+    try:
+        r = httpx.request(method, base + path, json=body, headers={"X-Guard-Token": tok}, timeout=5.0)
+        doc = r.json()
+    except Exception:                                                  # noqa: BLE001
+        raise AgentError(code="DATA_UNAVAILABLE", status_code=503, message="The access gateway is not reachable.", localized_message="無法連線至存取閘道。")
+    if r.status_code != 200:
+        raise AgentError(code="DATA_UNAVAILABLE", status_code=503, message="The access gateway refused the request.", localized_message="存取閘道拒絕此請求。")
+    return doc
+
+
+@router.get("/admin/guard/lockouts")
+async def lockouts(admin: AgentUserContext = Depends(require_guard_admin), settings: Settings = Depends(get_settings)) -> Dict[str, Any]:
+    return _gateway_call(settings, "GET", "/_acl/lockout/list")
+
+
+@router.post("/admin/guard/lockouts/unlock")
+async def unlock_lockout(body: LoginBody, admin: AgentUserContext = Depends(require_guard_admin), db: Session = Depends(get_db), settings: Settings = Depends(get_settings),
+                         store: GuardStore = Depends(get_store)) -> Dict[str, Any]:
+    """Another administrator lifts a login lockout at once (the locked account itself can not).  Audited in the guard event chain and in the gateway audit."""
+    doc = _gateway_call(settings, "POST", "/_acl/lockout/unlock", {"login": body.login, "by": admin.login_name})
+    store._event(db, "login_unlock", body.login, admin.login_name, {"was_locked": bool(doc.get("was_locked")), "reason": body.reason[:200]}, admin)
+    db.commit()
+    return {"login": body.login, "was_locked": bool(doc.get("was_locked"))}
+
+
 @router.post("/admin/guard/alerts/clear")
 async def clear_alerts(body: ClearBody, admin: AgentUserContext = Depends(require_guard_admin), db: Session = Depends(get_db), store: GuardStore = Depends(get_store)):
     return store.clear_alerts(db, admin, body.ids)

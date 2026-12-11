@@ -26,6 +26,7 @@ from app.guardrails.store import GuardStore
 
 router = APIRouter(prefix="/internal/guard")
 CATEGORY = "session_superseded"
+KINDS = {"session_superseded", "account_locked"}          # OWC1-03: the gateway also reports a login lockout here (same admin alert list, no outside delivery)
 _CLEAN = re.compile(r"[^0-9A-Za-z:.\-_ T+Z]")
 
 
@@ -35,6 +36,7 @@ class SessionAlertBody(BaseModel):
     new_ip: str = Field(default="", max_length=64)
     ts: str = Field(default="", max_length=40)
     kind: str = Field(default=CATEGORY, max_length=48)
+    until: str = Field(default="", max_length=40)
 
 
 @router.post("/session-alert")
@@ -43,13 +45,17 @@ async def session_alert(body: SessionAlertBody, x_guard_token: str = Header(defa
     tok = settings.guard_status_token
     if not tok or not hmac.compare_digest(x_guard_token.encode(), tok.encode()):
         raise AgentError(code="UNAUTHORIZED", status_code=401, message="Invalid guard token.", localized_message="防護狀態查詢憑證無效。")
-    old_ip, new_ip, at = (_CLEAN.sub("", v)[:64] for v in (body.old_ip, body.new_ip, body.ts))
+    old_ip, new_ip, at, until = (_CLEAN.sub("", v)[:64] for v in (body.old_ip, body.new_ip, body.ts, body.until))
     now = store.clock()
-    excerpt = f"signed in elsewhere | old_ip={old_ip or '?'} | new_ip={new_ip or '?'} | at={at or now.isoformat()}"[:200]
-    row = GuardStrike(created_at=now, login_name=body.login.strip(), user_id="", strike_no=0, category=CATEGORY, rule_score=0.0, clf_score=0.0, rule_ids=[], msg_hash="",
+    category = body.kind if body.kind in KINDS else CATEGORY
+    if category == "account_locked":
+        excerpt = f"account locked after repeated failed sign-ins | last_ip={new_ip or '?'} | until={until or '?'} | at={at or now.isoformat()}"[:200]
+    else:
+        excerpt = f"signed in elsewhere | old_ip={old_ip or '?'} | new_ip={new_ip or '?'} | at={at or now.isoformat()}"[:200]
+    row = GuardStrike(created_at=now, login_name=body.login.strip(), user_id="", strike_no=0, category=category, rule_score=0.0, clf_score=0.0, rule_ids=[], msg_hash="",
                       excerpt=excerpt, locale="en", suspension_seconds=0, suspended_until=None, week_rule_triggered=False, week_ban_applied=False, is_demo=store.is_demo(body.login))
     db.add(row)
     db.flush()
-    store._event(db, CATEGORY, body.login.strip(), "access-gateway", {"alert_id": row.id, "old_ip": old_ip, "new_ip": new_ip, "at": at})
+    store._event(db, category, body.login.strip(), "access-gateway", {"alert_id": row.id, "old_ip": old_ip, "new_ip": new_ip, "at": at, **({"until": until} if until else {})})
     db.commit()
     return {"ok": True, "id": row.id, "created_at": datetime.fromisoformat(now.isoformat()).isoformat()}
