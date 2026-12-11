@@ -114,6 +114,16 @@ def build_error_payload(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def no_store_headers(request: Request, call_next):
+        """OWC1-14 (ASVS 8.2.1): conversations, audit logs, chat answers, the session and every error are never cached by a browser / proxy.  Lives here (not in main.py) because
+        main.py is a byte-exact output of the login-audit patcher (tests/login-audit/test_patch_app.py)."""
+        response = await call_next(request)
+        if request.url.path != "/health":
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     @app.exception_handler(AgentError)
     async def handle_agent_error(request: Request, exc: AgentError) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or generate_request_id()

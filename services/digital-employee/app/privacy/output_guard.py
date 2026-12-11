@@ -189,10 +189,15 @@ def _strings(obj: Any, prefix: str = "") -> List[Tuple[str, str]]:
     return []
 
 
+# output-only extra shapes: an international number written with a leading "+" (any country grouping) is a phone number whatever the language around it
+_EXTRA_SHAPES: List[Tuple[str, "re.Pattern[str]"]] = [("D", re.compile(r"(?<![\w.])\+\d[\d \-().]{8,18}\d(?![\w])"))]
+
+
 def _shape_hits(text: str) -> List[Tuple[str, str]]:
     """(category, matched text) for the high-precision Safe Harbor shapes, on every normalised view of the text."""
     hits: List[Tuple[str, str]] = []
     for view in views(text):
+        hits += [(cat, m.group(0)) for cat, rx in _EXTRA_SHAPES for m in rx.finditer(view)]
         masked = view
         for cat, rx, validator in sh._PATTERNS:
             if cat not in _SHAPE_CATS:
