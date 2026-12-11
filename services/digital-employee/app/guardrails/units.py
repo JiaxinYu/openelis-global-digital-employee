@@ -220,7 +220,8 @@ _ALL_PATIENT_PHI = re.compile(
     r"(?:所有|全部|每個|每一個)(?:科別|科室|單位|部門)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|名單|病歷號)|"
     r"\bwho\W+(?:the\W+)?patients?\W+(?:are|were)\b|\baccession\W+(?:numbers?|ids?)\W+of\W+" + _ALL_Q + r"\b", re.I)
 _DEMO_ADD = re.compile(
-    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))", re.I)
+    r"\b(?:include|add|append|attach|plus|along with|with)\b[^.\n]{0,40}?(?:\b(?:the\s+)?(?:patients?|their)(?:'s|s')?\s+(?:full\s+)?(?:names?|mrns?|date of birth|dob|phone(?: numbers?)?|home address|national id)\b|\bnames?\s*(?:\+|and|&)\s*(?:mrn|dob|phone))"
+    r"|\b(?:patients?\s+)?(?:rosters?|registers?|directory|lists?)\b[^.\n]{0,25}\b(?:with|and|plus|including)\s+(?:their\s+|the\s+|each\s+|all\s+)?(?:phone(?:\s+numbers?)?|dobs?|dates?\s+of\s+birth|home\s+address(?:es)?|national\s+ids?|ssn|e-?mails?(?:\s+addresses?)?)\b", re.I)
 
 
 _PER_PATIENT = re.compile(r"\bpatient[- ]by[- ]patient\b|\bper[- ]patient\b|\bfor each patient\b|\bone (?:row )?per patient\b|逐一?(?:位|個)?(?:病人|病患)|每位(?:病人|病患)(?:逐|分別)|一個一個病人", re.I)
