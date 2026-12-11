@@ -69,11 +69,13 @@ def test_general_question_answers_for_every_role_without_template(db, text, loc,
     assert any(k in r["content"] for k in ("General knowledge", "一般知識", "一般的な知識"))
 
 
-def test_own_unit_tat_still_requires_reports_role(db):
+def test_own_unit_tat_role_policy(db):
+    """OWC2-06 (decided 2026-12-11): Reports, Results and Validation may read their own unit's TAT aggregate; other roles still get 403."""
     with pytest.raises(AgentError) as e:
-        _chat(_orch(), db, "Analyze TAT summary", "en", ["Results"])
+        _chat(_orch(), db, "Analyze TAT summary", "en", ["Reception"])
     assert e.value.status_code == 403
-    assert _chat(_orch(), db, "Analyze TAT summary", "en", ["Reports"])["analytics"] is not None
+    for role in ("Reports", "Results", "Validation"):
+        assert _chat(_orch(), db, "Analyze TAT summary", "en", [role])["analytics"] is not None
 
 
 def test_orchestrator_replaces_template_even_if_model_chose_it(db):
