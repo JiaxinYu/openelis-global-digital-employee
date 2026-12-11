@@ -325,7 +325,7 @@
 
 .de-fontsize-check {
   margin-left: auto;
-  color: #64b5ff;
+  color: #78c0ff;
   font-style: normal;
 }
 
@@ -376,7 +376,7 @@
 
 .de-tab-btn {
   flex: 1 1 0;
-  min-width: 0; /* long translated labels / larger text wrap instead of overflowing the 420px panel */
+  min-width: min-content; /* a tab is never narrower than its longest word (no mid-word break / overflow); others shrink */
   text-align: center;
   line-height: 1.2;
   display: inline-flex;
@@ -395,7 +395,7 @@
   cursor: pointer;
   white-space: normal;
   overflow-wrap: break-word;
-  hyphens: auto;
+  hyphens: manual; /* no automatic hyphenation: a word is never split in the middle */
 
   svg {
     flex-shrink: 0;
@@ -412,7 +412,7 @@
   }
 
   &--active {
-    color: #64b5ff;
+    color: #78c0ff;
     font-weight: 600;
     border-bottom-color: #0a84ff;
     background-color: transparent;
