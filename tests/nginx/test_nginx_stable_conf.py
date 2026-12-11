@@ -30,7 +30,7 @@ def block(text, header):
 
 def test_reference_files_are_regenerated_byte_identical():
     assert ns.conf(LEGACY_IN.read_text()) == REF_CONF.read_text()
-    assert ns.sec_inc(ns.cookie(LEGACY_INC.read_text())) == REF_INC.read_text()
+    assert ns.login_limit_inc(ns.sec_inc(ns.cookie(LEGACY_INC.read_text()))) == REF_INC.read_text()
     assert ns.HEADERS == (NS / "ref" / "security_headers.inc").read_text()
 
 
@@ -179,3 +179,16 @@ def test_sast07_transform_adds_headers_idempotently_and_check_flags_missing(tmp_
 def test_sast07_apply_script_stages_the_snippet():
     ap = (NS / "apply_nginx_stable_box.sh").read_text()
     assert 'nginx_stable.py" headers "$STAGE/acl/security_headers.inc"' in ap
+
+
+def test_rt_ext_f1_login_rate_limit():
+    conf, inc = REF_CONF.read_text(), REF_INC.read_text()
+    http = block(conf, "http {")
+    assert re.search(r"^\s*limit_req_zone \$oe_login_limit_key zone=oe_login:\d+m rate=\d+r/m;", http, re.M)
+    assert re.search(r"^\s*limit_req_status 429;", http, re.M)
+    assert 'POST:/api/OpenELIS-Global/ValidateLogin$" $oe_login_ip' in http          # only the login POST is keyed; everything else maps to "" (uncounted)
+    loc = block(inc, "location ~ ^/api/OpenELIS-Global/(rest/")
+    assert re.search(r"^\s*limit_req zone=oe_login burst=\d+ nodelay;", loc, re.M)
+    assert ns.check(str(REF_CONF)) == [] and ns.check(str(REF_INC)) == []
+    # idempotent and the stage tool refuses a conf without the zone
+    assert ns.conf(conf) == conf and ns.login_limit_inc(inc) == inc

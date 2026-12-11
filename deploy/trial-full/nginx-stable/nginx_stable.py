@@ -29,6 +29,25 @@ IF = """        # %s
         if ($oe_bad_host) { return 400; }
         # %s
 """ % (BEGIN, END)
+LBEGIN, LEND = "[nginx-stable:login-limit begin]", "[nginx-stable:login-limit end]"
+LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin (unauthenticated password guessing had no throttle at any layer).  Key = CF-Connecting-IP when a
+    # proxy supplies it, else the socket peer.  12 req/min + burst 8 per client; over the limit -> 429.  Other requests map to an empty key (not counted).
+    map $http_cf_connecting_ip $oe_login_ip {
+        default $http_cf_connecting_ip;
+        ""      $binary_remote_addr;
+    }
+    map "$request_method:$uri" $oe_login_limit_key {
+        default "";
+        "~^POST:/api/OpenELIS-Global/ValidateLogin$" $oe_login_ip;
+    }
+    limit_req_zone $oe_login_limit_key zone=oe_login:10m rate=12r/m;
+    limit_req_status 429;
+    # %s
+""" % (LBEGIN, LEND)
+LOGIN_LIMIT = """    # %s RT-EXT-F1
+    limit_req zone=oe_login burst=8 nodelay;
+    # %s
+""" % (LBEGIN, LEND)
 TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults accepted TLS 1.0/1.1 (HIPAA 164.312(e)(1), G2-080)
 """
 
@@ -94,6 +113,21 @@ def sec_inc(text):
     return "\n".join(out)
 
 
+def login_limit_inc(text):
+    """server.inc: rate-limit directive inside the guard-proxy location that carries ValidateLogin (idempotent)."""
+    if LBEGIN in text:
+        return text
+    out, done = [], False
+    for line in text.split("\n"):
+        out.append(line)
+        if not done and re.match(r"^location\b.*\bValidateLogin\b.*\{[ \t]*$", line):
+            out += LOGIN_LIMIT.rstrip("\n").split("\n")
+            done = True
+    if not done:
+        raise SystemExit("STOP: ValidateLogin guard location not found")
+    return "\n".join(out)
+
+
 def sec_conf(text):
     if HBEGIN in text:
         return text
@@ -115,7 +149,7 @@ def conf(text):
         m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
         if not m:
             raise SystemExit("STOP: 'http {' not found")
-        text = text[:m.end()] + MAP + text[m.end():]
+        text = text[:m.end()] + MAP + (LOGIN_ZONE if LBEGIN not in text else "") + text[m.end():]
         n = [0]
 
         def ins(m):
@@ -129,6 +163,9 @@ def conf(text):
         if not m:
             raise SystemExit("STOP: ssl_certificate_key not found")
         text = text[:m.end()] + TLS + text[m.end():]
+    if LBEGIN not in text:
+        m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
+        text = text[:m.end()] + LOGIN_ZONE + text[m.end():]
     return sec_conf(text)
 
 
@@ -142,6 +179,10 @@ def check(path):
         bad.append("no Host validation block")
     if path.endswith(".conf") and (HBEGIN not in t or "server_tokens off" not in t):
         bad.append("no security-header include / server_tokens off")
+    if path.endswith(".conf") and "zone=oe_login" not in t:
+        bad.append("no ValidateLogin rate-limit zone")
+    if path.endswith("server.inc") and "limit_req zone=oe_login" not in t:
+        bad.append("no ValidateLogin limit_req")
     if path.endswith("server.inc") and sum(l.count(HDR_INC) for l in live) < sum(1 for l in live if re.match(r"\s*add_header\b", l)):
         bad.append("add_header location without security header include")
     return bad
@@ -160,7 +201,7 @@ def main(a):
         return 0
     if len(a) == 3 and a[0] in ("conf", "inc"):
         src = open(a[1], encoding="utf-8").read()
-        open(a[2], "w", encoding="utf-8").write(conf(src) if a[0] == "conf" else sec_inc(cookie(src)))
+        open(a[2], "w", encoding="utf-8").write(conf(src) if a[0] == "conf" else login_limit_inc(sec_inc(cookie(src))))
         return 0
     print(__doc__)
     return 2
