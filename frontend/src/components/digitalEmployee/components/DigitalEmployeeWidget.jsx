@@ -127,12 +127,12 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     t,
     isOpen,
     setIsOpen,
-    toggleOpen,
     isWide,
     toggleWide,
     activeTab,
     setActiveTab,
     isOffline,
+    connectionState,
     health,
     agentContext,
     retryConnection,
@@ -188,6 +188,38 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [fontMenuOpen]);
+
+  // Open / close focus management. The launcher is only rendered while the panel is closed and
+  // the panel only while it is open, so focus is handed over explicitly in both directions.
+  const panelRef = useRef(null);
+  const launcherRef = useRef(null);
+  const prevOpenRef = useRef(isOpen);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (isOpen && !wasOpen) {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const input = panel.querySelector('[data-testid="de-chat-input"]');
+      const target = input && !input.disabled ? input : panel;
+      target.focus({ preventScroll: true });
+    } else if (!isOpen && wasOpen && launcherRef.current) {
+      launcherRef.current.focus({ preventScroll: true });
+    }
+  }, [isOpen]);
+
+  // Esc closes the panel when the keyboard focus is inside it. Not while an IME composition is
+  // being cancelled, not when a nested control (Aa menu, Carbon dropdown / modal) already used the key.
+  const onPanelKeyDown = (e) => {
+    if (e.key !== "Escape") return;
+    const composing =
+      (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229;
+    if (e.defaultPrevented || composing) return;
+    if (fontMenuOpen) return; // the Aa menu closes itself first
+    if (e.target && e.target.closest && e.target.closest(".cds--modal")) return;
+    e.stopPropagation();
+    setIsOpen(false);
+  };
 
   // Chat composer state
   const [chatInput, setChatInput] = useState("");
@@ -516,6 +548,23 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         ? "de-launcher-fab--warning"
         : "";
 
+  // Accessible name: action + connection (never colour alone) + unread count.
+  const launcherLabel = [
+    t("digitalEmployee.launcher.ariaLabel"),
+    connectionState === "online"
+      ? t("digitalEmployee.launcher.connected")
+      : connectionState === "offline"
+        ? t("digitalEmployee.launcher.offline")
+        : "",
+    unreadCount > 0
+      ? t("digitalEmployee.launcher.unread", {
+          count: unreadCount > 99 ? "99+" : unreadCount,
+        })
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   const standaloneIsSchedule = String(
     standalonePendingAction?.action_type || "",
   ).startsWith("SCHEDULE_");
@@ -535,7 +584,12 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         <section
           className={`de-panel ${isWide ? "de-panel--wide" : ""}`}
           data-testid="de-panel"
+          role="dialog"
+          aria-modal="false"
           aria-label={t("digitalEmployee.title")}
+          tabIndex={-1}
+          ref={panelRef}
+          onKeyDown={onPanelKeyDown}
         >
           {/* Header */}
           <header className="de-panel-header">
@@ -642,7 +696,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                 type="button"
                 className="de-icon-btn"
                 onClick={() => setIsOpen(false)}
-                aria-label={t("digitalEmployee.header.close")}
+                aria-label={t("digitalEmployee.launcher.closeAriaLabel")}
                 title={t("digitalEmployee.header.close")}
                 data-testid="de-close-btn"
               >
@@ -1546,33 +1600,35 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         </section>
       )}
 
-      {/* Floating Launcher FAB (FR-001.1 & FR-001.5) */}
-      <button
-        type="button"
-        className={`de-launcher-fab ${isOpen ? "de-launcher-fab--open" : ""} ${launcherAlertClass}`}
-        onClick={toggleOpen}
-        aria-label={
-          isOpen
-            ? t("digitalEmployee.launcher.closeAriaLabel")
-            : t("digitalEmployee.launcher.ariaLabel")
-        }
-        aria-expanded={isOpen}
-        data-testid="de-launcher-btn"
-      >
-        {isOpen ? (
-          <Close size={22} />
-        ) : (
+      {/* Launcher (FR-001.1 & FR-001.5): avatar thumbnail, only while the panel is closed.
+          The panel is closed with the header X (or Esc); there is no floating close button.
+          Ring = connection to the Digital MT backend (same state as the header dot),
+          badge = unread notifications, outer outline = highest unread severity. */}
+      {!isOpen && (
+        <button
+          type="button"
+          ref={launcherRef}
+          className={`de-launcher-fab de-launcher-fab--${connectionState} ${launcherAlertClass}`}
+          onClick={() => setIsOpen(true)}
+          aria-label={launcherLabel}
+          title={launcherLabel}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          data-connection={connectionState}
+          data-testid="de-launcher-btn"
+        >
           <DigitalEmployeeAvatar testId="de-launcher-avatar" />
-        )}
-        {unreadCount > 0 && (
-          <span className="de-unread-badge" data-testid="de-unread-badge">
-            {unreadCount > 99 ? "99+" : unreadCount}
-          </span>
-        )}
-        {isOffline && (
-          <span className="de-fab-offline-dot" aria-hidden="true" />
-        )}
-      </button>
+          {unreadCount > 0 && (
+            <span
+              className="de-unread-badge"
+              data-testid="de-unread-badge"
+              aria-hidden="true"
+            >
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </button>
+      )}
     </div>
   );
 }

@@ -132,7 +132,9 @@ describe("digital-mt-rename snippet + real widget rendered with OLD strings", ()
     mount();
     const launcher = await screen.findByTestId("de-launcher-btn");
     await waitFor(() =>
-      expect(launcher.getAttribute("aria-label")).toBe("Open Digital MT"),
+      expect(launcher.getAttribute("aria-label")).toMatch(
+        /^Open Digital MT( · |$)/,
+      ),
     );
     fireEvent.click(launcher);
     const panel = screen.getByTestId("de-panel");
@@ -144,7 +146,7 @@ describe("digital-mt-rename snippet + real widget rendered with OLD strings", ()
     );
     await waitFor(() =>
       expect(
-        screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
+        screen.getByTestId("de-close-btn").getAttribute("aria-label"),
       ).toBe("Close Digital MT"),
     );
 
@@ -188,7 +190,7 @@ describe("digital-mt-rename snippet + real widget rendered with OLD strings", ()
     );
     await waitFor(() =>
       expect(
-        screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
+        screen.getByTestId("de-close-btn").getAttribute("aria-label"),
       ).toBe("收合數位醫檢師助理"),
     );
     // 使用者泡泡仍保持原文
@@ -211,7 +213,9 @@ describe("digital-mt-rename snippet + real widget rendered with OLD strings", ()
     mount();
     const launcher = await screen.findByTestId("de-launcher-btn");
     await waitFor(() =>
-      expect(launcher.getAttribute("aria-label")).toBe("開啟數位醫檢師助理"),
+      expect(launcher.getAttribute("aria-label")).toMatch(
+        /^開啟數位醫檢師助理( · |$)/,
+      ),
     );
     fireEvent.click(launcher);
     await waitFor(() =>

@@ -651,9 +651,9 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     fireEvent.click(screen.getByTestId("de-tab-alerts"));
     const markBtns = await screen.findAllByText("標記已讀");
     fireEvent.click(markBtns[0]);
-    await waitFor(() =>
-      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"),
-    );
+    // the badge lives on the launcher, which is hidden while the panel is open: checked after closing
+    expect(screen.queryByTestId("de-unread-badge")).toBeNull();
+    expect(screen.queryByTestId("de-launcher-btn")).toBeNull();
 
     // Switch to Schedules & Settings tabs cleanly
     fireEvent.click(screen.getByTestId("de-tab-schedules"));
@@ -661,24 +661,32 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     fireEvent.click(screen.getByTestId("de-tab-settings"));
     expect(screen.getByTestId("de-settings-tab")).toBeInTheDocument();
 
-    // Collapse back to FAB
+    // Collapse back to the launcher (header X; there is no floating close button)
     fireEvent.click(screen.getByTestId("de-close-btn"));
     expect(screen.queryByTestId("de-panel")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"),
+    );
   });
 
   it("assistant name: en shows Digital MT / zh-TW shows 數位醫檢師 in title, aria-labels and welcome text", async () => {
     const { setAppLocale } = mountWidget();
     const launcher = await screen.findByTestId("de-launcher-btn");
-    expect(launcher.getAttribute("aria-label")).toBe("Open Digital MT");
+    await waitFor(() =>
+      expect(launcher.getAttribute("aria-label")).toBe(
+        "Open Digital MT · connected · 2 unread notifications",
+      ),
+    );
     fireEvent.click(launcher);
     const panel = screen.getByTestId("de-panel");
     expect(panel.getAttribute("aria-label")).toBe("Digital MT");
     expect(panel.querySelector(".de-header-title").textContent).toBe(
       "Digital MT",
     );
-    expect(
-      screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
-    ).toBe("Close Digital MT");
+    expect(screen.queryByTestId("de-launcher-btn")).toBeNull();
+    expect(screen.getByTestId("de-close-btn").getAttribute("aria-label")).toBe(
+      "Close Digital MT",
+    );
     expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
 
     act(() => setAppLocale("zh-TW"));
@@ -686,15 +694,15 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     expect(panel.querySelector(".de-header-title").textContent).toBe(
       "數位醫檢師",
     );
-    expect(
-      screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
-    ).toBe("收合數位醫檢師助理");
+    expect(screen.getByTestId("de-close-btn").getAttribute("aria-label")).toBe(
+      "收合數位醫檢師助理",
+    );
     expect(panel.textContent).toContain("今天需要數位醫檢師協助什麼？");
     expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
     fireEvent.click(screen.getByTestId("de-close-btn"));
     expect(
       screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
-    ).toBe("開啟數位醫檢師助理");
+    ).toBe("開啟數位醫檢師助理 · 已連線 · 2 則未讀通知");
   });
 
   it("TC-UI-008: shows legacy JSP banner when mounted on .do route", async () => {
@@ -1127,20 +1135,25 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     );
 
     // Push SSE notification to test live badge increment
-    fireEvent.click(await screen.findByTestId("de-launcher-btn"));
     await waitFor(() =>
       expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"),
     );
-    sseCallback?.({
-      id: "n-sse",
-      severity: "CRITICAL",
-      title: "Live Alert",
-      message: "Overdue",
-      is_read: false,
+    act(() => {
+      sseCallback?.({
+        id: "n-sse",
+        severity: "CRITICAL",
+        title: "Live Alert",
+        message: "Overdue",
+        is_read: false,
+      });
     });
     await waitFor(() =>
       expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("2"),
     );
+    expect(screen.getByTestId("de-launcher-btn").className).toContain(
+      "de-launcher-fab--critical",
+    );
+    fireEvent.click(screen.getByTestId("de-launcher-btn"));
 
     // Send chat -> Form Fill HITL -> Apply -> Undo
     fireEvent.change(screen.getByTestId("de-chat-input"), {

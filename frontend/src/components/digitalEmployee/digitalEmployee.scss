@@ -16,62 +16,101 @@
   }
 }
 
-/* Floating Launcher FAB */
+/* Launcher: avatar thumbnail shown only while the panel is closed (mockup launcher_v1).
+ * 112px outer diameter = 5px connection ring (the button border) + avatar with a 3px white edge.
+ *   ring green  = backend connected      (--online)
+ *   ring grey + dimmed, desaturated avatar = backend unreachable (--offline)
+ *   ring light neutral = not known yet / not signed in (--unknown)
+ * The unread severity outline (--warning / --critical) sits OUTSIDE the ring behind a white gap,
+ * so the two signals never share the same pixels. */
 .de-launcher-fab {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 112px; /* 2× 放大（原 56px）*/
+  box-sizing: border-box;
+  width: 112px;
   height: 112px;
+  padding: 0;
   vertical-align: top; /* inline-flex 的基線空隙會讓按鈕離底多出幾 px；確保貼齊 root 的 24px */
   border-radius: 50%;
-  border: none;
-  background-color: #0043ce;
+  border: 5px solid #c6c6c6;
+  background-color: #ffffff;
   color: #ffffff;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
   transition:
-    background-color 0.15s ease,
+    border-color 0.2s ease,
     transform 0.15s ease,
-    box-shadow 0.15s ease;
+    box-shadow 0.2s ease;
+  animation: de-launcher-in 0.16s ease-out;
 
   &:hover {
-    background-color: #0353e9;
     transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   }
 
   &:focus-visible {
-    outline: 2px solid #0f62fe;
-    outline-offset: 3px;
+    outline: 3px solid #0f62fe;
+    outline-offset: 4px;
   }
 
-  &--open {
-    background-color: #393939;
+  &--online {
+    border-color: #34c759;
+    box-shadow:
+      0 0 0 4px rgba(52, 199, 89, 0.22),
+      0 0 18px rgba(52, 199, 89, 0.45),
+      0 4px 16px rgba(0, 0, 0, 0.22);
+  }
 
-    &:hover {
-      background-color: #262626;
+  &--offline {
+    border-color: #8e8e93;
+    box-shadow:
+      0 0 0 4px rgba(142, 142, 147, 0.18),
+      0 4px 16px rgba(0, 0, 0, 0.22);
+
+    > .de-avatar {
+      filter: grayscale(0.85) brightness(0.82);
     }
   }
 
+  /* severity of the unread notifications: white gap + coloured outline outside the ring */
   &--warning {
     box-shadow:
-      0 0 0 3px #f1c21b,
+      0 0 0 3px #ffffff,
+      0 0 0 6px #f1c21b,
       0 4px 16px rgba(0, 0, 0, 0.24);
   }
 
   &--critical {
     box-shadow:
-      0 0 0 3px #da1e28,
+      0 0 0 3px #ffffff,
+      0 0 0 6px #da1e28,
       0 4px 16px rgba(218, 30, 40, 0.35);
+  }
+}
+
+@keyframes de-launcher-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .de-launcher-fab {
+    animation: none;
+    transition: none;
   }
 }
 
 .de-unread-badge {
   position: absolute;
-  top: -8px;
-  right: -8px;
+  top: -12px; /* relative to the padding box, i.e. inside the 5px ring */
+  right: -12px;
   min-width: 28px;
   height: 28px;
   padding: 0 8px;
@@ -83,28 +122,18 @@
   line-height: 24px; /* 28px 高 − 2×2px 邊框 */
   text-align: center;
   border: 2px solid #ffffff;
-}
-
-.de-fab-offline-dot {
-  position: absolute;
-  bottom: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background-color: #ff832b;
-  border: 2px solid #ffffff;
+  box-sizing: border-box;
 }
 
 /* Main Drawer Panel */
 .de-panel {
   position: fixed;
   right: 24px;
-  bottom: 148px; /* 24px + 112px launcher + 12px 間距 */
+  bottom: 24px; /* the launcher is hidden while the panel is open, so no room is reserved for it */
   width: 420px;
   max-width: calc(100vw - 32px);
-  height: 640px;
-  max-height: calc(100vh - 168px); /* bottom 148px + 頂端留白 20px */
+  height: 764px; /* 640px + the 124px the launcher used to take: the top edge stays where it was */
+  max-height: calc(100vh - 44px); /* bottom 24px + 頂端留白 20px */
   display: flex;
   flex-direction: column;
   /* Glass B: the frame is transparent so the header/tabs can blur the page behind them;
@@ -168,21 +197,21 @@
   -webkit-user-drag: none;
 }
 
-/* 面板開啟時 launcher 顯示關閉 X：隨按鈕放大一倍（原 22px） */
-.de-launcher-fab > svg {
-  width: 44px;
-  height: 44px;
-}
-
-/* 啟動按鈕：頭像絕對定位填滿整個 112px 圓形按鈕（不受按鈕 padding 影響），外圈留白色細邊；
+/* 啟動按鈕：頭像絕對定位填滿連線環以內的圓（不受按鈕 padding 影響），與環之間留 3px 白邊；
    不對按鈕設 overflow:hidden，未讀徽章才能凸出按鈕外緣 */
 .de-launcher-fab > .de-avatar {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  border: 2px solid #ffffff;
+  border: 3px solid #ffffff;
   box-sizing: border-box;
+  background-color: #ffffff;
+  transition: filter 0.2s ease;
+}
+
+.de-panel:focus {
+  outline: none; /* focused programmatically on open; its controls keep their own focus rings */
 }
 
 .de-header-titles {

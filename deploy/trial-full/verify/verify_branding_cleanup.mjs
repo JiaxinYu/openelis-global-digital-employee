@@ -328,18 +328,17 @@ if (badge.probe) await page.evaluate(() => document.querySelectorAll(".de-unread
 await page.locator(btnSel).click();
 await page.locator('[data-testid="de-panel"]').waitFor({ state: "visible" });
 await page.waitForTimeout(1500);
+// 展開時 launcher 不再渲染（關閉只靠 header 的 X），面板貼齊右下 24px
 const L2 = await rectOf(btnSel); const P = await rectOf('[data-testid="de-panel"]');
-const overlap = !(P.r <= L2.x || P.x >= L2.r || P.b <= L2.y || P.y >= L2.b);
-rec("PANEL_NO_OVERLAP", !overlap && P.b <= L2.y + 0.5, `面板 y=${P.y.toFixed(0)}–${P.b.toFixed(0)}、launcher y=${L2.y.toFixed(0)}–${L2.b.toFixed(0)}；間距 ${(L2.y - P.b).toFixed(0)}px（期望 ≥ 0，預設 12）`);
+rec("PANEL_NO_OVERLAP", L2 === null && near(VH - P.b, 24, 1.5) && near(VW - P.r, 24, 1.5), `展開時 launcher ${L2 === null ? "不存在" : "仍存在"}；面板距右 ${(VW - P.r).toFixed(0)}px、距下 ${(VH - P.b).toFixed(0)}px（期望 24/24）`);
 rec("PANEL_IN_VIEWPORT", P.y >= 0 && P.x >= 0 && P.r <= VW && P.b <= VH, `面板 (${P.x.toFixed(0)},${P.y.toFixed(0)})–(${P.r.toFixed(0)},${P.b.toFixed(0)}) 在 ${VW}×${VH} 視窗內`);
-rec("LAUNCHER_OPEN_SIZE", near(L2.w, 112) && near(L2.h, 112), `開啟面板後 launcher 仍 ${L2.w}×${L2.h}px`);
-const closeIcon = await page.evaluate((s) => { const b = document.querySelector(s); const v = b.querySelector("svg"); if (!v) return null; const r = v.getBoundingClientRect(); const br = b.getBoundingClientRect(); return { w: r.width, h: r.height, cx: r.x + r.width / 2 - (br.x + br.width / 2), cy: r.y + r.height / 2 - (br.y + br.height / 2), open: b.classList.contains("de-launcher-fab--open") }; }, btnSel);
-rec("LAUNCHER_CLOSE_X", !!closeIcon && closeIcon.open && closeIcon.w >= 40 && Math.abs(closeIcon.cx) <= 1.5 && Math.abs(closeIcon.cy) <= 1.5, `開啟時顯示關閉 X：${closeIcon ? `${closeIcon.w}×${closeIcon.h}px，置中偏移 (${closeIcon.cx.toFixed(1)},${closeIcon.cy.toFixed(1)})` : "找不到 svg"}`);
+const closeBtn = await page.evaluate(() => { const b = document.querySelector('[data-testid="de-close-btn"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { w: r.width, h: r.height, label: b.getAttribute("aria-label") || "", floating: document.querySelectorAll(".de-launcher-fab, .de-launcher-fab--open").length }; });
+rec("LAUNCHER_CLOSE_X", !!closeBtn && closeBtn.floating === 0 && closeBtn.w >= 24 && closeBtn.h >= 24 && closeBtn.label.length > 0, `展開時無浮動關閉鈕（${closeBtn ? closeBtn.floating : "?"} 個），header X ${closeBtn ? `${closeBtn.w}×${closeBtn.h}px aria-label="${closeBtn.label}"` : "找不到"}`);
 await page.screenshot({ path: `${SHOT}/${PREFIX}06_panel_open_bottom_right.png`, clip: { x: VW - 520, y: VH - 800, width: 520, height: 800 } });
 // 較矮的視窗：面板 max-height 要跟著縮，不會被推出畫面上緣
 await page.setViewportSize({ width: VW, height: 600 }); await page.waitForTimeout(500);
-const P2 = await rectOf('[data-testid="de-panel"]'); const L3 = await rectOf(btnSel);
-rec("PANEL_SHORT_VIEWPORT", P2.y >= 0 && P2.b <= L3.y + 0.5, `視窗高 600：面板 y=${P2.y.toFixed(0)}–${P2.b.toFixed(0)}，launcher 頂 ${L3.y.toFixed(0)}（不重疊且不超出上緣）`);
+const P2 = await rectOf('[data-testid="de-panel"]');
+rec("PANEL_SHORT_VIEWPORT", P2.y >= 0 && P2.b <= 600 - 24 + 0.5, `視窗高 600：面板 y=${P2.y.toFixed(0)}–${P2.b.toFixed(0)}（不超出上緣、距下 24px）`);
 await page.screenshot({ path: `${SHOT}/${PREFIX}07_panel_open_short_viewport.png` });
 
 await browser.close();

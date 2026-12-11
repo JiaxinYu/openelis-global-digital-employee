@@ -78,8 +78,9 @@ async function run(name, css, inject) {
 // C) 新 scss（之後重新 build 的樣子）
 { const { page } = await run("newscss", newCss, false);
   const m = await page.evaluate(() => { const b = document.querySelector('[data-testid="de-launcher-btn"]'); document.querySelector('[data-testid="de-panel"]').style.display = "flex"; const p = document.querySelector('[data-testid="de-panel"]').getBoundingClientRect(); const r = b.getBoundingClientRect(); const g = b.querySelector(".de-unread-badge").getBoundingClientRect(); return { w: r.width, gap: r.top - p.bottom, bw: g.width, br: g.right - r.right, bt: g.top - r.top }; });
-  rec("NEW_SCSS_LAUNCHER", m.w === 112 && m.gap === 12 && m.bw >= 28 && m.br === 8 && m.bt === -8, `新 scss 單獨：${JSON.stringify(m)}`);
+  // the real widget never renders launcher and panel together any more (panel sits 24px from the bottom); only size and badge offsets are measured here
+  rec("NEW_SCSS_LAUNCHER", m.w === 112 && m.bw >= 28 && m.br === 7 && m.bt === -7, `新 scss 單獨：${JSON.stringify(m)}`);
   await page.setViewportSize({ width: 1440, height: 600 }); const p2 = await page.evaluate(() => { const p = document.querySelector('[data-testid="de-panel"]').getBoundingClientRect(); return { top: p.top, bottom: p.bottom }; });
-  rec("NEW_SCSS_SHORT_VIEWPORT", p2.top >= 0 && p2.bottom <= 600 - 148 + 0.5, `視窗高 600：面板 ${p2.top}–${p2.bottom}`); }
+  rec("NEW_SCSS_SHORT_VIEWPORT", p2.top >= 0 && p2.bottom <= 600 - 24 + 0.5, `視窗高 600：面板 ${p2.top}–${p2.bottom}`); }
 await browser.close();
 console.log(results.every(Boolean) ? `全部通過（${results.length}）` : "有失敗項目"); process.exit(results.every(Boolean) ? 0 : 1);

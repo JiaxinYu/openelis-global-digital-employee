@@ -28,6 +28,9 @@ import {
   setStoredFontSize,
 } from "../i18n/messages";
 
+// How often the connection to the Digital MT backend is re-checked (GET /health).
+export const CONNECTION_PROBE_MS = 30000;
+
 const DigitalEmployeeContext = createContext(null);
 
 export function DigitalEmployeeProvider({ children }) {
@@ -73,6 +76,9 @@ export function DigitalEmployeeProvider({ children }) {
   const [activeTab, setActiveTab] = useState("chat");
 
   const [isOffline, setIsOffline] = useState(false);
+  // false until the first API call of this session has either succeeded or failed as "unreachable":
+  // before that the launcher shows a neutral ring instead of claiming "connected".
+  const [connectionKnown, setConnectionKnown] = useState(false);
   // AI guardrails: ISO time until which this account is suspended for prompt abuse ("" = not locked)
   const [guardLockedUntil, setGuardLockedUntil] = useState("");
   const [health, setHealth] = useState(null);
@@ -138,9 +144,15 @@ export function DigitalEmployeeProvider({ children }) {
     return () => clearTimeout(timer);
   }, [currentRoute, refreshPageContext]);
 
+  const markOnline = useCallback(() => {
+    setIsOffline(false);
+    setConnectionKnown(true);
+  }, []);
+
   const handleApiError = useCallback((err) => {
     if (err && err.isOffline) {
       setIsOffline(true);
+      setConnectionKnown(true);
     }
     if (err && err.code === "GUARD_SUSPENDED" && err.suspendedUntil) {
       setGuardLockedUntil(err.suspendedUntil);
@@ -226,7 +238,7 @@ export function DigitalEmployeeProvider({ children }) {
         );
         setUnreadCount(Number(data?.unread_count || 0));
         setHighestUnreadSeverity(data?.highest_unread_severity || "INFO");
-        setIsOffline(false);
+        markOnline();
         return data;
       } catch (err) {
         handleApiError(err);
@@ -242,7 +254,7 @@ export function DigitalEmployeeProvider({ children }) {
       const data = await digitalEmployeeClient.listSchedules(localeRef.current);
       const list = Array.isArray(data?.schedules) ? data.schedules : [];
       setSchedules(list);
-      setIsOffline(false);
+      markOnline();
       return list;
     } catch (err) {
       handleApiError(err);
@@ -256,7 +268,7 @@ export function DigitalEmployeeProvider({ children }) {
       const data = await digitalEmployeeClient.listWebhooks(localeRef.current);
       const list = Array.isArray(data?.webhooks) ? data.webhooks : [];
       setWebhooks(list);
-      setIsOffline(false);
+      markOnline();
       return list;
     } catch (err) {
       if (err?.code === "RBAC_FORBIDDEN") {
@@ -279,7 +291,7 @@ export function DigitalEmployeeProvider({ children }) {
         const list = Array.isArray(data?.audit_logs) ? data.audit_logs : [];
         setAuditLogs(list);
         setAuditScope(data?.scope || "SELF");
-        setIsOffline(false);
+        markOnline();
         return list;
       } catch (err) {
         handleApiError(err);
@@ -298,7 +310,7 @@ export function DigitalEmployeeProvider({ children }) {
       ]);
       setHealth(healthData);
       setAgentContext(ctxData);
-      setIsOffline(false);
+      markOnline();
       return true;
     } catch (err) {
       handleApiError(err);
@@ -352,7 +364,11 @@ export function DigitalEmployeeProvider({ children }) {
         );
         setUnreadCount(Number(data.unread_count || 0));
         setHighestUnreadSeverity(data.highest_unread_severity || "INFO");
-        setIsOffline(false);
+        markOnline();
+      },
+      // a failed poll (502/503/504 or network error) flips the status to offline right away
+      onPollError: (err) => {
+        if (active) handleApiError(err);
       },
     });
 
@@ -360,7 +376,73 @@ export function DigitalEmployeeProvider({ children }) {
       active = false;
       unsubscribe();
     };
-  }, [isAuthenticated, checkHealthAndContext, refreshNotifications]);
+  }, [
+    isAuthenticated,
+    checkHealthAndContext,
+    refreshNotifications,
+    handleApiError,
+    markOnline,
+  ]);
+
+  // Connection heartbeat. isOffline used to change only as a side effect of other API calls, so a
+  // collapsed, idle widget (SSE connected = no polling at all) could show a stale status for a long
+  // time. A cheap GET /health every CONNECTION_PROBE_MS keeps the header dot and the launcher ring
+  // honest; it is skipped while the tab is hidden and re-run as soon as the tab is visible again or
+  // the browser reports a network change.
+  const isOfflineRef = useRef(isOffline);
+  useEffect(() => {
+    isOfflineRef.current = isOffline;
+  }, [isOffline]);
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    let active = true;
+    let inFlight = false;
+    const probe = async () => {
+      if (!active || inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlight = true;
+      try {
+        const healthData = await digitalEmployeeClient.checkHealth(
+          localeRef.current,
+        );
+        if (!active) return;
+        const wasOffline = isOfflineRef.current;
+        setHealth(healthData);
+        markOnline();
+        if (wasOffline) {
+          // back online: the badge may be stale
+          refreshNotifications().catch(() => {});
+        }
+      } catch (err) {
+        if (active) handleApiError(err);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = setInterval(probe, CONNECTION_PROBE_MS);
+    const onVisible = () => {
+      if (!document.hidden) probe();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", probe);
+    window.addEventListener("offline", probe);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", probe);
+      window.removeEventListener("offline", probe);
+    };
+  }, [isAuthenticated, markOnline, handleApiError, refreshNotifications]);
+
+  // "online" | "offline" | "unknown" (not signed in, or nothing has answered yet)
+  const connectionState = !isAuthenticated
+    ? "unknown"
+    : isOffline
+      ? "offline"
+      : connectionKnown
+        ? "online"
+        : "unknown";
 
   const retryConnection = useCallback(async () => {
     const ok = await checkHealthAndContext();
@@ -433,7 +515,7 @@ export function DigitalEmployeeProvider({ children }) {
           pageContext: freshPageContext,
           stream: false,
         });
-        setIsOffline(false);
+        markOnline();
         if (resp?.guard?.suspended && resp.guard.suspended_until) {
           setGuardLockedUntil(resp.guard.suspended_until);
         }
@@ -493,7 +575,7 @@ export function DigitalEmployeeProvider({ children }) {
           actionId,
           localeRef.current,
         );
-        setIsOffline(false);
+        markOnline();
         const confirmedAction = resp?.action || pendingAction;
         const execResult = resp?.result || {};
         const actionType = String(confirmedAction?.action_type || "");
@@ -591,7 +673,7 @@ export function DigitalEmployeeProvider({ children }) {
           reason,
           localeRef.current,
         );
-        setIsOffline(false);
+        markOnline();
         updateActionInState(actionId, (prev) => ({
           ...prev,
           ...(resp?.action || {}),
@@ -691,6 +773,7 @@ export function DigitalEmployeeProvider({ children }) {
       activeTab,
       setActiveTab,
       isOffline,
+      connectionState,
       guardLockedUntil,
       ratingDue,
       submitRating,
@@ -741,6 +824,7 @@ export function DigitalEmployeeProvider({ children }) {
       toggleWide,
       activeTab,
       isOffline,
+      connectionState,
       guardLockedUntil,
       ratingDue,
       submitRating,
