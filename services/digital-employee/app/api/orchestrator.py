@@ -28,6 +28,7 @@ from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
+from app.llm import general_knowledge
 from app.llm.base import LLMProvider, is_field_blacklisted
 from app.privacy import output_guard
 from app.scheduler.service import validate_cron_expression
@@ -220,6 +221,10 @@ class AgentOrchestrator:
 
                 if tc.name == "run_analytics_template":
                     template_code = str(args.get("template_code", ""))
+                    if general_knowledge.is_general_knowledge_question(message_text):
+                        # OWC1-11: a textbook question is never turned into a site TAT report (no role needed, no data touched) whatever route the model chose
+                        final_content, analytics_result = general_knowledge.general_answer(message_text, eff_locale), None
+                        continue
                     require_template_permission(user_ctx, template_code)
                     if not entity_checked:
                         entity_checked = True
