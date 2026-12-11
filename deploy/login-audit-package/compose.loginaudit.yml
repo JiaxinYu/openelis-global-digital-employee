@@ -5,6 +5,7 @@
 #   ACL_SINGLE_SESSION=false   -> v1.6.1 behaviour for sessions (several simultaneous sessions per account again)
 #   ACL_LOGIN_AUDIT=false      -> no login rows, audit client_ip back to the v1.6.1 value
 #   ACL_LOCKOUT=false          -> no per-account login lockout (OWC1-03); ACL_LOCKOUT_THRESHOLD (10 failures, any IP) / ACL_LOCKOUT_WINDOW_S (900) / ACL_LOCKOUT_SECONDS (900, fixed, never extended)
+#   ACL_ADMIN_DELAY*           -> admin / all-scope accounts: progressive delay instead of the lock (OWC3-04);  ACL_MFA*  -> TOTP second factor (default off, see access-control/README_zh.md)
 #   ACL_TRUSTED_PROXIES        -> proxies whose CF-Connecting-IP / X-Forwarded-For are believed (default: loopback + private ranges = nginx behind front-proxy/cloudflared)
 services:
   access-gateway:
@@ -16,4 +17,15 @@ services:
       - ACL_LOCKOUT_THRESHOLD=${ACL_LOCKOUT_THRESHOLD:-10}
       - ACL_LOCKOUT_WINDOW_S=${ACL_LOCKOUT_WINDOW_S:-900}
       - ACL_LOCKOUT_SECONDS=${ACL_LOCKOUT_SECONDS:-900}
+      - ACL_ADMIN_DELAY=${ACL_ADMIN_DELAY:-true}                     # OWC3-04: admin / all-scope accounts get a progressive delay instead of the hard lock
+      - ACL_ADMIN_DELAY_BASE_S=${ACL_ADMIN_DELAY_BASE_S:-2}
+      - ACL_ADMIN_DELAY_MAX_S=${ACL_ADMIN_DELAY_MAX_S:-60}
+      - ACL_MFA=${ACL_MFA:-off}                                     # TOTP second factor (default off); needs ACL_MFA_KEY (base64, 32 bytes) - see deploy/trial-full/gen_mfa_key.sh
+      - ACL_MFA_KEY=${ACL_MFA_KEY:-}
+      - ACL_MFA_ISSUER=${ACL_MFA_ISSUER:-astai trial}
+      - ACL_MFA_REQUIRED_ROLES=${ACL_MFA_REQUIRED_ROLES:-admin,all-scope}
+      - ACL_MFA_EXEMPT_LOGINS=${ACL_MFA_EXEMPT_LOGINS:-}
+      - ACL_MFA_MAX_FAILS=${ACL_MFA_MAX_FAILS:-5}
+      - ACL_MFA_DELAY_BASE_S=${ACL_MFA_DELAY_BASE_S:-5}
+      - ACL_MFA_DELAY_MAX_S=${ACL_MFA_DELAY_MAX_S:-300}
       - ACL_ALERT_URL=http://digital-employee-api:8000/internal/guard/session-alert

@@ -67,3 +67,17 @@ launchd 自動啟動：把 `pro.astai.trial.plist` 的 `__HOME__` 換成家目�
   只接受確切位址或小範圍 CIDR，`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`0.0.0.0/0` 這類整段私網會被拒絕並 `STOP`）。
   **沒設定時**，經 tunnel 進來的所有使用者會共用 front-proxy 的位址作為限流 key（保守，但會互相影響額度）；因此 Mac 部署請務必設定上面的值。
 - 位址若改動（換 subnet／換 front-proxy 位址），`compose.mac.yml` 的 `ipv4_address` 與 `NGX_TRUSTED_PROXIES` 要同步。
+
+## 管理者延遲＋第二因子 TOTP（OWC3-04 / MFA）— Mac mini 套用步驟
+
+預設 `ACL_MFA=off`：只更新程式不會改變行為，確認金鑰與 nginx 都就緒後再開。以下指令相容 bash 3.2（不用 `tail --pid`、不用 GNU 專屬參數）。
+
+1. 取得程式：`git fetch origin && git checkout fix/mfa-1211`（或把該分支的 `deploy/access-control`、`deploy/trial-full/nginx-stable`、`services/digital-employee/app` 同步到 Mac）。
+2. 環境變數：把 `deploy/access-control/mfa_env_snippet.txt` 的內容（`ACL_ADMIN_DELAY*`、`ACL_MFA*`，皆為佔位）貼進 Mac 的 compose `.env`／acl env 檔，**不要提交真實值**。
+3. 產生金鑰（只印 `set`）：`bash deploy/trial-full/gen_mfa_key.sh <Mac 的 env 檔>`；備份該 env 檔（遺失金鑰＝所有已註冊的 TOTP 秘密無法解密，需 `reset_mfa.sh` 重設）。
+4. sidecar 映像：sidecar 需要 `cryptography` 與 `segno`。Mac 有網路時 `docker compose ... build access-gateway` 會自動 `pip install`；離線則用已含這兩個套件的 `ACL_BASE_IMAGE`。建置後驗證：`docker exec <access-gateway> python -c 'import cryptography, segno; print("ok")'`。
+5. nginx：重新產生設定（`deploy/trial-full/nginx-stable`，沿用 `NGX_TRUSTED_PROXIES=172.20.9.50`），確認有 `location ^~ /api/OpenELIS-Global/gw-mfa`，`docker exec <proxy> nginx -t && docker exec <proxy> nginx -s reload`。
+6. 前端：`bash deploy/access-control/scripts/install_mfa_redirect.sh install <fe-dist 路徑>`（可用 `remove` 還原；會留下 `index.html.mfa.bak`）。
+7. 重建並啟動 gateway：`docker compose <既有 -f 清單> up -d --no-deps --force-recreate access-gateway`；compose 檔需用本分支的 `compose.acl.yml`／`compose.loginaudit.yml`（已傳遞新變數）。
+8. 開啟：env 設 `ACL_MFA=on` 後再 `--force-recreate access-gateway`。管理者第一次登入會看到註冊畫面；DEMO 帳號不受影響。
+9. 遺失手機：`bash deploy/access-control/scripts/reset_mfa.sh <login>`。回復：`ACL_MFA=off` 並重建 gateway 即可停用（狀態檔留在 /audit，之後再開仍有效）。
