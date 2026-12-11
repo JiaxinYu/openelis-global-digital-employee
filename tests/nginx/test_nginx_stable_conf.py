@@ -192,3 +192,116 @@ def test_rt_ext_f1_login_rate_limit():
     assert ns.check(str(REF_CONF)) == [] and ns.check(str(REF_INC)) == []
     # idempotent and the stage tool refuses a conf without the zone
     assert ns.conf(conf) == conf and ns.login_limit_inc(inc) == inc
+
+
+# ---- RT-AB-A: invalid `lang` query argument must never reach upstream (Spring LocaleChangeInterceptor -> 500) --------------------------------
+import shutil  # noqa: E402
+
+LANG_OK = ["en", "fr", "es", "zh", "zh_CN", "zh-CN", "fr_MG", "fr-mg", "EN", "En", "en_US", "en-us", "pt_AO"]
+LANG_BAD_VALUES = ["", "xx", "e", "english", "en%00", "en%0d%0a", "en%20", "en%2f", "%65n", "en;", "en'", "en\"", "../en", "en_", "_en", "en__US", "zh_TW", "fr_FR",
+                   "a" * 5000, "(en", "en|fr", "en.*", ".*"]
+
+
+def _lang_maps():
+    """The generated maps evaluated in python the way nginx does (first match wins in file order; ~* = case-insensitive PCRE)."""
+    conf = REF_CONF.read_text()
+    assert conf.count(ns.GBEGIN) == 3 and conf.count("if ($oe_bad_lang) { return 400; }") == 2    # map block + 2 servers
+    return conf
+
+
+def _is_bad(args):
+    """Model of the generated maps, built from the same regex strings the generator emits."""
+    name = ns.LANG_NAME
+    present = re.search(r"(^|&)%s(=|&|$)" % name, args, re.I) is not None
+    dup = re.search(r"(^|&)%s(=|&|$).*&%s(=|&|$)" % (name, name), args, re.I) is not None
+    m = re.search(r"(?:^|&)lang=([^&]*)", args)                      # nginx $arg_lang: raw first `lang` value ("" when absent)
+    val = m.group(1) if m else ""
+    ok = re.search(ns.LANG_RE, val, re.I) is not None
+    return not (not present or (not dup and ok))
+
+
+def test_lang_check_present_in_generated_conf_and_idempotent():
+    conf = _lang_maps()
+    http = block(conf, "http {")
+    assert "map $arg_lang $oe_lang_valueok" in http and "map $args $oe_lang_dup" in http
+    for s in [m.start() for m in re.finditer(r"^\s*server \{", conf, re.M)]:
+        b = block(conf[s:], "server {")
+        assert "if ($oe_bad_lang) { return 400; }" in b and b.index("$oe_bad_lang") < (b.index("location") if "location" in b else len(b))
+    assert ns.conf(conf) == conf and ns.check(str(REF_CONF)) == []
+    assert "$oe_bad_lang" not in LEGACY_IN.read_text()
+
+
+def test_lang_regex_is_anchored_alternation_without_nested_quantifiers():
+    r = ns.LANG_RE
+    assert r.startswith("^(") and r.endswith(")$")
+    assert not re.search(r"[)\]][*+{]", r) and ".*" not in r                  # no quantified groups -> not ReDoS-prone
+    assert not re.search(r"[)\]][*+{]", ns.LANG_NAME)
+    for l in ("en", "fr", "es"):
+        assert l in ns.LANG_CODES
+    assert any(c.startswith("zh") for c in ns.LANG_CODES)
+
+
+def test_lang_value_cases():
+    for v in LANG_OK:
+        assert not _is_bad("lang=" + v), v
+        assert not _is_bad("a=1&lang=%s&b=2" % v), v
+    for v in LANG_BAD_VALUES:
+        assert _is_bad("lang=" + v), v
+        assert _is_bad("x=1&lang=" + v), v
+
+
+def test_lang_absent_and_lookalike_params_untouched():
+    for a in ("", "x=1", "language=xx", "xlang=", "lang2=", "a=lang", "q=%26lang%3D"):
+        assert not _is_bad(a), a
+
+
+def test_lang_duplicated_encoded_name_and_bare():
+    for a in ("lang=en&lang=fr", "lang=en&lang=", "lang=&lang=en", "lang=en&LANG=xx", "lang=en&l%61ng=xx", "lang=en&x=1&lang=zz", "lang", "lang&x=1",
+              "l%61ng=en", "%6cang=xx", "%4C%41NG=en", "lang=en&%6Cang=en"):
+        assert _is_bad(a), a
+
+
+def _docker_nginx():
+    if not shutil.which("docker") and not shutil.which("sudo"):
+        return None
+    for pre in (["docker"], ["sudo", "-n", "docker"]):
+        try:
+            if subprocess.run(pre + ["image", "inspect", "nginx:stable-alpine"], capture_output=True, timeout=30).returncode == 0:
+                return pre
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _mini_conf(tmp_path):
+    f = tmp_path / "mini.conf"
+    f.write_text("events {}\nhttp {\n" + ns.LANG_MAP + """    server {
+        listen 8080;
+        if ($oe_bad_lang) { return 400; }
+        location / { return 200 "upstream:$args"; }
+    }
+}
+""")
+    return f
+
+
+def test_lang_generated_maps_pass_nginx_t_and_behave(tmp_path):
+    """Real nginx (local image, no network, no oe-* container): `nginx -t` on the maps, then request each case; a 400 never reaches `location /`."""
+    pre = _docker_nginx()
+    if pre is None:
+        print("SKIP: no local nginx:stable-alpine image")
+        return
+    f = _mini_conf(tmp_path)
+    run = pre + ["run", "--rm", "--network", "none", "-v", f"{f}:/etc/nginx/nginx.conf:ro", "nginx:stable-alpine"]
+    r = subprocess.run(run + ["nginx", "-t"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    cases = {"lang=en": 200, "lang=FR": 200, "lang=zh_CN": 200, "x=1": 200, "": 200, "lang=": 400, "lang=xx": 400, "lang=en&lang=fr": 400, "lang=%65n": 400,
+             "l%61ng=en": 400, "lang": 400, "lang=en&LANG=xx": 400, "lang=" + "a" * 3000: 400}
+    script = "nginx; sleep 1; " + "; ".join(
+        "echo \"$(wget -q -S -O- 'http://127.0.0.1:8080/?%s' 2>&1 | head -1)|%s\"" % (a, a[:40]) for a in cases)
+    r = subprocess.run(run[:-1] + ["--entrypoint", "sh", "nginx:stable-alpine", "-c", script], capture_output=True, text=True, timeout=120)
+    out = r.stdout
+    for a, code in cases.items():
+        line = [l for l in out.splitlines() if l.endswith("|" + a[:40])]
+        assert line, (a, out)
+        assert (" 200 " in line[0]) == (code == 200), (a, line[0])

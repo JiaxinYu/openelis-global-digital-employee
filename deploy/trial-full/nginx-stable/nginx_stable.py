@@ -48,6 +48,38 @@ LOGIN_LIMIT = """    # %s RT-EXT-F1
     limit_req zone=oe_login burst=8 nodelay;
     # %s
 """ % (LBEGIN, LEND)
+# RT-AB-A: the `lang` query parameter feeds Spring's LocaleChangeInterceptor (setParamName("lang")), which throws on an empty / malformed value -> HTTP 500 for an
+# unauthenticated request.  Allowed values = the locale bundles the product ships (frontend/src/languages/*.json, backend message_{en,es,fr}.properties).
+LANG_CODES = ("am_ET", "ar", "bg", "de", "en", "en_GB", "en_LK", "en_PG", "en_US", "es", "es_AR", "es_US", "fr", "fr_MG", "id", "id_ID", "lg", "mg", "pt", "pt_AO",
+              "ro", "ru", "si", "si_LK", "sw", "ta", "ta_LK", "uk", "uk_UA", "vi", "zh", "zh_CN")
+LANG_RE = "^(" + "|".join(c.replace("_", "[-_]") for c in LANG_CODES) + ")$"    # plain alternation, anchored, case-insensitive via ~* : linear, no nested quantifiers
+GBEGIN, GEND = "[nginx-stable:lang-check begin]", "[nginx-stable:lang-check end]"
+LANG_NAME = "(l|%4c|%6c)(a|%41|%61)(n|%4e|%6e)(g|%47|%67)"     # `lang`, also with percent-encoded letters (Tomcat decodes the name); matched case-insensitively
+LANG_MAP = """    # %s RT-AB-A: a request that carries a `lang` argument is answered 400 unless it carries exactly ONE, spelled plainly, with a value from the shipped locale list
+    # (case-insensitive, '-' or '_').  Empty / unsupported / duplicated / percent-encoded-name / encoded-value `lang` is never forwarded upstream.  No `lang` -> untouched.
+    map $args $oe_lang_present {
+        default 0;
+        "~*(^|&)%s(=|&|$)" 1;
+    }
+    map $args $oe_lang_dup {
+        default 0;
+        "~*(^|&)%s(=|&|$).*&%s(=|&|$)" 1;
+    }
+    map $arg_lang $oe_lang_valueok {
+        default 0;
+        "~*%s" 1;
+    }
+    map "$oe_lang_present$oe_lang_dup$oe_lang_valueok" $oe_bad_lang {
+        default 1;
+        "~^0[01][01]$" 0;
+        "~^101$" 0;
+    }
+    # %s
+""" % (GBEGIN, LANG_NAME, LANG_NAME, LANG_NAME, LANG_RE, GEND)
+LANG_IF = """        # %s
+        if ($oe_bad_lang) { return 400; }
+        # %s
+""" % (GBEGIN, GEND)
 TLS = """        ssl_protocols TLSv1.2 TLSv1.3;   # explicit: the 1.15 defaults accepted TLS 1.0/1.1 (HIPAA 164.312(e)(1), G2-080)
 """
 
@@ -158,6 +190,17 @@ def conf(text):
         text = re.sub(r"^[ \t]*server_name[ \t]+_+[ \t]*;[ \t]*\n", ins, text, flags=re.M)
         if n[0] != 2:
             raise SystemExit("STOP: expected 2 'server_name _;' lines (80 + 443), found %d" % n[0])
+    if GBEGIN not in text:
+        m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
+        text = text[:m.end()] + LANG_MAP + text[m.end():]
+        n = [0]
+
+        def ins_lang(m):
+            n[0] += 1
+            return m.group(0) + LANG_IF
+        text = re.sub(r"^[ \t]*if \(\$oe_bad_host\) \{ return 400; \}[ \t]*\n[ \t]*# " + re.escape(END) + r"[ \t]*\n", ins_lang, text, flags=re.M)
+        if n[0] != 2:
+            raise SystemExit("STOP: expected 2 host-check blocks (80 + 443) for the lang check, found %d" % n[0])
     if "ssl_protocols" not in re.sub(r"#.*", "", text):
         m = re.search(r"^[ \t]*ssl_certificate_key[ \t].*\n", text, re.M)
         if not m:
@@ -179,6 +222,8 @@ def check(path):
         bad.append("no Host validation block")
     if path.endswith(".conf") and (HBEGIN not in t or "server_tokens off" not in t):
         bad.append("no security-header include / server_tokens off")
+    if path.endswith(".conf") and (GBEGIN not in t or "$oe_bad_lang" not in t):
+        bad.append("no lang validation block")
     if path.endswith(".conf") and "zone=oe_login" not in t:
         bad.append("no ValidateLogin rate-limit zone")
     if path.endswith("server.inc") and "limit_req zone=oe_login" not in t:
