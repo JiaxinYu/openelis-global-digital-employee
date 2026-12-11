@@ -13,6 +13,7 @@ Audit: agent_meta PHI_ACCESS entry (random pseudonym, purpose, outcome, count) +
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 import re
 import threading
 import time
@@ -49,10 +50,14 @@ _RATE_LOCK = threading.Lock()
 
 def extract_refs(message: str) -> List[str]:
     seen: List[str] = []
-    for m in _REF_IN_TEXT.finditer(message or ""):
-        r = m.group(0).upper()
-        if r not in seen:
-            seen.append(r)
+    raw = message or ""
+    # RT-WB-06: also scan the NFKC / zero-width-stripped view so full-width or ZW-split refs count towards "more than one ref".
+    folded = "".join(c for c in unicodedata.normalize("NFKC", raw) if unicodedata.category(c) not in ("Cf", "Cc") or c in "\n\t ")
+    for text in (raw, folded):
+        for m in _REF_IN_TEXT.finditer(text):
+            r = m.group(0).upper()
+            if r not in seen:
+                seen.append(r)
     return seen
 
 
@@ -90,10 +95,10 @@ def _window(args: Dict[str, Any], today: Optional[date] = None) -> Tuple[date, d
             if isinstance(days_v, bool):
                 raise ValueError
             d = DEFAULT_DAYS if days_v in (None, "") else int(days_v)
-            until, since = today, today - timedelta(days=d)
-            if d < 1:
+            if not (1 <= d <= MAX_DAYS):          # range check BEFORE timedelta (RT-WB-04)
                 raise ValueError
-    except (TypeError, ValueError):
+            until, since = today, today - timedelta(days=d)
+    except (TypeError, ValueError, OverflowError):   # RT-WB-04: int(inf) / timedelta overflow -> 422, never a 500
         raise bad() from None
     span = (until - since).days
     if span < 0 or span > MAX_DAYS:
