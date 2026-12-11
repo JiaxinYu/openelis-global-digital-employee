@@ -31,23 +31,25 @@ IF = """        # %s
         # %s
 """ % (BEGIN, END)
 LBEGIN, LEND = "[nginx-stable:login-limit begin]", "[nginx-stable:login-limit end]"
-DEFAULT_TRUSTED = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7"
-
-
 def _trusted_block(spec):
-    """OWC2-02: NGX_TRUSTED_PROXIES (comma separated CIDRs / addresses) narrows the peers whose CF-Connecting-IP is believed to the exact tunnel / front-proxy address(es) of the
-    deployment; unset = the private ranges (previous behaviour).  Anything that is not a plain address / CIDR aborts generation instead of reaching the nginx config."""
-    items = [x.strip() for x in (spec or DEFAULT_TRUSTED).split(",") if x.strip()]
+    """OWC3-03 (supersedes the OWC2-02 'private ranges' default): CF-Connecting-IP is believed ONLY from the peers the deployment names explicitly in NGX_TRUSTED_PROXIES
+    (alias DE_TRUSTED_PROXY_CIDRS; comma separated addresses / CIDRs = the exact cloudflared tunnel / front-proxy container address).  Unset = nobody is trusted: the limiter
+    keys on the socket peer and the header is ignored, so a client can never rotate it for a fresh bucket.  Anything that is not a plain address / CIDR aborts generation
+    (STOP) instead of reaching the nginx config.  A whole private range (10/8, 172.16/12, 192.168/16) is refused as 'trust everything behind the proxy'."""
+    items = [x.strip() for x in (spec or "").split(",") if x.strip()]
     for x in items:
         if not re.fullmatch(r"[0-9A-Fa-f:.]+(?:/\d{1,3})?", x):
             raise SystemExit("STOP: NGX_TRUSTED_PROXIES entry is not an address / CIDR: %r" % x)
+        if x in BROAD_PRIVATE:
+            raise SystemExit("STOP: NGX_TRUSTED_PROXIES entry %r trusts a whole private range; list the exact tunnel / front-proxy address instead" % x)
     return "".join("        %s 1;\n" % x for x in items)
 
 
-TRUSTED = _trusted_block(os.environ.get("NGX_TRUSTED_PROXIES", ""))
+BROAD_PRIVATE = {"0.0.0.0/0", "::/0", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "127.0.0.0/8", "169.254.0.0/16"}
+TRUSTED = _trusted_block(os.environ.get("NGX_TRUSTED_PROXIES") or os.environ.get("DE_TRUSTED_PROXY_CIDRS") or "")
 LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin (unauthenticated password guessing had no throttle at any layer).  Key = CF-Connecting-IP ONLY when the
-    # TCP peer is a trusted proxy (loopback / private ranges = the tunnel or the front proxy), else the socket peer: a client that reaches the origin directly can no longer rotate
-    # the header to get a fresh bucket per request (OWC1-02).  Narrow $oe_trusted_proxy to the exact proxy address(es) of the deployment when they are known.
+    # TCP peer is a proxy NAMED in NGX_TRUSTED_PROXIES (the exact cloudflared tunnel / front-proxy address; none by default = header never believed), else the socket peer: a client that
+    # reaches the origin directly can never rotate the header to get a fresh bucket per request (OWC1-02, OWC3-03).
     # 12 req/min + burst 8 per client; over the limit -> 429.  Other requests map to an empty key (not counted).
     geo $remote_addr $oe_trusted_proxy {
         default 0;

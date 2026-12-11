@@ -178,12 +178,19 @@ services:
     environment: [ FULL_FRONT_PORT=18082, FULL_FRONT_HOST=0.0.0.0, FULL_OE_HOST=proxy, FULL_OE_HTTPS_PORT=443, FULL_FRONT_SSE=off ]
     ports: [ "127.0.0.1:18082:18082" ]
     volumes: [ ./front_proxy.mjs:/fp/front_proxy.mjs:ro ]
+    # OWC3-03: the ONLY peer whose CF-Connecting-IP the origin nginx believes (login / chat rate limit key): cloudflared -> front-proxy -> nginx, so nginx sees THIS container.
+    # Pinned so the trusted address is exact, not a whole private range.  Apply with  NGX_TRUSTED_PROXIES=172.20.9.50  when generating the nginx config
+    # (deploy/trial-full/nginx-stable/nginx_stable.py; alias DE_TRUSTED_PROXY_CIDRS).  Unset = nobody trusted (every client is keyed by its socket peer).
+    networks:
+      default:
+        ipv4_address: 172.20.9.50
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     mem_limit: 256m
     depends_on: [ front-proxy ]
+    # NGX_TRUSTED_PROXIES=172.20.9.50   # = front-proxy 的固定位址（cloudflared 經 front-proxy 到 nginx）：OWC3-03 受信任 proxy 範例
     # named tunnel（取代 quick tunnel）：設定與 credentials 在 ./cloudflared（credentials 權限 600，內容不印出）
     user: "501:20"
     command: [ "tunnel", "--config", "/etc/cloudflared/config.yml", "run", "astai-trial" ]

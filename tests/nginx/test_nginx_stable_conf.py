@@ -456,15 +456,44 @@ def test_patch_nginx_gates_the_session_location_too(tmp_path):
     assert "auth_request.inc" in block(out, "location = /api/OpenELIS-Global/session {")
 
 
-# OWC2-02: the believed-header peers can be narrowed to the exact proxy address(es) (NGX_TRUSTED_PROXIES); default unchanged; junk never reaches nginx
-def test_trusted_proxy_list_is_configurable_and_validated(tmp_path):
-    env = {"PATH": "/usr/bin:/bin", "NGX_TRUSTED_PROXIES": "172.18.0.1, 2001:db8::/32"}
+# OWC3-03 (supersedes OWC2-02 default): CF-Connecting-IP is believed only from peers named in NGX_TRUSTED_PROXIES / DE_TRUSTED_PROXY_CIDRS; unset = nobody; whole private ranges refused
+def _gen(tmp_path, **env):
     out = tmp_path / "o.conf"
-    r = subprocess.run([sys.executable, str(TOOL), "conf", str(LEGACY_IN), str(out)], capture_output=True, text=True, env=env)
+    r = subprocess.run([sys.executable, str(TOOL), "conf", str(LEGACY_IN), str(out)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env})
+    return r, out
+
+
+def test_trusted_proxy_list_is_configurable_and_validated(tmp_path):
+    r, out = _gen(tmp_path, NGX_TRUSTED_PROXIES="172.20.9.50, 2001:db8::/32")
     assert r.returncode == 0, r.stderr
     geo = block(out.read_text(), "geo $remote_addr $oe_trusted_proxy {")
-    assert "172.18.0.1 1;" in geo and "2001:db8::/32 1;" in geo and "10.0.0.0/8" not in geo and "default 0;" in geo
+    assert "172.20.9.50 1;" in geo and "2001:db8::/32 1;" in geo and "10.0.0.0/8" not in geo and "default 0;" in geo
     for bad in ("1.1.1.1; } server {", "$remote_addr", "evil"):
-        r = subprocess.run([sys.executable, str(TOOL), "conf", str(LEGACY_IN), str(out)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "NGX_TRUSTED_PROXIES": bad})
+        r, _ = _gen(tmp_path, NGX_TRUSTED_PROXIES=bad)
         assert r.returncode != 0 and "STOP" in (r.stderr + r.stdout), bad
-    assert "10.0.0.0/8 1;" in block(REF_CONF.read_text(), "geo $remote_addr $oe_trusted_proxy {")     # default = private ranges
+
+
+def test_default_trusts_nobody_and_reference_matches(tmp_path):
+    for env in ({}, {"NGX_TRUSTED_PROXIES": ""}):
+        r, out = _gen(tmp_path, **env)
+        assert r.returncode == 0, r.stderr
+        geo = block(out.read_text(), "geo $remote_addr $oe_trusted_proxy {")
+        assert " 1;" not in geo and "default 0;" in geo                 # no private range, no loopback: the header is never believed
+    ref = block(REF_CONF.read_text(), "geo $remote_addr $oe_trusted_proxy {")
+    assert " 1;" not in ref and "10.0.0.0/8" not in ref and "172.16.0.0/12" not in ref and "192.168.0.0/16" not in ref
+
+
+def test_de_trusted_proxy_cidrs_alias_and_broad_ranges_refused(tmp_path):
+    r, out = _gen(tmp_path, DE_TRUSTED_PROXY_CIDRS="172.20.9.50")
+    assert r.returncode == 0 and "172.20.9.50 1;" in block(out.read_text(), "geo $remote_addr $oe_trusted_proxy {")
+    for broad in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "0.0.0.0/0", "127.0.0.0/8", "fc00::/7", "172.20.9.50,10.0.0.0/8"):
+        r, _ = _gen(tmp_path, NGX_TRUSTED_PROXIES=broad)
+        assert r.returncode != 0 and "STOP" in (r.stderr + r.stdout), broad
+
+
+def test_mac_and_trial_deploy_examples_name_the_tunnel_peer():
+    root = NS.parents[2]
+    mac = (root / "deploy" / "trial-macmini" / "compose.mac.yml").read_text()
+    assert "ipv4_address: 172.20.9.50" in mac and "NGX_TRUSTED_PROXIES=172.20.9.50" in mac
+    readme = (root / "deploy" / "trial-macmini" / "README.md").read_text() + (root / "deploy" / "trial-full" / "README.md").read_text()
+    assert "NGX_TRUSTED_PROXIES" in readme and "cloudflared" in readme and "front-proxy" in readme

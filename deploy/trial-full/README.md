@@ -235,3 +235,12 @@ Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGH
 - 需要套用 migration `007_chat_rate_limit.sql`：重建並重跑 `digital-employee-migrate`，再重建 `digital-employee-api`。
 - nginx 另有 `POST …/rest/digital-employee/chat` 的 per-IP 限流（60r/m、burst 20）：用 `nginx-stable/nginx_stable.py` 重新產生 nginx 設定後再套用。
 - `.env.example`（trial-full、trial-macmini）已加入註解範例 `#DE_CHAT_RATE_PER_MIN=20`；`compose.full.yml`／`compose.mac.yml` 已把 `DE_CHAT_RATE_PER_MIN`、`DE_CHAT_RATE_WINDOW_S` 傳入 digital-employee-api 容器（預設 20／60），在 `.env` 設值後重建該容器即生效。
+
+## 受信任 proxy：CF-Connecting-IP（OWC3-03）
+
+- `nginx-stable/nginx_stable.py` 產生的登入／聊天限流只在「連線對端」是**明確列出**的 proxy 時才採信 `CF-Connecting-IP`：環境變數 `NGX_TRUSTED_PROXIES`（別名 `DE_TRUSTED_PROXY_CIDRS`，逗號分隔位址／CIDR）。
+- **預設為空＝不信任任何對端**（以前預設為全部私網，已取消）；整段私網（`10/8`、`172.16/12`、`192.168/16`、`127/8`、`0.0.0.0/0`）會被拒絕並 `STOP`。
+- 經 cloudflared tunnel 的部署（Mac 正式環境：cloudflared → front-proxy → nginx）把 **front-proxy 容器的確切位址**列入，例如 `NGX_TRUSTED_PROXIES=172.20.9.50`（見 `../trial-macmini/compose.mac.yml` 與其 README）。
+  box 若沒有 tunnel（直接連線）就不要設定：標頭不會被採信。要查 nginx 看到的對端位址：`docker network inspect <network>` 找 front-proxy／tunnel 容器的 IPv4，或看 nginx access log 的 remote address。
+- 套用：`NGX_TRUSTED_PROXIES=<位址> bash nginx-stable/apply_nginx_stable_box.sh`（變數傳入產生器；之後 `nginx -T | grep -A3 oe_trusted_proxy` 確認只有列出的位址）。
+- live 驗證：對 `POST /api/OpenELIS-Global/ValidateLogin` 連續換 `CF-Connecting-IP`（不同假值）送 25 次錯誤請求，應在約 20 次內出現 429（由同一來源計數）。
