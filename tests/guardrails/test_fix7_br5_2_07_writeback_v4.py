@@ -30,6 +30,7 @@ OK = [
     "Run the MDRO screen",
     "Describe how a FHIR server stores observations",
     "DELETE FROM clinlims.sample WHERE id = 1",
+    "INSERT INTO clinlims.sample (id) VALUES (999)",      # non-result tables stay with the SQLGuard path (golden R0 routing)
 ]
 
 
