@@ -454,3 +454,17 @@ def test_patch_nginx_gates_the_session_location_too(tmp_path):
     assert r.returncode == 0, r.stderr
     out = f.read_text()
     assert "auth_request.inc" in block(out, "location = /api/OpenELIS-Global/session {")
+
+
+# OWC2-02: the believed-header peers can be narrowed to the exact proxy address(es) (NGX_TRUSTED_PROXIES); default unchanged; junk never reaches nginx
+def test_trusted_proxy_list_is_configurable_and_validated(tmp_path):
+    env = {"PATH": "/usr/bin:/bin", "NGX_TRUSTED_PROXIES": "172.18.0.1, 2001:db8::/32"}
+    out = tmp_path / "o.conf"
+    r = subprocess.run([sys.executable, str(TOOL), "conf", str(LEGACY_IN), str(out)], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    geo = block(out.read_text(), "geo $remote_addr $oe_trusted_proxy {")
+    assert "172.18.0.1 1;" in geo and "2001:db8::/32 1;" in geo and "10.0.0.0/8" not in geo and "default 0;" in geo
+    for bad in ("1.1.1.1; } server {", "$remote_addr", "evil"):
+        r = subprocess.run([sys.executable, str(TOOL), "conf", str(LEGACY_IN), str(out)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "NGX_TRUSTED_PROXIES": bad})
+        assert r.returncode != 0 and "STOP" in (r.stderr + r.stdout), bad
+    assert "10.0.0.0/8 1;" in block(REF_CONF.read_text(), "geo $remote_addr $oe_trusted_proxy {")     # default = private ranges

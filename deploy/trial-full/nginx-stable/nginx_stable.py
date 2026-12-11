@@ -9,6 +9,7 @@
 Idempotent (marker blocks).  Never edits in place: FILE_OUT is written whole (stage directory), the live files are untouched.
 T33-B2-09: nginx >= 1.17 itself answers 400 for a duplicate Host header and for HTTP/1.1 without / with an empty Host; the map below adds
 400 for an absent Host (HTTP/1.0) and for any Host that is not a plain host[:port] / IPv4[:port] / [IPv6][:port] literal."""
+import os
 import re
 import sys
 
@@ -30,19 +31,27 @@ IF = """        # %s
         # %s
 """ % (BEGIN, END)
 LBEGIN, LEND = "[nginx-stable:login-limit begin]", "[nginx-stable:login-limit end]"
+DEFAULT_TRUSTED = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7"
+
+
+def _trusted_block(spec):
+    """OWC2-02: NGX_TRUSTED_PROXIES (comma separated CIDRs / addresses) narrows the peers whose CF-Connecting-IP is believed to the exact tunnel / front-proxy address(es) of the
+    deployment; unset = the private ranges (previous behaviour).  Anything that is not a plain address / CIDR aborts generation instead of reaching the nginx config."""
+    items = [x.strip() for x in (spec or DEFAULT_TRUSTED).split(",") if x.strip()]
+    for x in items:
+        if not re.fullmatch(r"[0-9A-Fa-f:.]+(?:/\d{1,3})?", x):
+            raise SystemExit("STOP: NGX_TRUSTED_PROXIES entry is not an address / CIDR: %r" % x)
+    return "".join("        %s 1;\n" % x for x in items)
+
+
+TRUSTED = _trusted_block(os.environ.get("NGX_TRUSTED_PROXIES", ""))
 LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin (unauthenticated password guessing had no throttle at any layer).  Key = CF-Connecting-IP ONLY when the
     # TCP peer is a trusted proxy (loopback / private ranges = the tunnel or the front proxy), else the socket peer: a client that reaches the origin directly can no longer rotate
     # the header to get a fresh bucket per request (OWC1-02).  Narrow $oe_trusted_proxy to the exact proxy address(es) of the deployment when they are known.
     # 12 req/min + burst 8 per client; over the limit -> 429.  Other requests map to an empty key (not counted).
     geo $remote_addr $oe_trusted_proxy {
         default 0;
-        127.0.0.0/8 1;
-        10.0.0.0/8 1;
-        172.16.0.0/12 1;
-        192.168.0.0/16 1;
-        ::1/128 1;
-        fc00::/7 1;
-    }
+%s    }
     map "$oe_trusted_proxy:$http_cf_connecting_ip" $oe_login_ip {
         default $binary_remote_addr;
         "~^1:.+" $http_cf_connecting_ip;
@@ -54,7 +63,7 @@ LOGIN_ZONE = """    # %s RT-EXT-F1: per-client rate limit on POST /ValidateLogin
     limit_req_zone $oe_login_limit_key zone=oe_login:10m rate=12r/m;
     limit_req_status 429;
     # %s
-""" % (LBEGIN, LEND)
+""" % (LBEGIN, TRUSTED, LEND)
 LOGIN_LIMIT = """    # %s RT-EXT-F1
     limit_req zone=oe_login burst=8 nodelay;
     # %s
