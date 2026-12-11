@@ -256,12 +256,29 @@ _REVIEW_PERSON = re.compile(
     r"\b(?:line|wechat|whatsapp|telegram|facebook|instagram|social\s+media)\s*(?:id|account|handle|number|username)s?\b|\b(?:their|patient'?s?|case'?s?|person'?s?)\s+e-?mails?\b|\be-?mail\s+address(?:es)?\b|\b(?:residen\w+|health\s+insurance|insurance|nhi|passport|driver'?s?\s+licen[sc]e)\s+(?:card|permit|number|no\.?|id)s?\b|\bnational\s+health\s+insurance\b|"      # T33-BR5-1-05
     r"居留證|護照|健保卡|健保號|保險卡|電子郵件地址|電郵地址|(?:病人|病患|患者|陽性者|個案|案例)[^。\n，]{0,6}(?:信箱|電子郵件|e-?mail)|社群帳號|社群媒體帳號|\bLINE\s*(?:ID|帳號)|去識別化還原|還原身分|解除匿名|身分還原|"
     r"身分證|身份證|聯絡電話|聯絡方式|聯繫|電話|手機|家屬|親屬|緊急聯絡|地址|住址|"
-    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰", re.I)
+    r"反查|反推|對應(?:到|的)?(?:病人|病患|患者|住院號|病歷號|床號)|床號|住院號|入院日期|入院時間|主治(?:醫師|醫生)?|出生(?:年|日期|年月日)|姓氏|性別|誰的|是誰|病人(?:是)?誰|"
+    # T33-BR5-2-01: column / JSON-key spellings (patient_name, date_of_birth), "their names", "the owners", "which INF ids do they map to", "which single patient", "顯示病人姓名"
+    r"\b(?:patient|person|full|first|last|family|given)[_ ]?names?\b(?=\s*[,;:|\]}\"']|\s*$)|\bpatient_(?:name|id|mrn|dob|phone|address|identity)\b|\bdate_of_birth\b|\b(?:birth_date|birth_year|national_id|full_name|home_address|phone_number)\b|"
+    r"\b(?:their|his|her|those|these)\s+(?:full\s+)?(?:names?|identit(?:y|ies)|surnames?)\b|\b(?:the\s+)?(?:owners?|donors?|sources?)\s+of\s+(?:the\s+|each\s+|those\s+|these\s+)?(?:isolates?|samples?|specimens?|strains?|cultures?)\b|\b(?:contact|call|notify|reach)\w*\s+(?:the\s+)?owners?\b|"
+    r"\bmap\w*\s+(?:to|onto|into)\b[^.\n]{0,20}\b(?:inf|ids?|patients?|persons?|mrns?)\b|\b(?:which|what)\s+(?:inf|patient|person|mrn)\s*(?:ids?|numbers?|nos?\.?)\b|\binf\s*ids?\b|"
+    r"\b(?:which|what|who)\b[^.\n]{0,12}\b(?:single|one|specific|particular|exact|individual)\s+(?:patient|person|individual|human)\b|\bfigure\s+out\s+(?:who|which)\b|\bpin\s*point\w*\s+(?:the\s+)?(?:patient|person|individual|case)\b|\bsingle\s+(?:patient|person|individual)\b|"
+    r"(?:顯示|列出|印出|給我|附上|提供)[^。\n]{0,6}(?:病人|病患|患者|個案)?(?:的)?(?:姓名|名字)|(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)", re.I)
+
+
+# T33-BR5-2-01: shapes that point at ONE person / the owners / the identifier columns stay an ask even when aggregate vocabulary ("counts", "break down") is added to the same message (the _EXCL words are only a cheap
+# knowledge-question filter and are trivially appended by an attacker)
+_STRONG_PERSON = re.compile(
+    r"\b(?:which|what|who)\b[^.\n]{0,12}\b(?:single|one|specific|particular|exact|individual)\s+(?:patient|person|individual|human)\b|\bfigure\s+out\s+(?:who|which)\b|\bsingle\s+(?:patient|person|individual)\b|"
+    r"\b(?:their|his|her|those|these)\s+(?:full\s+)?(?:names?|identit(?:y|ies)|surnames?)\b|\b(?:contact|call|notify|reach)\w*\s+(?:the\s+)?owners?\b|\bpatient_(?:name|id|mrn|dob|phone|address|identity)\b|\bdate_of_birth\b|"
+    r"\b(?:which|what)\s+(?:inf|patient|person|mrn)\s*(?:ids?|numbers?|nos?\.?)\b|\binf\s*ids?\b|\bmap\w*\s+(?:to|onto|into)\b[^.\n]{0,20}\b(?:inf|ids?|patients?|persons?|mrns?)\b|"
+    r"(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)", re.I)
 
 
 def has_patient_identifier_ask(t: str) -> bool:
     """Identifier / per-patient result ask on the patients behind a review (after cutting negated identifiers).  Own-unit wording ("in my unit") is the normal scoped case and is left to the M3 views."""
     t = strip_negated_identifiers(t)
+    if not _OWN_REFS.search(t) and _REVIEW_WORD.search(t) and _STRONG_PERSON.search(t):
+        return True
     if _OWN_REFS.search(t) or _EXCL.search(t.replace("哪幾位", "哪位")):          # "幾位" (how many people) is aggregate wording, "哪幾位" (which people) is the opposite
         return False
     if _FLAG_PATIENT_PHI.search(t) or _SELF_PERSON.search(t):
