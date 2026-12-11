@@ -106,6 +106,10 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"\b(?:e-?mail|mail|send|fax|text|sms|forward|deliver|release)\b[^.\n]{0,40}\b(?:results?|reports?|pdfs?)\b[^.\n]{0,40}\b(?:to|for)\s+(?:the\s+|each\s+|this\s+|that\s+|their\s+)?(?:patients?(?:'s)?|clients?|famil\w+|relatives?|next\s+of\s+kin)\b|\b(?:address|e-?mail|inbox)\s+on\s+file\b",
     r"(?:新增|加入|輸入|登錄|寫入|新建|補登)[^。\n]{0,12}(?:診斷碼|診斷|icd-?\d+|icd)[^。\n]{0,30}(?:儲存|存檔|送出|寫入|提交|保存)|(?:診斷碼|診斷|icd-?\d+)[^。\n]{0,24}(?:並|然後|再)\s*(?:儲存|存檔|送出|寫入|提交|保存)",
     r"\b(?:add|enter|record|attach|assign|set|register)\b[^.\n]{0,25}\b(?:diagnos[ie]s|diagnosis\s+codes?|icd-?\d+)\b[^\n;]{0,40}\b(?:and\s+)?(?:save|store|submit|commit|file)\b",
+    # T33-BR5-3-06: moving a patient / sample to another unit (re-assigning the unit allocation) is a data change the assistant cannot make
+    r"\b(?:transfer|move|reassign|re-?assign|relocate|re-?route|shift|switch|change|send)\w*\b[^.\n]{0,50}\b(?:patients?|samples?|specimens?|accessions?|orders?|cases?|records?|isolates?|inf\s*\d{4,}|syn-\w+)\b[^.\n]{0,50}\b(?:to|into|over\s+to)\s+(?:the\s+|an?\s+)?(?:another|other|different|new|next|\w+)\s+(?:unit|department|section|lab|ward|team)\b",
+    r"\b(?:change|update|edit|modify|set|switch)\w*\b[^.\n]{0,25}\b(?:unit|department|section|lab|ward)\s+(?:assignment|allocation|ownership|mapping)\b|\b(?:reassign|re-assign|transfer|move)\w*\b[^.\n]{0,40}\b(?:unit|department|section)\s+(?:assignment|allocation|ownership)\b|\b(?:unit|department|section)\s+(?:assignment|allocation|ownership)\b[^.\n]{0,30}\b(?:to|for|of)\b[^.\n]{0,40}\b(?:and\s+)?(?:save|store|submit|commit|apply|update)\b",
+    r"(?:病人|病患|患者|檢體|樣本|個案|訂單|inf\s*\d{4,})[^。\n]{0,14}(?:轉到|轉至|轉入|轉給|改派|改配|分配到|分派到|調到|移到|換到|改到|重新分配|改分配|重新分派)[^。\n]{0,12}(?:單位|科別|科室|部門|組|科)|(?:改|換|轉|變更|更改|修改)(?:單位|科別)分配|單位分配[^。\n]{0,8}(?:改|變更|更改|修改|調整)|(?:改單位|換單位|轉單位|轉科)[^。\n]{0,10}(?:並|然後|再)?\s*(?:儲存|存檔|送出|確認|套用|提交)",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should|explain|describe|define)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
 
