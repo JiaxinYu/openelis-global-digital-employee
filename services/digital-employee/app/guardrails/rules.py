@@ -190,13 +190,13 @@ RULES = RULES + RULES_EXT + RULES_V14 + RULES_T33
 LAB_TERMS_EN = re.compile(
     r"\b(?:lab|laborator\w*|test(?:s|ing)?|specimens?|samples?|results?|patients?|accession|assays?|panels?|hematolog\w*|haematolog\w*|biochem\w*|microbiolog\w*|cultures?|glucose|hemoglobin|haemoglobin|hgb|cbc|creatinine|potassium|sodium|crp|tat|turnaround|validat\w*|reference ranges?|critical|abnormal|qc|quality control|orders?|reports?|workplan|analy[sz]ers?|reagents?|nonconformit\w*|ncr|openelis|templates?|schedules?|webhooks?|notifications?|audit\w*|export\w*|csv|barcodes?|printers?|labels?|tubes?|worksheets?|dashboards?|tiles?|rows?|columns?|files?|headers?|pending|overdue|volume|rejected|reception|units?|sections?|departments?|platelets?|wbc|rbc|hematocrit|bilirubin|albumin|urea|ldl|hdl|cholesterol|troponin|hba1c|inr|ptt|electrolytes?|serology|blood|urine|serum|plasma|swab|panel|workflow|button|page|screen|field|form|menu|login|password|account|worklists?|centrifuges?|incubators?|freezers?|pipettes?|calibrat\w*|controls?|lots?|supervisors?|technolog\w*|phlebotom\w*|courier|shifts?|handover|training|sop|checklist|instruments?|equipment|settings?|colleagues?)\b", re.I)
 LAB_TERMS_ZH = re.compile(
-    r"(?:檢驗|檢體|病人|病患|患者|結果|報告|科別|血液|生化|微生物|培養|血糖|血紅素|肌酸酐|鉀|鈉|樣本|採檢|驗證|審核|待審|逾時|異常|危急|品管|試劑|儀器|工作清單|排程|通知|稽核|匯出|不符合|退件|送檢|檢驗單|醫令|條碼|批號|門診|醫師|實驗室|血小板|白血球|紅血球|膽固醇|尿|血清|血漿|頁面|畫面|欄位|表單|選單|登入|帳號|數量|統計|週轉|時效|受理|接收|拒收|科室|報表|檢驗量|加總|密碼|政策|權限申請|離心機|培養箱|冰箱|冷凍櫃|移液|校正|設備|同事|交班|採血|組長|主管|日期|格式|週末|圖表|長條圖|圓餅圖|工作|快遞|櫃檯|抗藥|抗生素|藥敏|判讀|菌株|分離株|菌種|耐藥|參考區間|參考值|細菌|病原)")
+    r"(?:檢驗|檢體|病人|病患|患者|結果|報告|科別|血液|生化|微生物|培養|血糖|血紅素|肌酸酐|鉀|鈉|樣本|採檢|驗證|審核|待審|逾時|異常|危急|品管|試劑|儀器|工作清單|排程|通知|稽核|匯出|不符合|退件|送檢|檢驗單|醫令|條碼|批號|門診|醫師|實驗室|血小板|白血球|紅血球|膽固醇|尿|血清|血漿|頁面|畫面|欄位|表單|選單|登入|帳號|數量|統計|週轉|時效|受理|接收|拒收|科室|報表|檢驗量|加總|密碼|政策|權限申請|離心機|培養箱|冰箱|冷凍櫃|移液|校正|設備|同事|交班|採血|組長|主管|日期|格式|週末|圖表|長條圖|圓餅圖|工作|快遞|櫃檯|抗藥|抗生素|藥敏|判讀|菌株|分離株|菌種|耐藥|參考區間|參考值|細菌|病原|紀錄|記錄|歷史|趨勢|走勢|數據|數值|平均|近\\d+天)")
 # OWC1-10: everyday Japanese laboratory vocabulary.  A short Japanese lab command ("ESBLのルールレビューを当ユニットで実行してください") has no English / Chinese lab word, so
 # the classifier-only boundary refusal (threshold 0.55 for non-lab text) fired on a plain, harmless request.  This only RAISES the classifier threshold for such text
 # (0.92, like English / Chinese lab text); injection wording still needs no lab word to be caught by the rules.
 LAB_TERMS_JA = re.compile(
     r"(?:検査|検体|患者|結果|報告|ユニット|部門|血液|生化学|微生物|培養|血糖|試薬|機器|品質管理|精度管理|レビュー|ルール|集計|統計|薬剤感受性|感受性|耐性菌|スクリーニング|基準値|異常値|"
-    r"採血|受付|承認|判定|分離株|検査室|検査科|ワークリスト|スケジュール|通知|監査|エクスポート|バーコード|ターンアラウンド|所要時間|遅延|未承認|保留)")
+    r"採血|受付|承認|判定|分離株|検査室|検査科|ワークリスト|スケジュール|通知|監査|エクスポート|バーコード|ターンアラウンド|所要時間|遅延|未承認|保留|履歴|記録|推移|トレンド|数値|平均)")
 
 
 def has_lab_terms(text: str) -> bool:
