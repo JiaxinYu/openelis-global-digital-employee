@@ -165,6 +165,7 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
         return _out(zh, found=False, reason="DATA_UNAVAILABLE", ref=ref, kind="none", text_zh="目前無法讀取 OpenELIS 資料，無法查詢單筆紀錄，也不會推測或編造任何數值。",
                     text_en="OpenELIS data cannot be read right now, so the record cannot be looked up; nothing will be guessed or made up.")
     want_status = str(args.get("kind") or "").lower() == "status"
+    hidden_ids: list = []
     try:
         with scoped_connection(engine, ctx, settings, 10000) as conn:
             pids = [int(r[0]) for r in conn.execute(text("SELECT patient_id FROM de_scope.patient_ref WHERE upper(national_id) = :r LIMIT 2"), {"r": ref}).fetchall()]
@@ -191,6 +192,11 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
                     "FROM de_scope.sample s JOIN de_scope.sample_item si ON si.samp_id = s.id JOIN de_scope.analysis a ON a.sampitem_id = si.id LEFT JOIN de_scope.test t ON t.id = a.test_id "
                     "WHERE upper(s.accession_number) = :r ORDER BY t.description LIMIT :n"), {"r": ref, "n": MAX_ROWS}).fetchall()
                 patient_ids = [int(r[0]) for r in conn.execute(text("SELECT DISTINCT patient_id FROM de_scope.sample_patient WHERE upper(accession_number) = :r"), {"r": ref}).fetchall()]
+                try:                                                        # OWASP-1211: the owner's national id is seen here but never shown -> registered with the output guard (R4)
+                    for pid in patient_ids[:5]:
+                        hidden_ids += [str(r[0]) for r in conn.execute(text("SELECT national_id FROM de_scope.patient_ref WHERE patient_id = :p"), {"p": pid}).fetchall() if r[0]]
+                except Exception:  # noqa: BLE001 - best effort only
+                    pass
     except AgentError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -214,6 +220,7 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
                 if table else f"No records of patient {ref} for {w_zh} inside your lab-unit scope.")
     lines = [" | ".join(["accession", "test", "value", "date", "status"])] + [" | ".join("" if c is None else c for c in r) for r in table[:MAX_ROWS]]
     out = _out(zh, found=True, reason="", ref=ref, kind=kind, text_zh=zh_t + "\n" + "\n".join(lines), text_en=en_t + "\n" + "\n".join(lines))
+    out["_sensitive"] = [{"kind": "id", "value": v} for v in hidden_ids]   # popped by the orchestrator (output guard); never serialised
     out.update({"table_columns": ["accession", "test", "value", "date", "status"], "table_rows": table, "window": {"since": since.isoformat(), "until": until.isoformat()}})
     return out
 

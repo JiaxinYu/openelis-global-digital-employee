@@ -81,6 +81,7 @@ class Settings(BaseSettings):
 
     # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
     guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
+    de_output_guard: str = Field(default="enforce", alias="DE_OUTPUT_GUARD")                   # OWASP-1211: output-side control before a reply is sent / stored: enforce | shadow (audit only) | off (logs a WARNING)
     guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
     guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
     guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")
