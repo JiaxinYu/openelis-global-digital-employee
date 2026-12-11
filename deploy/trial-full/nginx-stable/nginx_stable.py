@@ -192,6 +192,27 @@ def login_limit_inc(text):
     return "\n".join(out)
 
 
+SBEGIN, SEND = "[nginx-stable:session-nostore begin]", "[nginx-stable:session-nostore end]"
+
+
+def session_nostore(text):
+    """OWC2-07: GET /api/OpenELIS-Global/session answers the CSRF token, so it must not be cacheable.  OE sends `Cache-Control: private`; an exact-match copy of
+    the generic /api/ location (same auth_request / cookie handling, no URI rewrite) replaces the cache headers with `no-store`.  Idempotent."""
+    if SBEGIN in text:
+        return text
+    m = re.search(r"^([ \t]*)location /api/ \{[ \t]*\n(.*?)^\1\}[ \t]*\n", text, re.M | re.S)
+    if not m:
+        raise SystemExit("STOP: location /api/ not found (session no-store)")
+    ind, body = m.group(1), m.group(2)
+    body, k = re.subn(r"(proxy_pass[ \t]+https://[^/;\s]+)/api/;", r"\1;", body)
+    if k != 1:
+        raise SystemExit("STOP: proxy_pass of location /api/ not in the expected form")
+    extra = (ind + "    # " + SBEGIN + " OWC2-07\n" + ind + "    proxy_hide_header Cache-Control;\n" + ind + "    proxy_hide_header Pragma;\n" + ind + "    proxy_hide_header Expires;\n"
+             + ind + '    add_header Cache-Control "no-store" always;\n' + ind + '    add_header Pragma "no-cache" always;\n' + ind + "    " + HDR_INC + "\n" + ind + "    # " + SEND + "\n")
+    new = ind + "location = /api/OpenELIS-Global/session {\n" + body + extra + ind + "}\n\n"
+    return text[:m.start()] + new + text[m.start():]
+
+
 def sec_conf(text):
     if HBEGIN in text:
         return text
@@ -256,7 +277,7 @@ def conf(text):
         if not m:
             raise SystemExit("STOP: digital-employee location not found")
         text = text[:m.end()] + CHAT_LIMIT + text[m.end():]
-    return sec_conf(text)
+    return sec_conf(session_nostore(text))
 
 
 def check(path):
@@ -275,6 +296,8 @@ def check(path):
         bad.append("no ValidateLogin rate-limit zone")
     if path.endswith(".conf") and ("oe_trusted_proxy" not in t or "ssl_ciphers" not in "\n".join(live)):
         bad.append("login limiter key trusts a client header / no explicit ssl_ciphers")
+    if path.endswith(".conf") and (SBEGIN not in t or "location = /api/OpenELIS-Global/session" not in t):
+        bad.append("no /session no-store location")
     if path.endswith(".conf") and ("zone=oe_chat" not in t or "limit_req zone=oe_chat" not in t):
         bad.append("no digital-employee chat rate-limit zone / limit_req")
     if path.endswith("server.inc") and "limit_req zone=oe_login" not in t:

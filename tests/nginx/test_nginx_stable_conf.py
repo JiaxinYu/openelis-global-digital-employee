@@ -168,7 +168,7 @@ def test_sast07_every_add_header_location_includes_the_snippet():
 
 def test_sast07_transform_adds_headers_idempotently_and_check_flags_missing(tmp_path):
     once = ns.conf(LEGACY_IN.read_text())
-    assert ns.conf(once) == once and once.count(ns.HDR_INC) == 1
+    assert ns.conf(once) == once and once.count(ns.HDR_INC) == 2      # server level + the OWC2-07 /session location (own add_header)
     inc = ns.sec_inc(ns.cookie(LEGACY_INC.read_text()))
     assert ns.sec_inc(inc) == inc and inc.count(ns.HDR_INC) == 3
     f = tmp_path / "x.conf"
@@ -430,3 +430,27 @@ def test_owc1_02_real_nginx_accepts_the_generated_geo_map(tmp_path):
     cfg.write_text("events {}\nhttp {\n" + zone + "\n server { listen 127.0.0.1:0; location / { return 200; } }\n}\n")
     r = subprocess.run(["nginx", "-t", "-c", str(cfg), "-p", str(tmp_path)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# OWC2-07: GET /session answers the CSRF token -> Cache-Control: no-store, with the same ACL gate and security headers as /api/
+def test_session_location_is_no_store_with_acl_gate_and_security_headers():
+    conf = REF_CONF.read_text()
+    b = block(conf, "location = /api/OpenELIS-Global/session {")
+    d = live(b)
+    assert any('add_header Cache-Control "no-store" always;' in l for l in d)
+    assert any("proxy_hide_header Cache-Control;" in l for l in d)                    # OE's own `private` must not be sent next to it
+    assert any("include /etc/nginx/acl/auth_request.inc;" in l for l in d)           # superseded / disabled / idle sessions are still decided by the gateway
+    assert any("include /etc/nginx/acl/security_headers.inc;" in l for l in d)       # add_header here resets the inherited security headers
+    assert any(re.match(r"\s*proxy_pass\s+https://oe\.openelis\.org:8443;", l) for l in d)   # no URI part: the original URI is passed on unchanged
+    assert any("proxy_cookie_flags ~ samesite=lax;" in l for l in d)
+    assert ns.session_nostore(conf) == conf and ns.check(str(REF_CONF)) == []        # idempotent
+
+
+def test_patch_nginx_gates_the_session_location_too(tmp_path):
+    src = LEGACY_IN.read_text()
+    f = tmp_path / "n.conf"; f.write_text(ns.conf(src).replace("# ACL-BEGIN", "# X-BEGIN"))
+    f.write_text(re.sub(r"[ \t]*# X-BEGIN.*?# ACL-END\n", "", f.read_text(), flags=re.S))
+    r = subprocess.run([sys.executable, str(ROOT / "deploy" / "access-control" / "scripts" / "patch_nginx.py"), "apply", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = f.read_text()
+    assert "auth_request.inc" in block(out, "location = /api/OpenELIS-Global/session {")

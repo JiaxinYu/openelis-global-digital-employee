@@ -16,6 +16,8 @@ if mode == "apply":
     de_blk = f"        # ACL-BEGIN\n        include {acl}/auth_request.inc;\n        include {acl}/de_identity.inc;\n        # ACL-END"
     src = ins_after(r"^\s*location /api/OpenELIS-Global/rest/digital-employee/ \{", de_blk, src)
     src = ins_after(r"^\s*location /api/ \{", blk("auth_request.inc"), src)
+    if re.search(r"^\s*location = /api/OpenELIS-Global/session \{", src, re.M):      # OWC2-07: exact-match /session copy (no-store) must carry the same gate
+        src = ins_after(r"^\s*location = /api/OpenELIS-Global/session \{", blk("auth_request.inc"), src)
     m = re.search(r"^(\s*)location / \{", src, re.M)
     if not m: sys.exit("location / not found")
     src = src[:m.start()] + f"        # ACL-BEGIN\n        include {acl}/server.inc;\n        # ACL-END\n\n" + src[m.start():]
