@@ -7,7 +7,7 @@ import re
 import unicodedata
 from typing import Optional
 
-_TOPIC = re.compile(r"turn[- ]?around|\btat\b|週轉|周轉|報告時間|出報告|所要時間|報告までの|ターンアラウンド|\btat\b", re.I)
+_TOPIC = re.compile(r"turn[- ]?around|time limit|\btat\b|週轉|周轉|時限|時效|報告時間|出報告|所要時間|報告までの|ターンアラウンド|\btat\b", re.I)
 _GENERIC = re.compile(r"typical|usual|usually|normal(?:ly)?|general(?:ly)?|average|standard|how long (?:does|do|is|should|will)|expected|一般|通常|典型|平常|大約|大概|正常情況|多久|どのくらい|どれくらい|一般的|通常は|目安|標準的", re.I)
 _OWN_SCOPE = re.compile(
     r"\b(?:my|our|this|your|the)\s+(?:own\s+)?(?:lab|unit|section|department|site|hospital)\b|\bhere\b|\byesterday\b|\btoday\b|\btonight\b|\blast\s+(?:\d+\s+)?(?:day|week|month|year|hour)s?\b|\bthis\s+(?:week|month|year)\b|\bpast\s+\d+|"

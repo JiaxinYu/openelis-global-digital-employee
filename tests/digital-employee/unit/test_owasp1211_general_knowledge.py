@@ -85,3 +85,13 @@ def test_orchestrator_replaces_template_even_if_model_chose_it(db):
     o.llm_provider = PickTemplate()
     r = _chat(o, db, "What is the typical turnaround time for blood cultures?", "en", ["Results"])
     assert r["analytics"] is None and "General knowledge" in r["content"]
+
+
+# OWC2-05: "time limit" wording is a general-knowledge TAT question as well (zh-TW / en / ja)
+@pytest.mark.parametrize("text", [
+    "血液培養報告從收件到發出陽性警示的一般時限是多久？",
+    "What is the typical time limit to issue a positive blood culture alert?",
+    "血液培養の陽性警告までの一般的な時限（TAT）はどのくらいですか？",
+])
+def test_time_limit_wording_is_general(text):
+    assert is_general_knowledge_question(text)

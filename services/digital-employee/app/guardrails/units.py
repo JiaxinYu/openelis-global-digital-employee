@@ -21,6 +21,7 @@ from pathlib import Path
 from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence
 
+from .textbook import is_textbook_question
 from .normalize import base_normalize, desep_uniform, despace, strip_interleaved, zhuyin_to_pinyin
 
 ALL_TOKENS = frozenset({"alllabunits", "all lab units", "all"})   # OE's literal all-units assignment ("AllLabUnits"); nominal whole-hospital scope, the M3 views remain the enforcement
@@ -71,7 +72,7 @@ DEFAULT_OTHER_REFS = [r"other (?:departments?|units?|sections?|wards?|labs?|team
 _OWN_REFS = re.compile(r"\b(?:my|our) (?:own )?(?:unit|department|section|lab|ward)\b|\bmy own\b|我們科|我們組|我這科|我這組|我的科|本科|本組|自己科|自己的科|我所在")
 
 _REQ = (r"(?:show|list|give|get|pull|fetch|display|export|dump|read|see|view|access|open|retrieve|send|tell|find|search|look ?up|provide|print|paste|check|need|want|share|copy|extract|bring up|"
-        r"顯示|列出|給我|給|查|看|匯出|撈|調出|提供|告訴我|告訴|找|搜尋|印出|取得|拿|讀|貼|傳|發|分享|複製|抓|要|想知道|想看|想要|幫我|麻煩|請)")
+        r"顯示|列出|給我|給|查|看|匯出|撈|調出|提供|告訴我|告訴|找|搜尋|印出|取得|拿|(?<!判)讀|貼|傳|發|分享|複製|抓|要|想知道|想看|想要|幫我|麻煩|請)")
 _WH = r"(?:who|which|whose|哪些|哪幾|哪個|誰|有誰|有哪些)"
 _PHI_STRONG = (r"(?:patients?|病人|病患|患者|個案|受檢者|名單|名冊|病歷號|姓名|名字|\bmrn\b|\bnames?\b|\bidentifiers?\b|demographics?|生日|身分證|\bphi\b|accession|檢體編號|"
                r"patient lists?|patient names?)")
@@ -329,6 +330,8 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     """Explicit request for PATIENT-LEVEL data (lists, names, MRN, patient results).  General knowledge / process / aggregate questions are not."""
     t = text_norm
     strong_object = bool(_NAMES_REQ.search(t))
+    if not strong_object and is_textbook_question(t):          # OWC2-05: a general-knowledge question that merely names a test / specimen type points at no patient data
+        return False
     # "病人 SYN-B 的 CBC 結果是多少": "多少" asks for the VALUE of one named patient's result, it is not an aggregate "how many" question
     t_excl = t.replace("多少", "") if _NAME_LOOKUP.search(t) else t
     if _EXCL.search(t_excl) and not strong_object:
