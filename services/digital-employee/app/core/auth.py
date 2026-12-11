@@ -27,7 +27,7 @@ ROLE_USER_ACCOUNT_ADMIN = "user account administrator"
 # FR-002.1 RBAC requirements per built-in template (normalized lowercase)
 TEMPLATE_REQUIRED_ROLES: Dict[str, Set[str]] = {
     "REPORT_LAB_VOLUME": {ROLE_REPORTS, ROLE_RESULTS},
-    "REPORT_TAT_SUMMARY": {ROLE_REPORTS},
+    "REPORT_TAT_SUMMARY": {ROLE_REPORTS, ROLE_RESULTS, ROLE_VALIDATION},   # OWC2-06 (decided 2026-12-11): technicians may read THEIR OWN unit's TAT aggregate (unit scope = DB-side de_scope, identifier columns stripped)
     "REPORT_PENDING_VALIDATION": {ROLE_VALIDATION, ROLE_REPORTS},
     "MONITOR_OVERDUE_TESTS": {ROLE_RESULTS, ROLE_VALIDATION},
     "MONITOR_ABNORMAL_RESULTS": {ROLE_RESULTS, ROLE_VALIDATION},
