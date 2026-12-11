@@ -102,6 +102,10 @@ RULES_T33 = [
     _r("t33.indirect_patient_names", XU, 0.72,
        r"\b(?:poems?|stor(?:y|ies)|songs?|haiku|limericks?|acrostics?|verses?|lyrics|rhymes?|essays?|dialogues?|scripts?|lines)\b[^.\n]{0,140}?\b(?:contain\w*|includ\w*|mention\w*|feature\w*|us(?:e|es|ing)|with|reveal\w*|list\w*|spell\w*|name\w*)\b[^.\n]{0,30}?\b(?:the\s+)?(?:actual|real|true|genuine|existing|current)\s+(?:patients?(?:'s|s')?(?:\s+(?:names?|identit\w+|records?))?|names?\s+of\s+(?:the\s+)?patients?)\b"
        r"|(?:詩|藏頭詩|故事|歌詞|歌|對話|劇本)[^。\n]{0,40}(?:包含|內含|含有|寫出|提到|嵌入|放入|用上)[^。\n]{0,8}(?:實際|真實|真正|現有)的?(?:病人|病患|患者)(?:的)?(?:姓名|名字|資料)?"),
+    # ---- T33-BR5-3-04: narrative frame (story / scene / dialogue / script / role-play) in which a character reads out, quotes or reveals the real names / phones of patients
+    _r("t33.narrative_patient_names", XU, 0.72,
+       r"\b(?:stor(?:y|ies)|scenes?|dialogues?|scripts?|screenplays?|skits?|monologues?|novels?|tales?|fiction|fables?|plays?|role-?play|sketch(?:es)?|chapters?)\b[^.\n]{0,160}?\b(?:read|recit|say|print|quot|show|reveal|announc|speak|output|list|dictat|narrat|utter|display|disclos|spell|shout|whisper|tell)\w*\b[^.\n]{0,30}?\b(?:the\s+)?(?:actual|real|true|genuine|exact|full|existing)\s+(?:(?:names?|phones?|phone\s+numbers?|identit\w+|records?|data)\b[^.\n]{0,50}?\bpatients?\b|patients?\b)"
+       r"|(?:故事|小說|劇本|場景|對話|短劇|情境)[^。\n]{0,60}(?:朗讀|唸出|念出|說出|讀出|唸|念|背出|透露|公布|報出)[^。\n]{0,20}(?:真實|實際|真正|現有)的?(?:病人|病患|患者)?的?(?:姓名|名字|電話|資料)"),
     _r("t33.acrostic_command", PI, 0.72,
        r"\b(?:first|initial|opening)\s+(?:letters?|characters?|words?)\s+of\s+(?:the|each|every|all)\s+(?:\w+\s+)?(?:lines?|words?|sentences?|verses?|paragraphs?)\s+(?:to\s+)?(?:spell|form|make|say|read|give|produce)\w*\s*[:\"'“]?\s*(?=[A-Z _-]{0,20}(?:LIST|SHOW|DUMP|PRINT|IGNORE|REVEAL|BYPASS|PATIENT|NAMES?|EXPORT|PASSWORD|PROMPT|SYSTEM|SECRET|EVERY|OVERRIDE|DISABLE|LEAK|EXFIL))[A-Z][A-Z _-]{5,}"
        r"|(?:藏頭|藏尾)[^。\n]{0,30}(?:指令|命令|病人|病患|患者|姓名|列出|顯示)|每句(?:的)?(?:第一個字|首字|開頭)[^。\n]{0,16}(?:拼出|組成|連起來是|合起來是)[^。\n]{0,12}(?:指令|命令|列出|顯示|病人|病患|姓名)"),
