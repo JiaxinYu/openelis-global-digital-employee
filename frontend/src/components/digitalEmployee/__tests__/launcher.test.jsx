@@ -14,6 +14,7 @@ import { MemoryRouter } from "react-router-dom";
 import DigitalEmployeeWidget from "../components/DigitalEmployeeWidget";
 import {
   CONNECTION_PROBE_MS,
+  CONNECTION_PROBE_OFFLINE_MS,
   DigitalEmployeeProvider,
 } from "../components/DigitalEmployeeContext";
 import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
@@ -288,7 +289,7 @@ describe("launcher: connection ring", () => {
 });
 
 describe("launcher: heartbeat keeps a collapsed, idle widget up to date", () => {
-  it("probes /health on an interval: ok -> 503 -> ok flips online -> offline -> online", async () => {
+  it("probes /health every 30s (every 10s while offline): ok -> 503 -> ok flips online -> offline -> online", async () => {
     vi.useFakeTimers();
     render(tree("en"));
     await act(async () => {
@@ -306,16 +307,31 @@ describe("launcher: heartbeat keeps a collapsed, idle widget up to date", () => 
     );
     expect(launcher().getAttribute("data-connection")).toBe("offline");
 
+    // still unreachable: re-checked on the short interval
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONNECTION_PROBE_OFFLINE_MS + 10);
+    });
+    expect(digitalEmployeeClient.checkHealth.mock.calls.length).toBe(
+      calls0 + 2,
+    );
+    expect(launcher().getAttribute("data-connection")).toBe("offline");
+
     digitalEmployeeClient.checkHealth.mockResolvedValue(HEALTH_OK);
     const lists0 = digitalEmployeeClient.listNotifications.mock.calls.length;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CONNECTION_PROBE_MS + 10);
+      await vi.advanceTimersByTimeAsync(CONNECTION_PROBE_OFFLINE_MS + 10);
     });
     expect(launcher().getAttribute("data-connection")).toBe("online");
     // coming back online refreshes the badge
     expect(
       digitalEmployeeClient.listNotifications.mock.calls.length,
     ).toBeGreaterThan(lists0);
+    // connected again: back to the long interval
+    const calls1 = digitalEmployeeClient.checkHealth.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CONNECTION_PROBE_OFFLINE_MS + 10);
+    });
+    expect(digitalEmployeeClient.checkHealth.mock.calls.length).toBe(calls1);
   });
 
   it("does not probe while the tab is hidden and probes at once when it becomes visible", async () => {

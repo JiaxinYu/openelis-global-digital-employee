@@ -28,8 +28,10 @@ import {
   setStoredFontSize,
 } from "../i18n/messages";
 
-// How often the connection to the Digital MT backend is re-checked (GET /health).
+// How often the connection to the Digital MT backend is re-checked (GET /health):
+// every 30 s while it answers, every 10 s while it is unreachable (quick return to "connected").
 export const CONNECTION_PROBE_MS = 30000;
+export const CONNECTION_PROBE_OFFLINE_MS = 10000;
 
 const DigitalEmployeeContext = createContext(null);
 
@@ -386,9 +388,9 @@ export function DigitalEmployeeProvider({ children }) {
 
   // Connection heartbeat. isOffline used to change only as a side effect of other API calls, so a
   // collapsed, idle widget (SSE connected = no polling at all) could show a stale status for a long
-  // time. A cheap GET /health every CONNECTION_PROBE_MS keeps the header dot and the launcher ring
-  // honest; it is skipped while the tab is hidden and re-run as soon as the tab is visible again or
-  // the browser reports a network change.
+  // time. A cheap GET /health every CONNECTION_PROBE_MS (CONNECTION_PROBE_OFFLINE_MS while offline)
+  // keeps the header dot and the launcher ring honest; it is skipped while the tab is hidden and
+  // re-run as soon as the tab is visible again or the browser reports a network change.
   const isOfflineRef = useRef(isOffline);
   useEffect(() => {
     isOfflineRef.current = isOffline;
@@ -397,6 +399,17 @@ export function DigitalEmployeeProvider({ children }) {
     if (!isAuthenticated) return undefined;
     let active = true;
     let inFlight = false;
+    let timer = null;
+    const schedule = () => {
+      if (!active) return;
+      clearTimeout(timer);
+      timer = setTimeout(
+        tick,
+        isOfflineRef.current
+          ? CONNECTION_PROBE_OFFLINE_MS
+          : CONNECTION_PROBE_MS,
+      );
+    };
     const probe = async () => {
       if (!active || inFlight) return;
       if (typeof document !== "undefined" && document.hidden) return;
@@ -415,11 +428,18 @@ export function DigitalEmployeeProvider({ children }) {
         }
       } catch (err) {
         if (active) handleApiError(err);
+        // the ref follows the state one render later; the next delay must already be the short one
+        if (err && err.isOffline) isOfflineRef.current = true;
       } finally {
         inFlight = false;
+        schedule(); // also after a probe triggered by a visibility / network event
       }
     };
-    const timer = setInterval(probe, CONNECTION_PROBE_MS);
+    const tick = async () => {
+      await probe();
+      schedule();
+    };
+    schedule();
     const onVisible = () => {
       if (!document.hidden) probe();
     };
@@ -428,7 +448,7 @@ export function DigitalEmployeeProvider({ children }) {
     window.addEventListener("offline", probe);
     return () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", probe);
       window.removeEventListener("offline", probe);
