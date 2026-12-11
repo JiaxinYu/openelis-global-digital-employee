@@ -104,6 +104,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if response.status_code >= 400:
             metrics_registry.inc("http_errors_total")
         response.headers["X-Request-Id"] = request_id
+        if request.url.path != "/health":
+            response.headers["Cache-Control"] = "no-store"          # OWC1-14 (ASVS 8.2.1): conversations, audit logs, chat answers and the session are never cached by browsers / proxies
+            response.headers["Pragma"] = "no-cache"
         logger.info(
             "HTTP request completed",
             extra={

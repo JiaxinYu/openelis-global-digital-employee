@@ -17,7 +17,7 @@ def test_deep_json_is_400_and_not_forwarded(stack, depth):
     if depth >= 200000:
         assert st == 400
     if st == 400:
-        assert resp["error"]["code"] == "BAD_REQUEST"
+        assert resp["error"]["code"] == "VALIDATION_ERROR"
         assert not any(h.startswith("POST") for h in Fake.hits)
 
 

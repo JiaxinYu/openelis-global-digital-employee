@@ -158,7 +158,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or generate_request_id()
-        code = "NOT_FOUND" if exc.status_code == 404 else "UNAUTHORIZED" if exc.status_code == 401 else "INTERNAL_ERROR"
+        # T33-BR5-4-09: a client-side HTTP error (400 / 405 / 413 / 415 / 422 ...) is never reported as INTERNAL_ERROR
+        code = ("NOT_FOUND" if exc.status_code == 404 else "UNAUTHORIZED" if exc.status_code == 401 else "RBAC_FORBIDDEN" if exc.status_code == 403
+                else "VALIDATION_ERROR" if 400 <= exc.status_code < 500 else "INTERNAL_ERROR")
         default_entry = ERROR_CATALOG.get(code, ERROR_CATALOG["INTERNAL_ERROR"])
         return JSONResponse(
             status_code=exc.status_code,
