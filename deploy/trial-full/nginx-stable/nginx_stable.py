@@ -48,6 +48,23 @@ LOGIN_LIMIT = """    # %s RT-EXT-F1
     limit_req zone=oe_login burst=8 nodelay;
     # %s
 """ % (LBEGIN, LEND)
+# RT-01: separate per-client-IP limit for POST .../rest/digital-employee/chat (the per-user limit lives in the DE app; this one is the coarse per-IP backstop).
+# Implemented as a keyed zone + one limit_req line inside the EXISTING DE prefix location, so the location's proxy settings / ACL includes are not duplicated and
+# every other DE sub-path (and every other method) maps to an empty key = not counted.  Key variable $oe_login_ip is defined by the login-limit block above.
+CBEGIN, CEND = "[nginx-stable:chat-limit begin]", "[nginx-stable:chat-limit end]"
+CHAT_ZONE = """    # %s RT-01: per-client-IP rate limit on POST /rest/digital-employee/chat only (same client key as the login limit).  60 req/min + burst 20; over the limit -> 429
+    # (limit_req_status 429 above).  Other DE sub-paths, other methods and all other locations map to an empty key (not counted).
+    map "$request_method:$uri" $oe_chat_limit_key {
+        default "";
+        "~^POST:/api/OpenELIS-Global/rest/digital-employee/chat/?$" $oe_login_ip;
+    }
+    limit_req_zone $oe_chat_limit_key zone=oe_chat:10m rate=60r/m;
+    # %s
+""" % (CBEGIN, CEND)
+CHAT_LIMIT = """        # %s RT-01
+        limit_req zone=oe_chat burst=20 nodelay;
+        # %s
+""" % (CBEGIN, CEND)
 # RT-AB-A: the `lang` query parameter feeds Spring's LocaleChangeInterceptor (setParamName("lang")), which throws on an empty / malformed value -> HTTP 500 for an
 # unauthenticated request.  Allowed values = the locale bundles the product ships (frontend/src/languages/*.json, backend message_{en,es,fr}.properties)
 # plus zh-TW, registered in clinlims.supported_locale by the astai zh-TW locale package (deploy/zh-tw-locale/supported_locale.sql; frontend assets/messages-zh_TW-*.js).
@@ -210,6 +227,15 @@ def conf(text):
     if LBEGIN not in text:
         m = re.search(r"^[ \t]*http[ \t]*\{[ \t]*\n", text, re.M)
         text = text[:m.end()] + LOGIN_ZONE + text[m.end():]
+    if CBEGIN not in text:
+        m = re.search(r"^[ \t]*# " + re.escape(LEND) + r"[ \t]*\n", text, re.M)
+        if not m:
+            raise SystemExit("STOP: login-limit block not found (chat limit needs $oe_login_ip)")
+        text = text[:m.end()] + CHAT_ZONE + text[m.end():]
+        m = re.search(r"^[ \t]*location[ \t]+/api/OpenELIS-Global/rest/digital-employee/[ \t]*\{[ \t]*\n", text, re.M)
+        if not m:
+            raise SystemExit("STOP: digital-employee location not found")
+        text = text[:m.end()] + CHAT_LIMIT + text[m.end():]
     return sec_conf(text)
 
 
@@ -227,6 +253,8 @@ def check(path):
         bad.append("no lang validation block")
     if path.endswith(".conf") and "zone=oe_login" not in t:
         bad.append("no ValidateLogin rate-limit zone")
+    if path.endswith(".conf") and ("zone=oe_chat" not in t or "limit_req zone=oe_chat" not in t):
+        bad.append("no digital-employee chat rate-limit zone / limit_req")
     if path.endswith("server.inc") and "limit_req zone=oe_login" not in t:
         bad.append("no ValidateLogin limit_req")
     if path.endswith("server.inc") and sum(l.count(HDR_INC) for l in live) < sum(1 for l in live if re.match(r"\s*add_header\b", l)):

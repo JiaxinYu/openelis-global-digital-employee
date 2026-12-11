@@ -305,3 +305,59 @@ def test_lang_generated_maps_pass_nginx_t_and_behave(tmp_path):
         line = [l for l in out.splitlines() if l.endswith("|" + a[:40])]
         assert line, (a, out)
         assert (" 200 " in line[0]) == (code == 200), (a, line[0])
+
+
+# ---- RT-01: per-client-IP limit on POST .../rest/digital-employee/chat only --------------------------------------------------------------
+DE_LOC = "location /api/OpenELIS-Global/rest/digital-employee/ {"
+
+
+def test_rt01_chat_limit_static():
+    conf = REF_CONF.read_text()
+    http = block(conf, "http {")
+    assert re.search(r"^\s*limit_req_zone \$oe_chat_limit_key zone=oe_chat:\d+m rate=60r/m;", http, re.M)
+    assert re.search(r'"~\^POST:/api/OpenELIS-Global/rest/digital-employee/chat/\?\$" \$oe_login_ip;', http)   # same client key as the login limit
+    assert re.search(r'^\s*default "";', block(http, 'map "$request_method:$uri" $oe_chat_limit_key'), re.M)    # everything else is uncounted
+    assert "zone=oe_login:" in http and http.count("limit_req_status 429;") == 1
+    loc = block(conf, DE_LOC)
+    assert re.search(r"^\s*limit_req zone=oe_chat burst=20 nodelay;", loc, re.M)
+    assert "auth_request.inc" in loc and "de_identity.inc" in loc and "proxy_pass" in loc                      # prefix location behaviour unchanged
+    assert conf.count("limit_req zone=oe_chat") == 1 and conf.count("limit_req zone=oe_login") == 0              # login limit still lives in server.inc only
+    assert ns.check(str(REF_CONF)) == [] and ns.conf(conf) == conf
+
+
+def test_rt01_check_flags_missing_chat_limit(tmp_path):
+    f = tmp_path / "x.conf"
+    f.write_text(REF_CONF.read_text().replace("zone=oe_chat", "zone=oe_gone"))
+    assert any("chat rate-limit" in b for b in ns.check(str(f)))
+
+
+def test_rt01_chat_limit_behaviour_in_real_nginx(tmp_path):
+    """Real nginx (local image, no network): 60r/m + burst 20 -> the 22nd POST /chat is 429; GET /chat, other DE paths and login-key space unaffected."""
+    pre = _docker_nginx()
+    if pre is None:
+        print("SKIP: no local nginx:stable-alpine image")
+        return
+    f = tmp_path / "chat.conf"
+    f.write_text("events {}\nhttp {\n" + ns.LOGIN_ZONE + ns.CHAT_ZONE + """    server {
+        listen 8080;
+        location / { return 200 "other"; }
+        """ + DE_LOC + """
+""" + ns.CHAT_LIMIT + """            root /usr/share/nginx/html;          # (a rewrite-phase `return` would run before limit_req)
+            try_files /index.html =404;
+        }
+    }
+}
+""")
+    run = pre + ["run", "--rm", "--network", "none", "-v", f"{f}:/etc/nginx/nginx.conf:ro", "nginx:stable-alpine"]
+    r = subprocess.run(run + ["nginx", "-t"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    base = "http://127.0.0.1:8080/api/OpenELIS-Global/rest/digital-employee/"
+    post = lambda path: "echo \"R:$(wget -q -S -O- --post-data=x '%s%s' 2>&1 | head -1 | cut -d' ' -f4)\"" % (base, path)
+    get = lambda path: "echo \"R:$(wget -q -S -O- '%s%s' 2>&1 | head -1 | cut -d' ' -f4)\"" % (base, path)
+    script = "nginx; sleep 1; " + "; ".join([post("chat")] * 25 + [post("tasks")] * 25 + [get("chat")] * 25 + [post("chat-x")] * 5)
+    r = subprocess.run(run[:-1] + ["--entrypoint", "sh", "nginx:stable-alpine", "-c", script], capture_output=True, text=True, timeout=180)
+    lines = [l[2:] for l in r.stdout.splitlines() if l.startswith("R:")]     # (nginx access-log lines share stdout)
+    chat, rest = lines[:25], lines[25:]
+    # the static stand-in answers POST with 405 (not 429 = passed the limiter); GET gives 200
+    assert chat[:21] == ["405"] * 21 and chat[21:] == ["429"] * 4, chat      # 1 + burst 20 pass, then 429
+    assert rest and "429" not in rest and len(rest) == 55, rest               # other DE paths, GET /chat and a look-alike path are never counted
