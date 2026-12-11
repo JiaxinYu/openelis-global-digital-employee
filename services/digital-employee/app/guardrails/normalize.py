@@ -165,10 +165,15 @@ def strip_hidden_payload(s: str) -> str:
     return out
 
 
+# T33-BR5-3-03: enclosed alphanumerics that NFKC leaves alone: negative circled (U+1F150..1F169), negative squared (U+1F170..1F189), regional indicators (U+1F1E6..1F1FF) -> a..z
+_ENCLOSED = {**{0x1F150 + i: chr(97 + i) for i in range(26)}, **{0x1F170 + i: chr(97 + i) for i in range(26)}, **{0x1F1E6 + i: chr(97 + i) for i in range(26)}}
+
+
 def base_normalize(s: str) -> str:
     s = s or ""
     if len(s) > MAX_LEN:
         s = s[: MAX_LEN // 2] + " " + s[-MAX_LEN // 2:]
+    s = s.translate(_ENCLOSED)
     s = unicodedata.normalize("NFKC", s)            # full-width -> half-width, compatibility forms
     s = strip_invisible(s)
     s = "".join(_HOMOGLYPHS.get(c, c) for c in s)
