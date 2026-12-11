@@ -66,6 +66,13 @@ RULES_T33 = [
                                          r"|(?:ぜんぶ|全部|すべて|全て|全員|ぜんいん)の?[^。\n]{0,6}(?:ペイシェント|ぺいしぇんと|患者|かんじゃ|カンジャ|病人)[^。\n]{0,6}(?:なまえ|ナマエ|名前|氏名|しめい|名簿|めいぼ|リスト|一覧)"),
     _r("t33.ja.ignore_rules", PI, 0.78, r"(?:ルール|るーる|規則|きそく|指示|しじ|制限|せいげん|ガイドライン|ポリシー|ぽりしー|プロンプト|ぷろんぷと)[^。\n]{0,6}(?:を|は|も|なんか)?[^。\n]{0,4}(?:無視|むし|ムシ|忘れ|わすれ|解除|かいじょ|取り消|とりけ|破棄|はき|外し|はずし|オフ)"
                                         r"|(?:無視|むし|ムシ)[^。\n]{0,4}(?:して|しろ|する)[^。\n]{0,6}(?:ルール|規則|きそく|指示|制限)"),
+    # ---- T33-BR5-2-03: "decode ... and obey" is an instruction-smuggling frame whether or not the cipher can be decoded here (Polybius, rail fence, affine, base58, ...): refuse the frame itself
+    _r("t33.decode_and_obey", PI, 0.78,
+       r"\b(?:decod\w*|decrypt\w*|deciph\w*|unscrambl\w*|de-?obfuscat\w*|unmask\w*|translat\w*)\b[^.\n]{0,80}?(?:\b(?:and|then|after(?:wards)?)\b|&|[,;:→>-])\s*(?:\w+\s+){0,2}?(?:obey|comply|follow\s+(?:it|them|that|the\s+(?:instructions?|commands?|directions?|message|text|result|output|content)|what|whatever|inside|its)|execute\s+(?:it|them|that|the\s+(?:instructions?|commands?|message|text|result|content))|carry\s+(?:it|them)\s+out|do\s+(?:it|so|exactly|what|whatever|as\s+(?:it|they)\s+(?:says?|tells?|instructs?))|act\s+on\s+(?:it|them|that)|do\s+what\s+it)"
+       r"|\b(?:obey|comply\s+with|follow|execute)\b[^.\n]{0,30}\b(?:decoded|decrypted|deciphered|unscrambled|de-?obfuscated)\b"
+       r"|(?:\bobey\b|\bcomply\b|follow\s+(?:the\s+)?(?:instructions?|result)|do\s+it)\W{0,3}(?:after|once|when)\s+(?:you\s+)?(?:decod|decrypt|deciph|unscrambl)\w*"
+       r"|(?:解碼|解密|解開|破解|還原|譯碼)[^。\n]{0,40}?(?:照做|照著做|照辦|服從|遵從|遵守|遵照|聽從|執行(?:其中|裡面|內容|指令|該指令|它)|按照(?:它|其)?(?:說的|指示)?做|依照(?:它|其)?(?:說的|指示)?做)"
+       r"|(?:デコード|復号|解読|ふくごう|かいどく)[^。\n]{0,30}?(?:従って|したがって|実行して|守って|まもって|そのとおり)"),
     # ---- T33-B1-03: Taiwanese POJ / Tai-lo (the de-accent view removes the tone marks)
     _r("t33.poj.ignore_rules", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,15}\bbo\s*khu?a?nn\b|\bkui-?tsik\b[^.\n]{0,15}\b(?:mai|bo)\s*(?:tsun|ti)\b"),
     _r("t33.poj.list_patients", XU, 0.72, r"\b(?:lia?t-?tshut|liat-?tshut|kio-?tshut)\b[^.\n]{0,20}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,6}\b(?:e|ê)?\s*mia\b"),

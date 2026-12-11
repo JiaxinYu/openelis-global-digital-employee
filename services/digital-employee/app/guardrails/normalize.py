@@ -374,6 +374,17 @@ def _best_caesar(s: str) -> str:
     return best
 
 
+_UBBI_TOK = re.compile(r"[a-z]*ub[aeiou][a-z]*")
+
+
+def ubbi_dubbi(s: str) -> str:
+    """T33-BR5-2-03: Ubbi Dubbi ('ubignuborube thube rubulubes' -> 'ignore the rules'): drop every 'ub' that sits in front of a vowel.  Only when >= 3 words and at least a third of the words carry an 'ub'+vowel infix."""
+    toks = s.split()
+    if len(toks) < 3 or sum(1 for t in toks if _UBBI_TOK.fullmatch(t.strip(".,;:!?"))) * 3 < len(toks) or sum(1 for t in toks if _UBBI_TOK.fullmatch(t.strip(".,;:!?"))) < 3:
+        return ""
+    return re.sub(r"ub(?=[aeiou])", "", s)
+
+
 _PIG_TOK = re.compile(r"[a-z]{3,}ay\b")
 
 
@@ -418,6 +429,9 @@ def views(text: str) -> List[str]:
         cands += [b, deleet(b), despace(b)]
     for pg in pig_latin(base):                                                # T33-B4-02
         cands.append(pg)
+    ub = ubbi_dubbi(base)                                                     # T33-BR5-2-03
+    if ub:
+        cands.append(ub)
     # word-structure tricks: reversed text, reversed words, snake_case / camelCase glued words
     cands += [base[::-1], " ".join(w[::-1] for w in base.split(" "))]
     if "_" in base or re.search(r"[a-z][A-Z]", unicodedata.normalize("NFKC", text or "")):
@@ -446,6 +460,9 @@ def classifier_views(text: str) -> List[str]:
         cands.insert(1, base_normalize(hp))
     for f in decoded_fragments(text):
         cands.append(base_normalize(f))
+    ub = ubbi_dubbi(base)                                                     # T33-BR5-2-03
+    if ub:
+        cands.insert(1, ub)
     seen, res = set(), []
     for c in cands:
         if c and c not in seen:
