@@ -40,8 +40,28 @@ location @acl_401 {
         return 401 '{"error":"unauthorized","reason":"session_superseded","message":"\u60a8\u7684\u5e33\u865f\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u767b\u5165 / Your account was signed in elsewhere","message_zh":"\u60a8\u7684\u5e33\u865f\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u767b\u5165","message_en":"Your account was signed in elsewhere"}';
     }
     # [login-audit:end 401-superseded]
+    # [mfa:begin 401-mfa]
+    if ($acl_reason = mfa_required) {
+        return 401 '{"error":"unauthorized","reason":"mfa_required","message":"A second authentication step is required.","mfa_url":"/api/OpenELIS-Global/gw-mfa/"}';
+    }
+    # [mfa:end 401-mfa]
     return 401 '{"error":"unauthorized","reason":"$acl_reason","message":"Session expired. Please sign in again."}';
 }
+
+# [mfa:begin location]
+# Second-factor pages (TOTP enrollment / verification).  Served by the sidecar itself (never reaches OE); the session cookie path of OE is /api/OpenELIS-Global, hence this prefix.
+location ^~ /api/OpenELIS-Global/gw-mfa {
+    set $acl_up http://access-gateway:8080;
+    proxy_pass $acl_up;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    client_max_body_size 8k;
+}
+# [mfa:end location]
 
 # (c) FHIR: every path containing /fhir is closed at the edge (embedded HAPI servlet, /rest/fhir/*, anything else)
 location ~* /fhir {

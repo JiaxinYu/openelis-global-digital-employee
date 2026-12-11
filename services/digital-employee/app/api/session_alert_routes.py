@@ -26,7 +26,7 @@ from app.guardrails.store import GuardStore
 
 router = APIRouter(prefix="/internal/guard")
 CATEGORY = "session_superseded"
-KINDS = {"session_superseded", "account_locked"}          # OWC1-03: the gateway also reports a login lockout here (same admin alert list, no outside delivery)
+KINDS = {"session_superseded", "account_locked", "login_throttle", "mfa_throttle"}          # OWC1-03: the gateway also reports a login lockout here (same admin alert list, no outside delivery)
 _CLEAN = re.compile(r"[^0-9A-Za-z:.\-_ T+Z]")
 
 
@@ -50,6 +50,10 @@ async def session_alert(body: SessionAlertBody, x_guard_token: str = Header(defa
     category = body.kind if body.kind in KINDS else CATEGORY
     if category == "account_locked":
         excerpt = f"account locked after repeated failed sign-ins | last_ip={new_ip or '?'} | until={until or '?'} | at={at or now.isoformat()}"[:200]
+    elif category == "login_throttle":
+        excerpt = f"administrator account under repeated failed sign-ins: progressive delay active | last_ip={new_ip or '?'} | at={at or now.isoformat()}"[:200]
+    elif category == "mfa_throttle":
+        excerpt = f"repeated wrong second-factor codes: attempts delayed | last_ip={new_ip or '?'} | at={at or now.isoformat()}"[:200]
     else:
         excerpt = f"signed in elsewhere | old_ip={old_ip or '?'} | new_ip={new_ip or '?'} | at={at or now.isoformat()}"[:200]
     row = GuardStrike(created_at=now, login_name=body.login.strip(), user_id="", strike_no=0, category=category, rule_score=0.0, clf_score=0.0, rule_ids=[], msg_hash="",
