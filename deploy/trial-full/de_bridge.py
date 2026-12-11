@@ -140,7 +140,7 @@ def request_locale(header_value, body, content_type=""):
         try:
             j = json.loads(body)
             loc = j.get("locale") if isinstance(j, dict) else None
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):      # T33-BR5-3-07: a 20000-level nested body raised RecursionError (not a ValueError) -> 502
             loc = None
     loc = str(loc or header_value or "en").strip().lower()
     return "zh-TW" if loc.startswith("zh") else "en"
@@ -271,7 +271,7 @@ class H(BaseHTTPRequestHandler):
         if body and "json" in (self.headers.get("Content-Type", "") or "").lower():
             try:                                            # P-08: a malformed JSON body is the CLIENT's error -> 400 here, never forwarded (and never reported as "service unavailable")
                 json.loads(body)
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError):      # T33-BR5-3-07
                 return self._err(400, "BAD_REQUEST", "Request body is not valid JSON.", "請求內容不是有效的 JSON。", rid)
         locale = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", ""))
         headers = {"X-Request-Id": rid, **sign(sess, locale)}

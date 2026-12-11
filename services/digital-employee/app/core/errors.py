@@ -163,6 +163,19 @@ def register_exception_handlers(app: FastAPI) -> None:
             ),
         )
 
+    @app.exception_handler(RecursionError)
+    async def handle_too_deep(request: Request, exc: RecursionError) -> JSONResponse:      # T33-BR5-3-07: a pathologically nested JSON body is a client error, not a server fault
+        request_id = getattr(request.state, "request_id", None) or generate_request_id()
+        return JSONResponse(
+            status_code=422,
+            content=build_error_payload(
+                code="VALIDATION_ERROR",
+                message="Request body is nested too deeply.",
+                localized_message="請求內容的巢狀層級過深。",
+                request_id=request_id,
+            ),
+        )
+
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or generate_request_id()
