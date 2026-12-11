@@ -8,6 +8,8 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
+    Index,
     ForeignKey,
     Integer,
     String,
@@ -204,3 +206,15 @@ class AuditLog(Base):
     error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     client_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+class ChatRateEvent(Base):
+    """RT-01: one row per ACCEPTED chat message (sliding-window rate limit, shared by all workers).  Holds user_id + epoch seconds only - never message text.
+    Rows older than the window are deleted by the limiter itself (app role needs SELECT/INSERT/DELETE)."""
+
+    __tablename__ = "chat_rate_event"
+    __table_args__ = (Index("ix_chat_rate_event_user_ts", "user_id", "ts"), {"schema": "agent_meta"})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ts: Mapped[float] = mapped_column(Float, nullable=False)
