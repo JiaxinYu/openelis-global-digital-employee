@@ -161,7 +161,15 @@ PATH_IDS = [  # (regex on path relative to API, kind, group)  -- only formats co
     (r"^/rest/sample-type-requests/sample/(\d+)/", "smp"), (r"^/rest/order/(\d+)/items$", "smp"),
 ]
 PATH_IDS = [(re.compile(a), b) for a, b in PATH_IDS]
-DEMOGRAPHIC_ONLY = ("/rest/patient-details", "/rest/patient-id-documents", "/rest/patient-photos")   # Reception may read any patient's demographics (D2)
+DEMOGRAPHIC_ONLY = ("/rest/patient-details", "/rest/patient-photos")   # Reception may read any patient's demographics + photo (D2, the patient-search card shows both)
+# RT-AB-B (supersedes AUTHZ-06 for ID documents): scanned identity documents are NOT demographics.  A Reception user may read them only for a patient that is visible in
+# one of the user's units (same VIS_SQL rule as every other patient id check).  A patient with no sample at all belongs to no unit yet (just registered) -> not "another unit's" patient.
+# Writes (PUT/DELETE /{documentId}) carry a document id, not a patient id, so they keep the previous Reception exception (see AB_DONE caveats).
+ID_DOC_PREFIX = "/rest/patient-id-documents"
+
+
+def _is_id_doc(rel):
+    return rel == ID_DOC_PREFIX or rel.startswith(ID_DOC_PREFIX + "/")
 
 
 MAX_WALK_DEPTH, MAX_WALK_LIST = 12, 5000
@@ -219,7 +227,7 @@ def _num(vs):
     return [v for v in vs if re.fullmatch(r"[0-9]{1,18}", v)]
 
 
-def out_of_scope(ids, ident, is_reception, rel):
+def out_of_scope(ids, ident, is_reception, rel, method="GET"):
     """Return (kind,value) of the first id that resolves to existing data outside the user's lab units, else None."""
     p = dict(u=sorted(ident["units"]), me=ident["sys_id"] or -1, rec=bool(is_reception))
     if ids.get("bad"):
@@ -244,8 +252,14 @@ def out_of_scope(ids, ident, is_reception, rel):
             return ("sample", sorted(bad)[0])
     if ids["pat"]:
         pats = _num(ids["pat"])
-        if rel.startswith(DEMOGRAPHIC_ONLY) and is_reception:
+        if is_reception and (rel.startswith(DEMOGRAPHIC_ONLY) or (_is_id_doc(rel) and method != "GET")):
             return None
+        if is_reception and _is_id_doc(rel):      # RT-AB-B: ID-document read -> same-unit only
+            ok = {str(r[0]) for r in q(f"SELECT DISTINCT sh.patient_id FROM clinlims.sample_human sh JOIN clinlims.sample s ON s.id=sh.samp_id WHERE sh.patient_id::text = ANY(%(pp)s) AND {VIS_SQL}", dict(p, pp=pats))}
+            owned = {str(r[0]) for r in q("SELECT DISTINCT patient_id FROM clinlims.sample_human WHERE patient_id::text = ANY(%s)", (pats,))}
+            existing = {str(r[0]) for r in q("SELECT id FROM clinlims.patient WHERE id::text = ANY(%s)", (pats,))}
+            bad = (existing & owned) - ok
+            return ("patient", sorted(bad)[0]) if bad else None
         ok = {str(r[0]) for r in q(f"SELECT DISTINCT sh.patient_id FROM clinlims.sample_human sh JOIN clinlims.sample s ON s.id=sh.samp_id WHERE sh.patient_id::text = ANY(%(pp)s) AND {VIS_SQL}", dict(p, pp=pats))}
         existing = {str(r[0]) for r in q("SELECT id FROM clinlims.patient WHERE id::text = ANY(%s)", (pats,))}
         bad = existing - ok
@@ -460,7 +474,7 @@ def decide(method, raw_uri, headers, body=None):
     d.ctx["ids"] = ids; d.ctx["rel"] = rel
     if not is_admin and not is_demo and not (is_search and is_rec):
         if any(ids.values()):
-            bad = out_of_scope(ids, ident, is_rec, rel)
+            bad = out_of_scope(ids, ident, is_rec, rel, method)
             if bad:
                 return Decision(False, 403, "out_of_lab_unit_scope", ident=ident, roles=roles, ctx=dict(resource=bad[0], resource_id_hash=audit.qhash(hkey(), bad[1])))
     # (d) patient search: Reception = whole hospital but capped; others = only patients with a visible sample; always audited

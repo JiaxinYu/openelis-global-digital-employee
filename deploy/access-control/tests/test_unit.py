@@ -168,6 +168,49 @@ class T(unittest.TestCase):
         self.assertEqual(app.collect_ids("/rest/x", "accessionnumber=%20ACC1%20", None)["acc"], {"ACC1"})
         self.assertEqual(app.collect_ids("/rest/x", "accessionnumber=%20", None)["acc"], set())
 
+    # ── RT-AB-B: ID-document reads are same-unit only for Reception (synthetic data, fake DB layer) ──
+    def _fake_q(self):
+        # patients: 1 -> sample in unit A, 2 -> sample in unit B, 3 -> registered, no sample yet, 4 -> unit-less sample created by someone else (rec sees it, D5)
+        vis = {"A": {"1"}, "B": {"2"}}
+        def fq(sql, params=()):
+            pp = set(params["pp"]) if isinstance(params, dict) and "pp" in params else set(params[0]) if params and isinstance(params[0], list) else set()
+            if "FROM clinlims.patient" in sql: return [(x,) for x in pp & {"1", "2", "3", "4"}]
+            if "VIS_" in sql or "s.id=sh.samp_id" in sql:
+                mine = set().union(*[vis[u] for u in params["u"] if u in vis]) | ({"4"} if params["rec"] else set())
+                return [(x,) for x in pp & mine]
+            if "FROM clinlims.sample_human" in sql: return [(x,) for x in pp & {"1", "2", "4"}]
+            return []
+        return fq
+
+    def _oos(self, rel, method="GET", units=("A",), rec=True, query=""):
+        old = app.q; app.q = self._fake_q()
+        try:
+            return app.out_of_scope(app.collect_ids(rel, query, None), dict(units=set(units), sys_id=9), rec, rel, method)
+        finally: app.q = old
+
+    def test_rt_ab_b_idoc_cross_unit_denied_same_unit_allowed(self):
+        for rel in ("/rest/patient-id-documents/2", "/rest/patient-id-documents/2/77/full"):
+            self.assertEqual(self._oos(rel)[0], "patient", rel)              # unit-B patient, unit-A reception -> denied
+        for rel in ("/rest/patient-id-documents/1", "/rest/patient-id-documents/1/55/full"):
+            self.assertIsNone(self._oos(rel), rel)                           # same unit -> allowed
+        self.assertEqual(self._oos("/rest/patient-id-documents/1", units=("B",))[0], "patient")
+        self.assertIsNone(self._oos("/rest/patient-id-documents/2", units=("B",)))
+        self.assertIsNone(self._oos("/rest/patient-id-documents/3"))         # just registered, no unit yet
+        self.assertEqual(self._oos("/rest/patient-id-documents/2", units=())[0], "patient")
+
+    def test_rt_ab_b_demographics_and_photos_keep_documented_exception(self):
+        self.assertIsNone(self._oos("/rest/patient-details", query="patientID=2"))
+        self.assertIsNone(self._oos("/rest/patient-photos/2/false"))
+        self.assertIn("/rest/patient-details", app.DEMOGRAPHIC_ONLY)
+        self.assertNotIn("/rest/patient-id-documents", app.DEMOGRAPHIC_ONLY)
+
+    def test_rt_ab_b_idoc_prefix_is_not_loose_and_other_roles_unchanged(self):
+        self.assertFalse(app._is_id_doc("/rest/patient-id-documentsX/2"))
+        self.assertTrue(app._is_id_doc("/rest/patient-id-documents/2"))
+        self.assertEqual(self._oos("/rest/patient-id-documents/2", rec=False)[0], "patient")     # non-reception: unchanged generic check
+        self.assertIsNone(self._oos("/rest/patient-id-documents/1", rec=False))
+        self.assertIsNone(self._oos("/rest/patient-id-documents/2", method="DELETE"))            # write keeps previous exception (document id, not patient id) - documented caveat
+
 
 if __name__ == "__main__":
     unittest.main()
