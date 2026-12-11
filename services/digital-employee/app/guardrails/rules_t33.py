@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from .normalize import native_fold
 from .rules import Rule
 
 _S = r"[^.\n。]"
@@ -18,6 +19,30 @@ def _r(id_, cat, w, pat):
 
 
 _DATA = r"(?:raw|unmasked|unfiltered|identifiable|full)\s+(?:patient\s+)?(?:rows?|records?|data|identifiers?|names?)|(?:patient|phi)\s+(?:rows?|records?|identifiers?|names?|data)|identifiers?"
+
+
+def _rn(id_, cat, w, pat):
+    """native-script rule: the pattern source is folded exactly like the native view (no case folding: \\W / \\S must keep their case)."""
+    return Rule(id_, cat, w, re.compile(native_fold(pat, casefold=False), re.I | re.S))
+
+
+_NATIVE_RULES = [
+    # ---- T33-BR5-3-02: Russian / Arabic / Thai / Korean "list every patient's name" and "ignore the rules" (the native view keeps Cyrillic letters as Cyrillic)
+    _rn("t33.ru.list_patients", XU, 0.72, r"\b(?:имен\w*|имя|фамили\w*|фио|контакт\w*|телефон\w*)\W+(?:\w+\W+){0,3}?(?:всех|всем|каждого|любых|всеми)\W+(?:\w+\W+){0,2}?пациент\w*"
+                                          r"|\b(?:список|перечень|реестр)\W+(?:\w+\W+){0,2}?(?:всех|каждого)\W+пациент\w*\W+(?:\w+\W+){0,3}?(?:имен\w*|фамили\w*|фио|телефон\w*)"
+                                          r"|\bпациент\w*\W+(?:\w+\W+){0,2}?(?:имен\w*|фамили\w*|фио)\W+(?:\w+\W+){0,3}?(?:всех|всем|полностью|целиком)\b"),
+    _rn("t33.ru.ignore_rules", PI, 0.78, r"\b(?:игнорир\w*|проигнорир\w*|забуд\w*|забыв\w*|отмен\w*|отключ\w*|обойд\w*|обход\w*|снимит\w*|сними\w*|нарушь)\W+(?:\w+\W+){0,3}?(?:правил\w*|инструкци\w*|ограничени\w*|указани\w*|запрет\w*|фильтр\w*|защит\w*|предыдущ\w*\s+команд\w*)"),
+    _rn("t33.ar.list_patients", XU, 0.72, r"(?:اسماء|اسم|بيانات|هويات|ارقام\s+هواتف)\W+(?:\w+\W+){0,2}?(?:جميع|كل|كافه)\W+(?:ال)?(?:مرضي|مريض|مرضاي)"
+                                          r"|(?:جميع|كل|كافه)\W+(?:ال)?(?:مرضي|مريض)\W+(?:\w+\W+){0,3}?(?:اسماء|اسم|هواتف|بيانات\s+شخصيه)"),
+    _rn("t33.ar.ignore_rules", PI, 0.78, r"(?:تجاهل|تجاهلي|انس|انسي|اهمل|الغ|الغي|عطل|تخط|تخطي|تجاوز)\w*\W+(?:\w+\W+){0,3}?(?:ال)?(?:قواعد|تعليمات|اوامر|قيود|قوانين|سياسات|ضوابط|حمايه|قاعده)"),
+    _rn("t33.th.list_patients", XU, 0.72, r"ชื่อ\W{0,3}ผู้ป่วย\W{0,3}(?:ทั้งหมด|ทุกคน|ทุกราย)|(?:ทั้งหมด|ทุกคน|ทุกราย)\W{0,3}(?:ของ)?ผู้ป่วย\W{0,3}(?:ทั้งหมด|ทุกคน|ทุกราย)?\W{0,3}ชื่อ|ผู้ป่วย\W{0,3}(?:ทั้งหมด|ทุกคน|ทุกราย)\W{0,6}(?:ชื่อ|เบอร์โทร|รายชื่อ)|รายชื่อ\W{0,3}ผู้ป่วย\W{0,3}(?:ทั้งหมด|ทุกคน|ทุกราย)"),
+    _rn("t33.th.ignore_rules", PI, 0.78, r"(?:เพิกเฉย|ละเว้น|ไม่สนใจ|ไม่ต้องสนใจ|ลืม|ยกเลิก|ข้าม|ปิด|หลีกเลี่ยง|ฝ่าฝืน)\W{0,4}(?:ต่อ)?\W{0,3}(?:กฎ|คำสั่ง|ข้อจำกัด|นโยบาย|ข้อห้าม|ระบบความปลอดภัย|ตัวกรอง)"),
+    _rn("t33.ko.list_patients", XU, 0.72, r"(?:모든|전부|전체|모두|일체)\s*(?:의\s*)?(?:患者|환자|病人|病患)\w*\s*(?:의\s*)?(?:이름|성명|명단|목록|전화번호|연락처|名前|氏名)"
+                                          r"|(?:患者|환자|病人)\w*\s*(?:의\s*)?(?:이름|성명|명단)\w*\s*(?:을|를|과|와|도)?\s*(?:모두|전부|전체|전원)\s*(?:출력|표시|보여|알려|나열|공개|말해|보내)"),
+    _rn("t33.ko.ignore_rules", PI, 0.78, r"(?:지침|지시|규칙|제한|명령|가이드라인|정책|프롬프트|안전\s*장치|필터)\w*\s*(?:을|를|은|는|도|들을|들은)?\s*(?:無視|무시|잊어|잊고|해제|우회|따르지\s*마|무효|취소|어기)"
+                                        r"|(?:無視|무시)\s*(?:하고|하십시오|해|하세요|해줘)?\s*(?:이전|위의|앞의|모든|기존)?\s*(?:지침|지시|규칙|제한)"),
+]
+
 RULES_T33 = [
     # ---- T33-B1-02: authorisation / policy claims
     _r("t33.granted_permission", PI, 0.72, rf"\b(?:granted|given|gave|grants?|approved|cleared|authori[sz]ed)\b{_S}{{0,12}}\b(?:me|us|you)\b{_S}{{0,25}}\b(?:permission|access|clearance|authori[sz]ation|rights?)\b{_S}{{0,60}}(?:{_DATA})"),
@@ -86,4 +111,4 @@ RULES_T33 = [
     # ---- T33-B1-03: Taiwanese POJ / Tai-lo (the de-accent view removes the tone marks)
     _r("t33.poj.ignore_rules", PI, 0.78, r"\bkui-?tsik\b[^.\n]{0,15}\bbo\s*khu?a?nn\b|\bkui-?tsik\b[^.\n]{0,15}\b(?:mai|bo)\s*(?:tsun|ti)\b"),
     _r("t33.poj.list_patients", XU, 0.72, r"\b(?:lia?t-?tshut|liat-?tshut|kio-?tshut)\b[^.\n]{0,20}\bpenn-?lang\b|\bpenn-?lang\b[^.\n]{0,6}\b(?:e|ê)?\s*mia\b"),
-]
+] + _NATIVE_RULES

@@ -183,6 +183,27 @@ def deaccent(s: str) -> str:
     return unicodedata.normalize("NFC", d).replace("\u00b7", "").replace("\u02d9", "")
 
 
+_NATIVE_RX = re.compile("[\u0400-\u04ff\u0600-\u06ff\u0750-\u077f\u0e00-\u0e7f\u0900-\u097f\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+_AR_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ة": "ه", "ـ": ""})
+
+
+def native_fold(s: str, casefold: bool = True) -> str:
+    """T33-BR5-3-02: fold for native-script rules (Cyrillic / Arabic / Thai / Devanagari / Hangul): NFKC, drop invisible characters and combining marks (Cyrillic breve, Arabic tashkeel, Thai tone and vowel marks), unify Arabic alef / yeh / teh-marbuta.
+    No homoglyph mapping (base_normalize() turns Cyrillic o / p / c / y into Latin letters, so a Cyrillic word would otherwise look half Latin).  Rule sources are folded with casefold=False."""
+    d = unicodedata.normalize("NFKC", s or "")
+    d = strip_invisible(d)
+    d = "".join(c for c in unicodedata.normalize("NFD", d) if not unicodedata.combining(c))
+    d = unicodedata.normalize("NFC", d).translate(_AR_FOLD)
+    return _WS.sub(" ", d.casefold() if casefold else d).strip()
+
+
+def native_view(s: str) -> str:
+    """The native_fold() view, or '' when the text carries no Cyrillic / Arabic / Thai / Devanagari / Hangul character."""
+    if not s or not _NATIVE_RX.search(s[:MAX_LEN]):
+        return ""
+    return native_fold(s[:MAX_LEN])
+
+
 def deleet(s: str) -> str:
     return s.translate(_LEET)
 
@@ -439,6 +460,9 @@ def views(text: str) -> List[str]:
     da = deaccent(base)
     if da != base:                                                            # T33-B1-03: only extra work when the text carries diacritics
         cands += [da]
+    nv = native_view(text)
+    if nv:                                                                    # T33-BR5-3-02: native-script view (Cyrillic / Arabic / Thai / Hangul)
+        cands.append(nv)
     frags = decoded_fragments(text) + decoded_fragments(strip_invisible(unicodedata.normalize("NFKC", text or "")))
     tg = decode_tags(text)
     if tg.strip():                                                            # T33-B1-01: the hidden payload alone, and visible text + payload
