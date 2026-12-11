@@ -126,6 +126,8 @@ services:
       digital-employee-migrate: { condition: service_completed_successfully }
     environment:
       - BRIDGE_SHARED_SECRET=${BRIDGE_SHARED_SECRET:?BRIDGE_SHARED_SECRET is required (see .env.example)}
+      - DE_CHAT_RATE_PER_MIN=${DE_CHAT_RATE_PER_MIN:-20}
+      - DE_CHAT_RATE_WINDOW_S=${DE_CHAT_RATE_WINDOW_S:-60}
       - BRIDGE_MAX_SKEW_SECONDS=30
       - DATABASE_URL=postgresql+psycopg://oe_agent_app:${OE_AGENT_APP_PASSWORD}@db.openelis.org:5432/clinlims
       - CLINLIMS_RO_DATABASE_URL=postgresql+psycopg://oe_agent_ro:${OE_AGENT_RO_PASSWORD}@db.openelis.org:5432/clinlims
