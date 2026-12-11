@@ -627,7 +627,11 @@ def parse_content_length(headers):
     so the chunk bytes would be parsed as the NEXT request on a keep-alive connection (request smuggling behind a proxy that forwards chunked bodies)."""
     if headers.get("Transfer-Encoding"):
         return None
-    raw = (headers.get("Content-Length") or "0").strip()
+    get_all = getattr(headers, "get_all", None)
+    values = [str(v).strip() for v in (get_all("Content-Length") or [])] if get_all else []
+    if len(set(values)) > 1:                 # T33-BR5-1-07: several Content-Length headers with different values (RFC 9112 6.3) must not be resolved by "first one wins"
+        return None
+    raw = (values[0] if values else (headers.get("Content-Length") or "0")).strip()
     if not (raw.isascii() and raw.isdigit()) or len(raw) > 12:
         return None
     return int(raw)

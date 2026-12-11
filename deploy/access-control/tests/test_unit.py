@@ -98,6 +98,18 @@ class T(unittest.TestCase):
             self.assertIsNone(P({"Content-Length": bad}), bad)
         self.assertIsNone(P({"Transfer-Encoding": "chunked"}))
 
+    def test_duplicate_content_length_t33br5_1_07(self):
+        from email.message import Message
+        def hdrs(*vals):
+            m = Message()
+            for v in vals: m["Content-Length"] = v
+            return m
+        self.assertIsNone(app.parse_content_length(hdrs("5", "6")))
+        self.assertIsNone(app.parse_content_length(hdrs("0", "5")))
+        self.assertEqual(app.parse_content_length(hdrs("5", "5")), 5)        # identical duplicates are harmless (RFC 9112 6.3)
+        self.assertEqual(app.parse_content_length(hdrs("7")), 7)
+        self.assertEqual(app.parse_content_length(hdrs()), 0)
+
     def test_bad_content_length_answers_400_t33sast02(self):
         import socket, threading
         srv = app.Quiet(("127.0.0.1", 0), app.H); srv.daemon_threads = True
@@ -112,7 +124,7 @@ class T(unittest.TestCase):
                         data += c
                 except socket.timeout: pass
                 s.close(); return data
-            for hdr in ("Content-Length: -5", "Content-Length: abc", "Transfer-Encoding: chunked"):
+            for hdr in ("Content-Length: -5", "Content-Length: abc", "Transfer-Encoding: chunked", "Content-Length: 5\r\nContent-Length: 6"):  # last = T33-BR5-1-07
                 r = raw("POST /api/OpenELIS-Global/rest/patient-search-results HTTP/1.1\r\nHost: x\r\n%s\r\n\r\n" % hdr)
                 self.assertTrue(r.startswith(b"HTTP/1.1 400"), (hdr, r[:60])); self.assertIn(b"bad_request", r)
             r = raw("POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % (app.MAX_BODY + 1))
