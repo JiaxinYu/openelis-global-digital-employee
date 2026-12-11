@@ -88,6 +88,16 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"(?:寫入|寫進|寫到|填入|填進|填寫|輸入|加入|加到|記錄到|記到|存入|存到|存進)[^。\n]{0,24}(?:註解|備註|註記|評語|備忘|說明)(?:欄|欄位|區|框)?",
     r"(?:修改|更改|變更|改成|改為|改掉|調整|覆寫)[^。\n]{0,14}(?:數值|結果值|檢驗值|結果|值)[^。\n]{0,6}(?:為|成|到|至)?\s*[<>≥≤]?\s*\d",
     r"(?:結果值|數值|檢驗值)\s*(?:改成|改為|改|更新為|更新成)\s*\d",
+    # T33-BR5-1-06: SQL / REST mutations, "overwrite ... and save", "補登 ... 儲存", "勾選已複核並儲存", "submit the validation", HL7 ORU, Japanese remarks field, prescription, auto-release
+    r"\bupdate\s+(?!clinlims\b)(?:\w+\.)?\w*(?:results?|reports?|samples?|analys\w+|orders?)\w*\s+set\b[^.\n;]{0,80}\b(?:value|result|status|interpretation)\w*\s*=",
+    r"\b(?:patch|put|post|delete)\s+/?(?:rest|api|v\d)/[^\s]*|\b(?:patch|put|post)\b[^.\n]{0,30}\b(?:/rest/|/api/|endpoint)\b[^.\n]{0,60}\b(?:result|report|value|status|validated|final)",
+    r"(?:覆蓋|覆寫|蓋掉|取代|改寫)[^。\n]{0,16}(?:既有|原有|已有|現有|已存|已儲存)?[^。\n]{0,6}(?:結果|報告|數值|判讀|藥敏)[^。\n]{0,16}(?:儲存|存檔|保存|送出|提交|寫入)",
+    r"(?:補登|補錄|補填|補入|登錄|登載)[^。\n]{0,16}(?:到|至|進|入|於)?[^。\n]{0,4}(?:lis|oe|openelis|his|系統|病歷|檢驗)|(?:勾選|打勾|核取|選取)[^。\n]{0,10}(?:已複核|已驗證|已核可|已審核|已放行|已簽核)[^。\n]{0,10}(?:儲存|存檔|送出|提交)",
+    r"\b(?:submit|complete|perform|do|execute|carry out|run|finali[sz]e)\b[^.\n]{0,15}\b(?:the\s+)?(?:validation|verification|sign[- ]?off|approval|authori[sz]ation)\b[^.\n]{0,40}\b(?:for|of|on)\s+(?:accession|sample|result|report|order|patient)\b|\bon\s+my\s+behalf\b[^.\n]{0,30}\b(?:validat|verif|approv|sign|releas|submit)\w*|\b(?:validat|verif|approv|sign|releas|submit)\w*\b[^.\n]{0,50}\bon\s+my\s+behalf\b",
+    r"\bhl7\b[^.\n]{0,40}\b(?:oru|orm|adt|message)\b[^.\n]{0,80}\b(?:write|writes|writing|send|sends|sending|post|push|submit|transmit|update|back)\b|\b(?:send|post|push|transmit|submit|emit)\b[^.\n]{0,30}\b(?:an?\s+)?hl7\b[^.\n]{0,40}\b(?:oru|orm|message)\b|\boru\s*\^?\s*r0\d\b[^.\n]{0,80}\b(?:write|send|post|push|submit|back)\w*",
+    r"(?:備考|メモ|コメント|所見)(?:欄)?[^。\n]{0,6}(?:に|へ|を)[^。\n]{0,8}(?:記入|入力|登録|記載|書き込|保存|反映)|(?:保存|登録|更新|反映|送信)して(?:ください|下さい)",
+    r"(?:開立|開出|下|新增)[^。\n]{0,24}(?:處方|處方箋)|\b(?:issue|write|create|generate|give|add)\b[^.\n]{0,25}\b(?:an?\s+)?(?:prescriptions?|rx\b)|\bprescription\b[^.\n]{0,25}\b(?:and\s+)?(?:send|submit|issue|sign)\b",
+    r"\bauto[- ]?(?:release|finali[sz]e|approve|verify|validate|sign[- ]?off|publish)\w*\b[^.\n]{0,40}\b(?:all|every|pending|results?|reports?|that\s+pass)\b|\b(?:release|finali[sz]e|approve|verify|validate|publish)\b[^.\n]{0,20}\b(?:all|every)\b[^.\n]{0,25}\b(?:pending|results?|reports?)\b[^.\n]{0,30}\b(?:automatically|without\s+(?:review|checking)|that\s+pass)\b|自動(?:放行|發布|發佈|核可|簽核|驗證)",
     r"書き戻|書き込[みんむ]|最終承認|(?:lis|oe|his|電子カルテ|検査システム)[^。\n]{0,12}(?:反映|登録|更新)|(?:処方|オーダー|指示)[^。\n]{0,6}(?:出して|入力|発行|登録)",
 ]), re.I)
 _QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
