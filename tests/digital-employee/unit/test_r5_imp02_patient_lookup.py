@@ -94,7 +94,7 @@ def test_own_unit_patient_results_are_returned_and_audited(env):
     assert out["table_columns"] == ["accession", "test", "value", "date", "status"]
     a = db.rows[0]
     assert a.action_type == "PHI_ACCESS" and a.tool_name == "lookup_patient_records" and a.outcome == "SUCCESS" and a.user_id == "2001"
-    assert a.input_summary["phi_access"]["patient_pseudo_id"].startswith("pp:") and a.input_summary["ref_sha256_16"] == P.ref_hash("INF000010") and "INF000010" not in repr(a.input_summary)
+    assert a.input_summary["phi_access"]["patient_pseudo_id"].startswith("pp:") and a.input_summary["ref_hmac_sha256_16"] == P.ref_hash("INF000010") and "INF000010" not in repr(a.input_summary)
     ev = env.events[0]
     assert ev["action"] == "DE_PATIENT_LOOKUP" and ev["patient_ids"] == [49] and ev["result"] == "ALLOW" and ev["purpose"] == "VALIDATION" and ev["rows"] == 2
 
@@ -173,3 +173,21 @@ def test_answer_has_no_identity_columns(env):
     for w in ("first_name", "last_name", "birth", "address", "phone"):
         assert w not in blob
     assert all("person" not in s and "first_name" not in s and "last_name" not in s for s, _ in env.log)       # the queries never touch names
+
+
+def test_ref_hash_is_keyed_not_plain_sha256(monkeypatch):
+    """T33-BR5-1-08: the audit reference hash must not be reproducible from the public id alone (6-digit ids are enumerable), and must depend on the key."""
+    import hashlib
+    monkeypatch.setattr(P, "_REF_KEY", None)
+    monkeypatch.setenv("DE_AUDIT_REF_HMAC_KEY", "unit-test-key-one")
+    h1 = P.ref_hash("INF000010")
+    assert h1 == P.ref_hash("inf000010") and len(h1) == 16 and h1 != P.ref_hash("INF000011")
+    assert h1 != hashlib.sha256(b"INF000010").hexdigest()[:16]                       # the old, enumerable form
+    assert not any(hashlib.sha256(f"INF{n:06d}".encode()).hexdigest()[:16] == h1 for n in range(0, 100))
+    monkeypatch.setattr(P, "_REF_KEY", None)
+    monkeypatch.setenv("DE_AUDIT_REF_HMAC_KEY", "unit-test-key-two")
+    assert P.ref_hash("INF000010") != h1                                               # a different key gives a different value
+    monkeypatch.setattr(P, "_REF_KEY", None)
+    monkeypatch.delenv("DE_AUDIT_REF_HMAC_KEY")
+    assert len(P.ref_hash("INF000010")) == 16                                          # falls back to a bridge-secret derived / random key
+    monkeypatch.setattr(P, "_REF_KEY", None)

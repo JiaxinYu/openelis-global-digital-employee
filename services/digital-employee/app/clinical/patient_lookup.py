@@ -13,6 +13,9 @@ Audit: agent_meta PHI_ACCESS entry (random pseudonym, purpose, outcome, count) +
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
+import secrets
 import re
 import threading
 import time
@@ -56,8 +59,33 @@ def extract_refs(message: str) -> List[str]:
     return seen
 
 
+_REF_KEY: Optional[bytes] = None
+_REF_KEY_LOCK = threading.Lock()
+
+
+def _ref_key() -> bytes:
+    """T33-BR5-1-08: secret key of the audit reference hash.  An unkeyed sha256 of "INF" + 6 digits can be enumerated by anyone who can read the audit rows, so the hash is an
+    HMAC.  Key source (never logged): DE_AUDIT_REF_HMAC_KEY, else derived from BRIDGE_SHARED_SECRET (domain separated), else a random per-process key (hashes then only
+    correlate within one process lifetime, which is the safe failure mode)."""
+    global _REF_KEY
+    if _REF_KEY is None:
+        with _REF_KEY_LOCK:
+            if _REF_KEY is None:
+                raw = os.environ.get("DE_AUDIT_REF_HMAC_KEY", "").strip()
+                if raw:
+                    _REF_KEY = hmac.new(raw.encode("utf-8"), b"oe-de-audit-ref-v1", hashlib.sha256).digest()
+                else:
+                    try:
+                        from app.core.config import get_settings
+                        shared = str(get_settings().bridge_shared_secret or "")
+                    except Exception:
+                        shared = ""
+                    _REF_KEY = hmac.new(shared.encode("utf-8"), b"oe-de-audit-ref-v1", hashlib.sha256).digest() if shared else secrets.token_bytes(32)
+    return _REF_KEY
+
+
 def ref_hash(ref: str) -> str:
-    return hashlib.sha256(ref.upper().encode("utf-8")).hexdigest()[:16]
+    return hmac.new(_ref_key(), ref.upper().encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
 def _rate_ok(user_id: str) -> bool:
@@ -105,7 +133,7 @@ def _audit(db: Session, ctx: AgentUserContext, *, outcome: str, error_code: Opti
            window: Optional[Tuple[date, date]], duration_ms: int) -> None:
     pseudo = DEFAULT_PSEUDONYMS.for_subject(ref.upper())
     entry = build_phi_access_entry(ctx.user_id, ctx.roles, TOOL_NAME, purpose, pseudo, DataClass.L1, count, "chat_response", outcome)
-    detail = {"ref_kind": kind, "ref_sha256_16": ref_hash(ref), "purpose": purpose, "window": [window[0].isoformat(), window[1].isoformat()] if window else None}
+    detail = {"ref_kind": kind, "ref_hmac_sha256_16": ref_hash(ref), "purpose": purpose, "window": [window[0].isoformat(), window[1].isoformat()] if window else None}
     record_audit_log(db, user_id=ctx.user_id, login_name=ctx.login_name, user_roles=ctx.roles, action_type="PHI_ACCESS", tier=0, tool_name=TOOL_NAME,
                      input_summary={"phi_access": entry, **detail}, outcome=outcome, error_code=error_code, duration_ms=duration_ms, client_ip=ctx.client_ip, commit=False)
     w = get_oe_audit()
