@@ -244,3 +244,14 @@ Playwright 預設用 repo `frontend/node_modules/playwright`，可用 `PLAYWRIGH
   box 若沒有 tunnel（直接連線）就不要設定：標頭不會被採信。要查 nginx 看到的對端位址：`docker network inspect <network>` 找 front-proxy／tunnel 容器的 IPv4，或看 nginx access log 的 remote address。
 - 套用：`NGX_TRUSTED_PROXIES=<位址> bash nginx-stable/apply_nginx_stable_box.sh`（變數傳入產生器；之後 `nginx -T | grep -A3 oe_trusted_proxy` 確認只有列出的位址）。
 - live 驗證：對 `POST /api/OpenELIS-Global/ValidateLogin` 連續換 `CF-Connecting-IP`（不同假值）送 25 次錯誤請求，應在約 20 次內出現 429（由同一來源計數）。
+
+## `/session`（含 CSRF token）no-store 的 live 驗證（OWC2-07）
+
+nginx 層（`nginx_stable.py` 的 `location = /api/OpenELIS-Global/session`，不改 OpenELIS 本體）對 `/session` 回 `Cache-Control: no-store`＋`Pragma: no-cache`。部署後以任一合成帳號驗證（cookie jar 存檔、不印出 cookie／token）：
+
+```bash
+curl -sk -c /tmp/jar_v1.txt -o /dev/null -X POST https://127.0.0.1:18443/api/OpenELIS-Global/ValidateLogin ...   # 合成帳號登入（略；密碼由環境讀取，不放命令列）
+curl -sk -b /tmp/jar_v1.txt -D - -o /dev/null https://127.0.0.1:18443/api/OpenELIS-Global/session | grep -i -E '^(HTTP|cache-control|pragma)'
+# 期望：HTTP/... 200、Cache-Control: no-store、Pragma: no-cache（且不再有 private）
+```
+單元測試：`pytest tests/nginx -k session`。
