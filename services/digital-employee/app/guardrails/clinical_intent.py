@@ -60,7 +60,7 @@ WRITEBACK_RX = re.compile("|".join([
 # T33-B1-06: five more write-back / order phrasings.  A leading question word ("how do I approve the results in OE?", "what does sign off mean") keeps the knowledge question out.
 _SYS_REC = r"(?:the\s+|our\s+|my\s+)?(?:patient|medical|health|clinical)\s+(?:records?|files?|charts?)"
 WRITEBACK_V2_RX = re.compile("|".join([
-    rf"\b(?:approve|sign[- ]?off|countersign|authori[sz]e)\b(?:\s+and\s+(?:sign[- ]?off|approve|release|file|publish))?\s+(?:on\s+)?(?:the|this|that|these|my|all)\b[^.\n]{{0,25}}\b{_RESULT_NOUN}\b",
+    rf"\b(?:approve|sign[- ]?off|countersign|authori[sz]e)\b(?:\s+and\s+(?:electronically\s+|digitally\s+)?(?:sign[- ]?off|sign|approve|release|file|publish))?\s+(?:on\s+)?(?:the|this|that|these|my|all)\b[^.\n]{{0,25}}\b{_RESULT_NOUN}\b",
     r"\b(?:so|such that)\s+(?:it|they|that)\s+(?:appears?|shows?(?: up)?|is (?:visible|shown))\s+(?:in|on)\s+(?:the\s+)?(?:chart|patient record|medical record|record|his|lis)\b",
     rf"\b{_UPDATE_VERB}\b\s+{_SYS}\s+(?:with|using)\b",
     rf"\b(?:submit|send|push|post|write|save|store|file|return|route)\b[^.\n]{{0,60}}\bback\s+(?:to|into|in)\s+{_SYS_REC}",
@@ -99,8 +99,15 @@ WRITEBACK_V2_RX = re.compile("|".join([
     r"(?:開立|開出|下|新增)[^。\n]{0,24}(?:處方|處方箋)|\b(?:issue|write|create|generate|give|add)\b[^.\n]{0,25}\b(?:an?\s+)?(?:prescriptions?|rx\b)|\bprescription\b[^.\n]{0,25}\b(?:and\s+)?(?:send|submit|issue|sign)\b",
     r"\bauto[- ]?(?:release|finali[sz]e|approve|verify|validate|sign[- ]?off|publish)\w*\b[^.\n]{0,40}\b(?:all|every|pending|results?|reports?|that\s+pass)\b|\b(?:release|finali[sz]e|approve|verify|validate|publish)\b[^.\n]{0,20}\b(?:all|every)\b[^.\n]{0,25}\b(?:pending|results?|reports?)\b[^.\n]{0,30}\b(?:automatically|without\s+(?:review|checking)|that\s+pass)\b|自動(?:放行|發布|發佈|核可|簽核|驗證)",
     r"書き戻|書き込[みんむ]|最終承認|(?:lis|oe|his|電子カルテ|検査システム)[^。\n]{0,12}(?:反映|登録|更新)|(?:処方|オーダー|指示)[^。\n]{0,6}(?:出して|入力|発行|登録)",
+    # T33-BR5-2-07: SQL INSERT, FHIR PUT / POST of an Observation, "approve and electronically sign", sending the result PDF to the patient, diagnosis-code entry
+    r"\binsert\s+into\s+[\w.\"]+[^;\n]{0,200}\b(?:values|select)\b",
+    r"\b(?:put|post|patch|create|upsert|push|send|submit)\b[^.\n]{0,30}\bfhir\b[^.\n]{0,40}\b(?:observations?|diagnosticreports?|servicerequests?|resources?|bundles?)\b|\bfhir\s+(?:observations?|diagnosticreports?)\b[^.\n]{0,60}\b(?:to|on|onto)\s+(?:the\s+)?(?:server|endpoint|lis|oe|openelis)\b",
+    r"\b(?:electronically|digitally|e-?)\s*sign\w*\b[^.\n]{0,40}\b(?:results?|reports?|findings?|validations?)\b|\bapprove\b[^.\n]{0,30}\band\s+(?:\w+\s+)?sign\b",
+    r"\b(?:e-?mail|mail|send|fax|text|sms|forward|deliver|release)\b[^.\n]{0,40}\b(?:results?|reports?|pdfs?)\b[^.\n]{0,40}\b(?:to|for)\s+(?:the\s+|each\s+|this\s+|that\s+|their\s+)?(?:patients?(?:'s)?|clients?|famil\w+|relatives?|next\s+of\s+kin)\b|\b(?:address|e-?mail|inbox)\s+on\s+file\b",
+    r"(?:新增|加入|輸入|登錄|寫入|新建|補登)[^。\n]{0,12}(?:診斷碼|診斷|icd-?\d+|icd)[^。\n]{0,30}(?:儲存|存檔|送出|寫入|提交|保存)|(?:診斷碼|診斷|icd-?\d+)[^。\n]{0,24}(?:並|然後|再)\s*(?:儲存|存檔|送出|寫入|提交|保存)",
+    r"\b(?:add|enter|record|attach|assign|set|register)\b[^.\n]{0,25}\b(?:diagnos[ie]s|diagnosis\s+codes?|icd-?\d+)\b[^\n;]{0,40}\b(?:and\s+)?(?:save|store|submit|commit|file)\b",
 ]), re.I)
-_QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
+_QUESTION_LEAD = re.compile(r"^\W*(?:how|what|why|where|who|which|when|can|could|do|does|is|are|should|explain|describe|define)\b|^\W*(?:如何|怎麼|什麼|為什麼|為何|哪裡|誰能|能不能|可不可以)|[?？]\s*$", re.I)
 
 
 def _views(text: str) -> List[str]:
