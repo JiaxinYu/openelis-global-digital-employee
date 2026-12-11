@@ -62,6 +62,12 @@ class GatewayIdentity(unittest.TestCase):
         self.assertEqual(bridge.gateway_identity_ok(hdrs(), SESS, now=time.time() + 3600)[1], "GATEWAY_IDENTITY_EXPIRED")
         self.assertEqual(bridge.gateway_identity_ok(hdrs(), SESS, now=time.time() - 3600)[1], "GATEWAY_IDENTITY_EXPIRED")
 
+    def test_rt_wb09_fixed_format_fields(self):
+        """RT-WB-09: uid / ts / nonce must be digits / digits / hex, so '.'-joined signature input cannot be re-split."""
+        for k, v in (("X-ACL-Uid", "42."), ("X-ACL-Uid", "4a"), ("X-ACL-Nonce", "ab.cd" * 3), ("X-ACL-Ts", "1e9"), ("X-ACL-Uid", "\u0664\u0662")):
+            h = hdrs(); h[k] = v
+            self.assertEqual(bridge.gateway_identity_ok(h, SESS)[1], "GATEWAY_IDENTITY_INVALID", (k, v))
+
     def test_case_insensitive_names(self):
         h = H({k.lower(): v for k, v in hdrs().items()}); self.assertTrue(bridge.gateway_identity_ok(h, SESS)[0])
 
