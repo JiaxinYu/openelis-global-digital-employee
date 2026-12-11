@@ -1,8 +1,8 @@
 # 紅隊滲透測試報告 trial.astai.me（2026-12-11，**最終版**，08:50 台北時間）
 
 > 狀態：外部黑箱（ext）、白箱原始碼（wb）、已登入身分的即時攻擊（rt，隔離紅隊站 oe-rt）都已完成；rt 結果見下方「rt 已登入即時測試」，原文在 `rt/FINDINGS_RT.md`。
-> 分支 `fix/redteam-1211` head **33f88e6**：458204b（6 個紅隊修正）之後，加上 6668d27、8477fed、33f88e6（家鑫 08:24 決定的兩項）。
-> rt 的 live 測試是在 **458204b** 上跑的；6668d27／8477fed／33f88e6 只做過離線測試，**還沒有在 oe-rt 或 Mac 上 live 驗證**。
+> 分支 `fix/redteam-1211`：458204b（6 個紅隊修正）之後，加上 6668d27、8477fed、33f88e6（家鑫 08:24 決定的兩項），以及 RT-01 的 87e1a90、92a9977 和後續修正（家鑫 08:45 核准）。
+> rt 的 live 測試是在 **458204b** 上跑的；6668d27／8477fed／33f88e6 與 RT-01 的修正只做過離線測試，**還沒有在 oe-rt 或 Mac 上 live 驗證**。
 > 未開 PR，未合併，未部署到 Mac mini。Mac 目前跑的是 main 02237dd 加 nginx 1.30.9。
 
 ## 範圍與方法
@@ -25,7 +25,7 @@
 | WB-01 | High | gateway sidecar | 用 `\d` 判斷資源 ID；Unicode 十進位數字可能繞過跨單位範圍檢查 | 已修 f59c1d9（fail-closed）；live 確認 |
 | EXT-F1 | Medium | origin nginx / OpenELIS | 登入沒有速率限制，也沒有帳號鎖定（30 次 burst 沒出現任何 429） | 已修 05583a1（nginx 對 POST /ValidateLogin 做每個用戶端的限流，回 429）；live 確認；帳號鎖定屬 OpenELIS 核心，尚未處理 |
 | EXT-F2 | Medium | origin nginx（上游 OpenELIS Spring 設定） | 未登入時，帶空的或非法的 `lang` 參數，全站任何路徑都會觸發未處理例外，回 500 | **已修 6668d27 + 33f88e6**：nginx-stable 只放行產品附帶的語言（含 zh-TW），空值／不支援／重複／編碼名稱的 `lang` 回 400；合法值照常。家鑫 08:24 決定「直接在 nginx 擋掉」。離線測試通過，未 live 驗證。殘留見「已知殘留」 |
-| RT-01 | Medium | DE app / nginx | DE chat 端點 `/rest/digital-employee/chat` 對「分類正常」的訊息完全沒有速率限制：20 則正常訊息全部 200，沒有 429 X
+| RT-01 | Medium | DE app / nginx | DE chat 端點 `/rest/digital-employee/chat` 對「分類正常」的訊息完全沒有速率限制：20 則正常訊息全部 200，沒有 429 | **已修 87e1a90 + 92a9977**（DE app 每個 user_id 滑動視窗 20 則／60 秒；nginx 對此路徑 per-IP 60r/m、burst 20）；僅離線測試，未在 oe-rt 或 Mac 實測 |
 | WB-02 | Medium | sidecar | `sid_of()` 的正則沒有錨定 cookie 名稱 | 已修 f59c1d9 |
 | WB-03 | Medium | sidecar | `collect_ids()` 的深度和長度上限可以讓 ID「隱身」 | 已修 f59c1d9（超過上限就拒絕）；live 確認 |
 | WB-04 | Medium | DE patient_lookup | `days` 給極大值會溢位，回 500 | 已修 f546da7（單元測試確認） |
