@@ -128,7 +128,7 @@ class AgentUserContext:
         return self.is_global_admin
 
     def can_view_webhooks(self) -> bool:
-        return self.is_global_admin or bool(self.allowed_templates())
+        return self.is_global_admin                       # OWC1-12: target URLs of every owner (may embed a path token) are for the administrator only
 
     def can_view_all_audit_logs(self) -> bool:
         return ROLE_GLOBAL_ADMIN in self.normalized_roles
