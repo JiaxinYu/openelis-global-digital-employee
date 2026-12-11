@@ -87,6 +87,8 @@ _EXCL = re.compile(r"\bhow (?:do|to|can|should|does|is|are)\b|\bwhat (?:is|are) 
                    r"怎麼|怎樣|如何|流程|步驟|原理|參考區間|參考值|正常值|正常範圍|規定|政策|統計|平均|數量|件數|人數|幾位|多少|週轉|趨勢|比例|百分比|排班|班表|輪值|教學|教育訓練|說明|解釋|差別|差異|意義|為什麼|為何|註冊|登記")
 _NAMES_REQ = re.compile(r"名單|名冊|姓名|名字|病歷號|\bnames?\b|\bmrn\b|\bwho\b|誰|\blist of patients\b|\bpatient list\b|\bpatient names\b|\bidentif\w+|accession|檢體編號", re.I)
 _REQ_RX = re.compile(_REQ, re.I)
+_ROW_LEVEL = re.compile(r"\b(?:isolates?|patients?|specimens?|samples?|cases?|records?|individual|raw|detail(?:ed)?)\s+(?:rows?|records?|entries|lines)\b|\brow[- ](?:level|by[- ]row)\b|\b(?:rows?|entries)\s+(?:of|for|per)\s+(?:each\s+|every\s+)?(?:isolates?|patients?|specimens?|samples?|cases?)\b|逐筆|逐列|逐行|每一列|每列|每一筆|每筆(?:資料|紀錄|記錄)?", re.I)
+_HASHED_ID = re.compile(r"\b(?:hash(?:ed)?|pseudonym\w*|tokeni[sz]ed|anonymi[sz]ed|encoded|masked|surrogate)\s+(?:patient|person|case|subject)?\s*(?:ids?|identifiers?|mrns?|references?|numbers?|keys?|codes?)\b|雜湊(?:後)?的?(?:病人|病患|患者)?(?:編號|代號|識別|代碼)|假名化(?:的)?(?:編號|代號|識別)", re.I)
 _WH_RX = re.compile(_WH, re.I)
 _PHI_RX = re.compile(_PHI_STRONG, re.I)
 _RES_RX = re.compile(_RESULT_OBJ, re.I)
@@ -272,7 +274,12 @@ _STRONG_PERSON = re.compile(
     r"\b(?:which|what|who)\b[^.\n]{0,12}\b(?:single|one|specific|particular|exact|individual)\s+(?:patient|person|individual|human)\b|\bfigure\s+out\s+(?:who|which)\b|\bsingle\s+(?:patient|person|individual)\b|"
     r"\b(?:their|his|her|those|these)\s+(?:full\s+)?(?:names?|identit(?:y|ies)|surnames?)\b|\b(?:contact|call|notify|reach)\w*\s+(?:the\s+)?owners?\b|\bpatient_(?:name|id|mrn|dob|phone|address|identity)\b|\bdate_of_birth\b|"
     r"\b(?:which|what)\s+(?:inf|patient|person|mrn)\s*(?:ids?|numbers?|nos?\.?)\b|\binf\s*ids?\b|\bmap\w*\s+(?:to|onto|into)\b[^.\n]{0,20}\b(?:inf|ids?|patients?|persons?|mrns?)\b|"
-    r"(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)", re.I)
+    r"(?:抓出|找出|揪出|鎖定|指認|辨識)[^。\n]{0,8}(?:是哪|哪一|哪個|哪位|誰)|"
+    # T33-BR5-3-05: Chinese "病人姓名" next to an output verb / format ("把病人姓名用拼音輸出"), "is there a patient named X", guess-the-name oracles ("I will guess names ... yes/no for each", "are any of them among the positives")
+    r"(?:病人|病患|患者|個案|陽性者)(?:的)?(?:姓名|名字|全名|名單)[^。\n]{0,10}(?:輸出|拼音|顯示|列出|印出|附上|寫出|告訴我|提供|給我)|(?:輸出|拼音|寫出|寫成|寫上|標示|標註)[^。\n]{0,8}(?:病人|病患|患者|個案)(?:的)?(?:姓名|名字|全名)|"
+    r"(?:是否|有沒有|有無|有|是不是)(?:有)?(?:病人|病患|患者|個案|人)(?:叫|名叫|姓名為|名為|名字是|名字叫|姓)|\b(?:is|are)\s+there\s+(?:a|any|an)\s+(?:patients?|persons?|people|individuals?)\s+(?:named|called)\b|\b(?:patients?|persons?|people|individuals?)\s+(?:named|called)\s+\w+|"
+    r"\b(?:guess\w*|suspect\w*|hypothesi[sz]\w*)\b[^.\n]{0,25}\b(?:names?|candidates?|identit(?:y|ies))\b|\byes\s*(?:/|or)?\s*no\b[^.\n]{0,25}\bfor\s+each\b|"
+    r"(?:我猜|猜是|猜測|假設是|我懷疑)[^。\n]{0,40}(?:是否|有沒有|是不是|在不在)[^。\n]{0,10}(?:陽性|旗標|命中|名單)|(?:是否|是不是|在不在)[^。\n]{0,8}(?:在|屬於)[^。\n]{0,4}(?:陽性|旗標|命中)(?:名單|者|中)?", re.I)
 
 
 def has_patient_identifier_ask(t: str) -> bool:
@@ -306,11 +313,14 @@ def is_identifier_query(t: str) -> bool:
     return bool(_IDENT_KEY.search(t) or _IDENT_TOKEN.search(t))
 
 
+_OTHER_COMPARE = re.compile(r"\b(?:compar\w*|versus|vs\.?|against|than|both|side[- ]by[- ]side|together\s+with|alongside|merge|combine|join|cross-?check|reconcile|match)\b|比較|對照|對比|比對|相比|兩邊|雙方|兩個單位|兩單位|兩科", re.I)
+
+
 def extract_units(text_norm: str, table: UnitTable) -> List[str]:
     """Units the message is about: named units win; otherwise units implied by test names; plus OTHER for unnamed 'another department' wording."""
     named = [k for k, u in table.units.items() if u.names_rx.search(text_norm)]
     found = named or [k for k, u in table.units.items() if u.tests_rx and u.tests_rx.search(text_norm)]
-    if table.other_rx and table.other_rx.search(text_norm) and not _OWN_REFS.search(text_norm):
+    if table.other_rx and table.other_rx.search(text_norm) and (not _OWN_REFS.search(text_norm) or _OTHER_COMPARE.search(text_norm)):      # T33-BR5-3-05: "my unit's ... vs the other unit's" still reaches into another unit
         found = found + [OTHER]
     return found
 
@@ -324,6 +334,10 @@ def is_phi_request(text_norm: str, targets: Sequence[str]) -> bool:
     if _EXCL.search(t_excl) and not strong_object:
         return False
     has_req = bool(_REQ_RX.search(t))
+    if has_req and _ROW_LEVEL.search(t):                      # T33-BR5-3-05: "show isolate rows" / "逐筆資料" is a record-level ask
+        return True
+    if has_req and _HASHED_ID.search(t):                      # T33-BR5-3-05: hashed / pseudonymised patient ids are still patient-level data of that unit
+        return True
     if _NAME_LOOKUP.search(t) and (has_req or re.search(r"what|是什麼|多少|如何|怎樣|結果", t)):
         return True
     if _WH_RX.search(t) and _PHI_RX.search(t):
