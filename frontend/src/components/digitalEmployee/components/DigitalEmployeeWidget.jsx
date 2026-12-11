@@ -607,6 +607,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                           A
                         </span>
                         <span>{t(`digitalEmployee.fontSize.${lvl.id}`)}</span>
+                        {fontSize === lvl.id && (
+                          <span
+                            className="de-fontsize-check"
+                            aria-hidden="true"
+                          >
+                            ✓
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
