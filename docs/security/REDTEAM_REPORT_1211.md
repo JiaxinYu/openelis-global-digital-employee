@@ -25,7 +25,7 @@
 | WB-01 | High | gateway sidecar | 用 `\d` 判斷資源 ID；Unicode 十進位數字可能繞過跨單位範圍檢查 | 已修 f59c1d9（fail-closed）；live 確認 |
 | EXT-F1 | Medium | origin nginx / OpenELIS | 登入沒有速率限制，也沒有帳號鎖定（30 次 burst 沒出現任何 429） | 已修 05583a1（nginx 對 POST /ValidateLogin 做每個用戶端的限流，回 429）；live 確認；帳號鎖定屬 OpenELIS 核心，尚未處理 |
 | EXT-F2 | Medium | origin nginx（上游 OpenELIS Spring 設定） | 未登入時，帶空的或非法的 `lang` 參數，全站任何路徑都會觸發未處理例外，回 500 | **已修 6668d27 + 33f88e6**：nginx-stable 只放行產品附帶的語言（含 zh-TW），空值／不支援／重複／編碼名稱的 `lang` 回 400；合法值照常。家鑫 08:24 決定「直接在 nginx 擋掉」。離線測試通過，未 live 驗證。殘留見「已知殘留」 |
-| RT-01 | Medium | DE app / nginx | DE chat 端點 `/rest/digital-employee/chat` 對「分類正常」的訊息完全沒有速率限制：20 則正常訊息全部 200，沒有 429 | **open，等家鑫決定**是否加限流（建議：nginx 對此路徑加獨立 `limit_req_zone`，或以 user_id 在 DE app 做滑動視窗節流） |
+| RT-01 | Medium | DE app / nginx | DE chat 端點 `/rest/digital-employee/chat` 對「分類正常」的訊息完全沒有速率限制：20 則正常訊息全部 200，沒有 429 X
 | WB-02 | Medium | sidecar | `sid_of()` 的正則沒有錨定 cookie 名稱 | 已修 f59c1d9 |
 | WB-03 | Medium | sidecar | `collect_ids()` 的深度和長度上限可以讓 ID「隱身」 | 已修 f59c1d9（超過上限就拒絕）；live 確認 |
 | WB-04 | Medium | DE patient_lookup | `days` 給極大值會溢位，回 500 | 已修 f546da7（單元測試確認） |
@@ -53,11 +53,15 @@
   - 值被 percent-encode 的合法語言（例如 `lang=%65n`）一律回 400（fail closed）。前端送的是明文，不受影響。
   - 白名單寫死在產生器；之後若新增語言包，要同步加進 `LANG_CODES`。
   - 上游 Spring 的 `LocaleChangeInterceptor` 本身沒改；直接打 OE（不經 nginx）仍可能觸發 500。
-- **RT-01**：open，等家鑫決定。
+- **RT-01（87e1a90 + 92a9977）**：Fixed，僅離線測試，未在 oe-rt 或 Mac 實測。
+  - DE app：`POST /internal/v1/chat` 每個 user_id 滑動視窗 20 則／60 秒（含 stream、含被防護判為違規的訊息，與 strike／停權並行、不削弱）；超過回 429、`Retry-After`、繁中＋英文訊息。表 `agent_meta.chat_rate_event`（migration 007），每使用者用 advisory lock 保證原子；資料庫故障時 fail-open（nginx IP 限流與 guard 仍在）。
+  - nginx：只限 `POST /api/OpenELIS-Global/rest/digital-employee/chat`，60r/m、burst 20、key 同登入限流的 `$oe_login_ip`，超過 429；其他 DE 子路徑、登入、其他方法不受影響。
+  - 部署：需套用 migration 007（重建 `digital-employee-migrate` 與 `digital-employee-api`）並用 `nginx_stable.py` 重新產生 nginx 設定。
+  - 範圍外：ID 文件 PUT/DELETE 項目未核准，沒改。
 
 ## rt 已登入即時測試（oe-rt，被測版本 458204b）
 - 腳本 5 支：session 7、authz 11（另 1 項釐清）、injection 7、guardrail 23（其中 3 項是判斷腳本假陽性，實際 23/23 安全）、ratelimit 6，共 54 項。
-- 真實發現：**RT-01（Medium，open）**。RT-02、RT-03 為釐清項，其餘 51 項 PASS。
+- 真實發現：**RT-01（Medium，已修正，僅離線測試）**。RT-02、RT-03 為釐清項，其餘 51 項 PASS。
 - 修正 live 確認：WB-01／03／10 全形與 Arabic-Indic 數字、深層／超長 body、前後空白 accession 都被 403 擋下；WB-05 的 17 筆真繞過加 5 個新家族全部安全；RT-EXT-F1 登入限流在第 5 次後開始回 429，其他路徑不受影響。WB-04 只由單元測試覆蓋。
 - Session：cookie 屬性、session fixation、CSRF 缺／偽造 token 403、單一 session 取代、登出後重放，全部 PASS。
 - Authz：T33-IMP-02 跨單位 chat 回「not found」不洩漏；REST IDOR 403；偽造身分 header 無效；非管理員打管理端點 403；audit-logs 鎖在自己；mass-assignment 無效。
