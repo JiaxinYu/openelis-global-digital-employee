@@ -1,0 +1,38 @@
+<!-- astai-mfa-redirect:begin -->
+<script>
+/* astai-mfa-redirect v1: when the access gateway answers 401 {"reason":"mfa_required"} (password accepted, second factor still pending) any page that made the request
+   (OpenELIS pages and the digital-employee widget share window.fetch / XMLHttpRequest) is sent to the gateway's own two-step verification page, in the current language
+   (localStorage.locale zh* -> zh-TW, ja* -> ja, otherwise en).  Standalone: no bundle is touched, nothing is exported, no external request. */
+(function () {
+  var REASON = "mfa_required", URL = "/api/OpenELIS-Global/gw-mfa/", redirecting = false;
+  function lang() {
+    try {
+      var l = String(localStorage.getItem("locale") || document.documentElement.getAttribute("lang") || navigator.language || "").toLowerCase();
+      return l.indexOf("zh") === 0 ? "zh-TW" : l.indexOf("ja") === 0 ? "ja" : "en";
+    } catch (e) { return "en"; }
+  }
+  function go() { if (redirecting) return; redirecting = true; location.assign(URL + "?lang=" + lang()); }
+  function check(status, text) { if (status === 401 && String(text || "").indexOf('"' + REASON + '"') >= 0) go(); }
+  try {
+    var ofetch = window.fetch;
+    if (typeof ofetch === "function") {
+      window.fetch = function () {
+        return ofetch.apply(this, arguments).then(function (res) {
+          try { if (res && res.status === 401) res.clone().text().then(function (t) { check(401, t); }, function () {}); } catch (e) {}
+          return res;
+        });
+      };
+    }
+    var X = window.XMLHttpRequest;
+    if (X && X.prototype && X.prototype.send) {
+      var osend = X.prototype.send;
+      X.prototype.send = function () {
+        var xhr = this;
+        try { xhr.addEventListener("load", function () { try { if (xhr.status === 401 && (!xhr.responseType || xhr.responseType === "text")) check(401, xhr.responseText); } catch (e) {} }); } catch (e) {}
+        return osend.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+})();
+</script>
+<!-- astai-mfa-redirect:end -->

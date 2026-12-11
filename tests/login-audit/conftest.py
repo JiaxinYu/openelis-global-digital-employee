@@ -24,7 +24,7 @@ SIDECAR = ROOT / "deploy" / "access-control" / "sidecar"
 SQL = ROOT / "deploy" / "access-control" / "sql"
 TOKEN = "login-audit-test-token"
 API = "/api/OpenELIS-Global"
-MODS = ("sidecar_app", "guard_client", "audit", "audit_db", "login_audit")
+MODS = ("sidecar_app", "guard_client", "audit", "audit_db", "login_audit", "mfa")
 
 
 class FakeOE(BaseHTTPRequestHandler):
@@ -174,7 +174,7 @@ def gw(monkeypatch):
     FakeDE.state, FakeDE.alerts, FakeDE.fail_alert[0] = {}, [], False
     env = {"ACL_AUDIT_FILE": tmp + "/audit/acl_audit_v1.jsonl", "ACL_DB_URL": "postgresql://x:y@127.0.0.1:1/z", "GUARD_STATUS_URL": "http://127.0.0.1:%d/internal/guard/status" % de.server_port,
            "GUARD_STATUS_TOKEN": TOKEN, "GUARD_CACHE_SECONDS": "1", "OE_BASE_URL": "http://127.0.0.1:%d" % oe.server_port, "ACL_IDLE_MINUTES": "15"}
-    for k in ("ACL_LOGIN_AUDIT", "ACL_SINGLE_SESSION", "ACL_TRUSTED_PROXIES", "ACL_ALERT_URL", "ACL_SESSION_STATE_FILE"): os.environ.pop(k, None)
+    for k in ("ACL_MFA", "ACL_MFA_KEY", "ACL_MFA_REQUIRED_ROLES", "ACL_MFA_EXEMPT_LOGINS", "ACL_MFA_STATE_FILE", "ACL_MFA_MAX_FAILS", "ACL_ADMIN_DELAY", "ACL_ADMIN_DELAY_BASE_S", "ACL_ADMIN_DELAY_MAX_S", "ACL_LOGIN_AUDIT", "ACL_SINGLE_SESSION", "ACL_TRUSTED_PROXIES", "ACL_ALERT_URL", "ACL_SESSION_STATE_FILE"): os.environ.pop(k, None)
     app = load_sidecar(env, tmp)
     db_rows = []
     monkeypatch.setattr(sys.modules["audit_db"], "submit", lambda ev: db_rows.append(ev))

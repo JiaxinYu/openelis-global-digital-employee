@@ -18,6 +18,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit
 import audit_db
 import guard_client
+# [mfa:begin import]
+import mfa
+mfa.bind(sys.modules[__name__])
+# [mfa:end import]
 
 E = os.environ.get
 OE = E("OE_BASE_URL", "https://oe.openelis.org:8443").rstrip("/")
@@ -145,6 +149,40 @@ def identity(login):
                 units.add(cid)
     return dict(login=login, sys_id=int(sid) if sid is not None else None, is_admin=is_admin == "Y", disabled=dis == "Y" or locked == "Y" or active != "Y",
                 units=units, has_all=has_all)
+
+def is_privileged(ident, roles=()):
+    """The ONE definition of 'administrator or all-scope account' (decide() uses the same flags): login_user.is_admin / OE role Global Administrator / AllLabUnits assignment."""
+    return bool(ident and (ident.get("is_admin") or ident.get("has_all") or ADMIN_ROLE in (roles or ())))
+
+
+def privileged_login(name):
+    """Pre-login classification of a typed login name (OWC3-04: admin accounts get a progressive delay instead of a lock).  DB only, case-insensitive (the lockout key is case-folded),
+    the DEMO account is never privileged (bind_demo strips admin / all-scope).  Unknown name -> False.  DB errors propagate (the caller decides)."""
+    name = str(name or "").strip()
+    if not name:
+        return False
+    cands = {name}
+    try:
+        cands |= {str(r[0]) for r in q("SELECT login_name FROM clinlims.login_user WHERE lower(login_name)=lower(%s)", (name,))}
+    except Exception:       # noqa: BLE001
+        pass
+    for c in sorted(cands):
+        if c in DEMO_LOGINS:
+            continue
+        ident = identity(c)
+        if not ident:
+            continue
+        if is_privileged(ident):
+            return True
+        if ident.get("sys_id") is not None:
+            try:
+                if q("""SELECT 1 FROM clinlims.system_user_role sur JOIN clinlims.system_role sr ON sr.id=sur.role_id WHERE sur.system_user_id=%s AND sr.name=%s LIMIT 1""",
+                     (ident["sys_id"], ADMIN_ROLE)):
+                    return True
+            except Exception:   # noqa: BLE001  (schema variant: the is_admin / AllLabUnits flags above already decided)
+                pass
+    return False
+
 
 _demo_cache = {"t": 0.0, "units": frozenset()}
 
@@ -477,6 +515,11 @@ def decide(method, raw_uri, headers, body=None):
         with _lock: _last_active.pop(sid, None)
         kill_session(cookie, sess)
         return Decision(False, 401, "session_idle_timeout", ident=ident, roles=roles)
+    # [mfa:begin gate]
+    _mfa = mfa.gate(cookie, login, ident, roles, rel)       # second factor pending / MFA unusable -> refused on EVERY request (only /Logout passes)
+    if _mfa is not None:
+        return _mfa
+    # [mfa:end gate]
     is_logout = rel in ("/Logout", "/session")
     is_demo = login in DEMO_LOGINS
     if is_demo and not ALLOW_DEMO and rel != "/Logout":
@@ -532,6 +575,8 @@ def mask(v):
 
 
 def audit_event(d, method, raw_uri, headers, result, reason, rows=None, extra=None, to_jsonl=False):
+    if reason == "mfa_required" and not login_audit.superseded_audit_due(headers):     # a pending-MFA tab polls: one DENY row per session per 5 minutes
+        return None
     if not isinstance(headers, Headers): headers = Headers(headers or {})
     path, _, query = raw_uri.partition("?")
     ident = d.ident or {}
@@ -715,6 +760,7 @@ class H(BaseHTTPRequestHandler):
             until = str(d.ctx.get("until") or ""); n = d.ctx.get("strike_count")
             extra = {"suspended_until": until, "strike_count": n, "message": f"Account suspended for prompt abuse (strike {n}); access returns at {until}."}
             hdrs_out += [("X-ACL-Until", until), ("X-ACL-Detail", extra["message"])]
+        extra.update(mfa.deny_fields(d))
         if d.reason == "login_locked":
             extra.update(login_audit.lock_fields(d))
             hdrs_out.append(("Retry-After", str(d.ctx.get("retry_after") or 60)))
@@ -733,6 +779,21 @@ class H(BaseHTTPRequestHandler):
             except ValueError: jb = None
             st, doc = login_audit.admin_api(method, self.path.split("?")[0], self.headers.get("X-Guard-Token", ""), jb)
             return self._send(st, json.dumps(doc).encode())
+        if self.path.startswith("/_acl/mfa/"):                         # machine endpoint (token): admin reset of a user's second factor; never reachable through nginx
+            n = parse_content_length(self.headers)
+            raw = self.rfile.read(n) if n and n <= 4096 else b""
+            try: jb = json.loads(raw) if raw else None
+            except ValueError: jb = None
+            st, doc = mfa.admin_api(method, self.path.split("?")[0], self.headers.get("X-Guard-Token", ""), jb)
+            return self._send(st, json.dumps(doc).encode())
+        if self.path.split("?")[0].rstrip("/") == mfa.BASE or self.path.startswith(mfa.BASE + "/"):     # MFA pages (nginx location ^~ /api/OpenELIS-Global/gw-mfa)
+            n = parse_content_length(self.headers)
+            if n is None or n > 8192:
+                self.close_connection = True
+                return self._send(400, b'{"error":"bad_request"}')
+            raw = self.rfile.read(n) if n else b""
+            st, hd, out = mfa.handle(method, self.path, hdrs_from(self.headers), raw, self.client_address)
+            return self._send(st, out, hd)
         auth_mode = self.path.startswith("/_acl/auth")
         raw_uri = self.headers.get("X-Original-URI") if auth_mode else self.path
         method = (self.headers.get("X-Original-Method") or method) if auth_mode else method
@@ -799,6 +860,7 @@ def main():
     if not DB_URL: sys.exit("ACL_DB_URL missing")
     os.makedirs(os.path.dirname(AUDIT_FILE), exist_ok=True)
     audit_db.start()
+    mfa.start()
     srv = Quiet(("0.0.0.0", int(E("ACL_PORT", "8080"))), H); srv.daemon_threads = True
     print(f"access-gateway up audit_db={audit_db.enabled()} gw_identity={'on' if GW_KEY else 'off'} mode={MODE} demo_allowed={ALLOW_DEMO} demo_logins={sorted(DEMO_LOGINS)} demo_unit={DEMO_UNIT or "(none)"} idle={IDLE_SECONDS}s limit={SEARCH_LIMIT}", flush=True)
     srv.serve_forever()

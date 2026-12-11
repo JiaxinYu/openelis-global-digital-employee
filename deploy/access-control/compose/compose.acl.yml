@@ -27,6 +27,17 @@ services:
       - ACL_BASIC_EXCEPTIONS=${ACL_BASIC_EXCEPTIONS:-}
       - ACL_MODE=${ACL_MODE:-enforce}
       - ACL_AUDIT_FILE=/audit/acl_audit_v1.jsonl
+      - ACL_ADMIN_DELAY=${ACL_ADMIN_DELAY:-true}                     # OWC3-04: admin / all-scope accounts get a progressive delay instead of the hard lock
+      - ACL_ADMIN_DELAY_BASE_S=${ACL_ADMIN_DELAY_BASE_S:-2}
+      - ACL_ADMIN_DELAY_MAX_S=${ACL_ADMIN_DELAY_MAX_S:-60}
+      - ACL_MFA=${ACL_MFA:-off}                                     # TOTP second factor (default off); needs ACL_MFA_KEY (base64, 32 bytes) - see deploy/trial-full/gen_mfa_key.sh
+      - ACL_MFA_KEY=${ACL_MFA_KEY:-}
+      - ACL_MFA_ISSUER=${ACL_MFA_ISSUER:-astai trial}
+      - ACL_MFA_REQUIRED_ROLES=${ACL_MFA_REQUIRED_ROLES:-admin,all-scope}
+      - ACL_MFA_EXEMPT_LOGINS=${ACL_MFA_EXEMPT_LOGINS:-}
+      - ACL_MFA_MAX_FAILS=${ACL_MFA_MAX_FAILS:-5}
+      - ACL_MFA_DELAY_BASE_S=${ACL_MFA_DELAY_BASE_S:-5}
+      - ACL_MFA_DELAY_MAX_S=${ACL_MFA_DELAY_MAX_S:-300}
     volumes:
       - ./logs/acl:/audit
     healthcheck:

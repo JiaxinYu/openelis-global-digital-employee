@@ -58,6 +58,14 @@ def test_lockout_alert_is_an_admin_visible_notification(client):
     assert unknown.status_code == 200 and client.get(A + "/alerts", headers=admin()).json()["alerts"][0]["category"] == "session_superseded"   # unknown kind never becomes a category
 
 
+def test_throttle_alerts_are_admin_visible_notifications(client):
+    for kind, needle in (("login_throttle", "progressive delay"), ("mfa_throttle", "second-factor")):
+        assert client.post("/internal/guard/session-alert", json={"login": "carol", "new_ip": "203.0.113.9", "ts": "2026-12-11T08:00:00Z", "kind": kind}, headers={"X-Guard-Token": TOKEN}).status_code == 200
+        a = client.get(A + "/alerts", headers=admin()).json()["alerts"][0]
+        assert (a["login"], a["category"]) == ("carol", kind) and needle in a["excerpt"] and "last_ip=203.0.113.9" in a["excerpt"]
+    assert client.get(A + "/events/verify", headers=admin()).json()["ok"] is True
+
+
 def test_another_administrator_can_list_and_unlock(client):
     assert client.get(A + "/lockouts", headers=admin("acl_admin_2")).json()["locked"][0]["login"] == "alice"
     r = client.post(A + "/lockouts/unlock", json={"login": "alice", "reason": "verified by phone"}, headers=admin("acl_admin_2"))

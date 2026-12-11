@@ -1,0 +1,90 @@
+name: dependency-scan
+
+# Fails the PR on HIGH/CRITICAL findings that have a fix available, unless covered by an
+# unexpired entry in .security/dependency-allowlist.yaml (reason + expiry required).
+# Scope = components maintained here (digital-employee, access-control sidecar, docs requirements,
+# tunnels and DE frontend-test package.json). Vendored upstream (frontend/, pom.xml) is report-only.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install scan tooling
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install pip-audit pyyaml
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/scan"
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/trivy" trivy
+
+      - name: pip-audit (our requirements)
+        run: |
+          set -uo pipefail
+          S="$RUNNER_TEMP/scan"
+          # hash-locked files: audited exactly as installed
+          pip-audit -r services/digital-employee/requirements.lock.txt --require-hashes -f json -o "$S/pa-de.json" || true
+          pip-audit -r deploy/access-control/sidecar/requirements.lock.txt --require-hashes -f json -o "$S/pa-sidecar.json" || true
+          # unpinned ranges: audited as they would resolve today
+          pip-audit -r requirements.txt -f json -o "$S/pa-root.json" || true
+          pip-audit -r services/digital-employee/requirements.txt -f json -o "$S/pa-de-range.json" || true
+          for f in pa-de pa-sidecar pa-root pa-de-range; do test -s "$S/$f.json"; done
+
+      - name: Trivy fs (vuln on our dirs, secret + misconfig reported)
+        run: |
+          set -uo pipefail
+          S="$RUNNER_TEMP/scan"; T="$RUNNER_TEMP/trivy/trivy"
+          OUR="services/digital-employee deploy/access-control deploy/trial-full tests/digital-employee"
+          for d in $OUR; do
+            $T fs --scanners vuln --ignorefile .trivyignore --skip-dirs node_modules -f json \
+              -o "$S/trivy-$(echo "$d" | tr / _).json" "$d"
+          done
+          test "$(ls "$S"/trivy-*.json | wc -l)" -eq 4
+          # report-only: secrets / misconfig, and the vendored upstream tree
+          for d in $OUR; do $T fs --scanners secret,misconfig --severity HIGH,CRITICAL --skip-dirs node_modules "$d" || true; done
+          $T fs --scanners vuln --offline-scan --severity HIGH,CRITICAL --skip-dirs node_modules . || true
+
+      - name: npm audit (our package.json files)
+        run: |
+          set -uo pipefail
+          S="$RUNNER_TEMP/scan"
+          (cd deploy/trial-full/tunnels && npm audit --package-lock-only --json > "$S/npm-tunnels.json" || true)
+          (cd tests/digital-employee/frontend && npm audit --package-lock-only --json > "$S/npm-detest.json" || true)
+          # report-only: vendored upstream frontend
+          (cd frontend && npm audit --package-lock-only --audit-level=high || true)
+
+      - name: Gate (HIGH/CRITICAL with a fix, not allowlisted)
+        run: |
+          S="$RUNNER_TEMP/scan"
+          python scripts/ci/dependency_gate.py \
+            pip-audit="$S/pa-de.json" pip-audit="$S/pa-sidecar.json" pip-audit="$S/pa-root.json" pip-audit="$S/pa-de-range.json" \
+            trivy="$S/trivy-*.json" npm="$S/npm-tunnels.json" npm="$S/npm-detest.json"

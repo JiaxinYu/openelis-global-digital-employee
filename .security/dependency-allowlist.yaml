@@ -1,0 +1,11 @@
+# Dependency-scan allowlist (consumed by scripts/ci/dependency_gate.py and .github/workflows/dependency-scan.yml).
+# Every entry needs: id (CVE/GHSA/PYSEC), tool (pip-audit|trivy|npm), package, reason, expires (YYYY-MM-DD).
+# Expired entries FAIL the gate, so each exception is re-reviewed. Only HIGH/CRITICAL findings *with a fix available*
+# can fail the gate, so this file is only needed for fixes that cannot be taken yet (breaking major, etc.).
+# Example (kept commented):
+# - id: CVE-2099-0001
+#   tool: trivy
+#   package: example-lib
+#   reason: fix requires major upgrade; code path not reachable; tracked in <ticket>
+#   expires: 2027-03-31
+entries: []

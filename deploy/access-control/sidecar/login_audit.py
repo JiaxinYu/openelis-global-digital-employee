@@ -19,6 +19,12 @@ State: hashes only, in memory + atomically written JSON next to the audit key (/
    do not extend it (an attacker can not keep an administrator locked out for good), and an administrator can lift it at once: DE admin API (another administrator) or the gateway-local
    machine endpoint (/_acl/lockout/unlock, token) used by scripts/unlock_login.sh on the host.  When a lock is set an audit row (LOGIN_LOCKOUT) is written and an admin alert is posted
    to the same guard alert list as the session-superseded alerts - nothing is sent outside (no e-mail / SMS).
+4b. Administrator / all-scope accounts (OWC3-04): the same counter, but reaching the threshold does NOT hard-lock the name.  It starts an escalation episode: the next attempt must wait
+   ACL_ADMIN_DELAY_BASE_S (2 s), every further failed attempt doubles the wait up to ACL_ADMIN_DELAY_MAX_S (60 s).  An attempt inside the wait is answered locally with the SAME generic
+   403 `login_locked` body + Retry-After as a lock (OE is not asked), the correct password after the wait logs in and clears the state.  The admin-vs-regular classification (DB lookup,
+   case-insensitive, DEMO never privileged) happens only once per name, at the moment the threshold is reached, for known and unknown names alike - before that point every name looks and
+   times identically.  One LOGIN_THROTTLE audit row + one admin alert per episode.  Residual: after >= threshold failures the Retry-After of a privileged name is short and escalating
+   (2..60 s) while a regular name shows ~900 s - see DONE.md.
 Flags: ACL_LOGIN_AUDIT (default true), ACL_SINGLE_SESSION (default true); both false = v1.6.1 behaviour.  Every hook is fail-open (never blocks a login).
 """
 import hmac, ipaddress, json, os, queue, re, sys, threading, time, unicodedata, uuid
@@ -46,6 +52,9 @@ LOCKOUT = _flag("ACL_LOCKOUT", True)
 LOCK_THRESHOLD = max(3, int(E("ACL_LOCKOUT_THRESHOLD", "10")))          # failed logins (any IP) within the window that lock the name
 LOCK_WINDOW = max(60, int(E("ACL_LOCKOUT_WINDOW_S", "900")))
 LOCK_SECONDS = max(30, int(E("ACL_LOCKOUT_SECONDS", "900")))            # fixed lock length (no escalation, no extension)
+ADMIN_DELAY = _flag("ACL_ADMIN_DELAY", True)                            # OWC3-04: admin / all-scope accounts are never hard-locked by failed logins, they get a progressive delay instead
+ADMIN_DELAY_BASE = max(1, int(E("ACL_ADMIN_DELAY_BASE_S", "2")))        # first wait after the threshold; doubles with every further failed attempt
+ADMIN_DELAY_MAX = max(ADMIN_DELAY_BASE, int(E("ACL_ADMIN_DELAY_MAX_S", "60")))
 SUP_TTL = max(1, int(E("ACL_SUPERSEDED_TTL_HOURS", "24"))) * 3600
 MAX_ENTRIES = 5000
 MSG_ZH, MSG_EN = "您的帳號已在其他地方登入", "Your account was signed in elsewhere"
@@ -207,7 +216,8 @@ def _persist():
             p = _state_path(); tmp = "%s.tmp%d.%d.%s" % (p, os.getpid(), threading.get_ident(), uuid.uuid4().hex[:8])
             with _lock:
                 doc = {"v": 1, "users": {k: {x: v[x] for x in ("sid", "ip", "ts", "login")} for k, v in _users.items()}, "superseded": dict(_sup),
-                       "locks": {k: {"until": v["until"], "login": v.get("login", "")} for k, v in _fails.items() if v.get("until", 0) > time.time()}}
+                       "locks": {k: {"until": v["until"], "login": v.get("login", ""), "adm": bool(v.get("adm")), "level": v.get("level", 0), "last": v.get("last", 0)} for k, v in _fails.items()
+                         if v.get("until", 0) > time.time() or (v.get("adm") and time.time() - v.get("last", 0) <= LOCK_WINDOW)}}
                 _dirty = False
             try:
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -254,8 +264,8 @@ def load():
             _sup.update(doc.get("superseded") or {}); _prune(now)
             _fails.clear()
             for k, v in (doc.get("locks") or {}).items():
-                if isinstance(v, dict) and float(v.get("until", 0)) > now:
-                    _fails[k] = {"t": [], "until": float(v["until"]), "login": str(v.get("login", ""))[:128]}
+                if isinstance(v, dict) and (float(v.get("until", 0)) > now or (v.get("adm") and now - float(v.get("last", 0)) <= LOCK_WINDOW)):
+                    _fails[k] = {"t": [], "until": float(v.get("until", 0)), "login": str(v.get("login", ""))[:128], "adm": bool(v.get("adm")), "level": int(v.get("level", 0)), "last": float(v.get("last", 0))}
     except FileNotFoundError:
         pass
     except Exception as e:      # noqa: BLE001
@@ -468,33 +478,68 @@ def lock_state(name, now=None):
             return False, 0
         if e.get("until", 0) > now:
             return True, int(e["until"] - now) + 1
-        if e.get("until"):                                      # lock over: start clean
+        if e.get("until") and not e.get("adm"):                 # lock over: start clean (an admin escalation episode keeps its level until it decays or a login succeeds)
             _fails.pop(k, None)
     return False, 0
 
 
+def admin_delay_s(level):
+    return min(ADMIN_DELAY_MAX, ADMIN_DELAY_BASE * (2 ** min(level, 30)))
+
+
+def _privileged(name):
+    """admin / all-scope account?  DB lookup in app.py; any error -> False (the regular lockout then applies: fail to the stricter behaviour for the name)."""
+    try:
+        return bool(ADMIN_DELAY and _A.privileged_login(name))
+    except Exception as e:      # noqa: BLE001
+        _warn("priv", "privileged-account lookup failed (regular lockout applies):", type(e).__name__)
+        return False
+
+
 def note_failure(ctx):
-    """One failed login for the typed name (any IP).  Reaching the threshold inside the window sets the lock, writes the audit row and queues the admin alert."""
+    """One failed login for the typed name (any IP).  Reaching the threshold inside the window sets the lock (regular account) or starts / escalates the progressive delay (admin /
+    all-scope account), writes the audit row and queues the admin alert."""
     try:
         if not LOCKOUT:
             return
         name, k, now = ctx["name"], _lkey(ctx["name"]), time.time()
         if not k:
             return
-        newly = False
+        reached = False
         with _lock:
             e = _fails.setdefault(k, {"t": [], "until": 0.0, "login": ""})
             if e.get("until", 0) > now:
-                return                                          # already locked: never extended
-            e["t"] = [t for t in e["t"] if now - t < LOCK_WINDOW] + [now]
-            if len(e["t"]) >= LOCK_THRESHOLD:
-                e.update(t=[], until=now + LOCK_SECONDS, login=name)
-                newly = True
+                return                                          # already locked / inside the delay window: never extended
+            if e.get("adm"):
+                if now - e.get("last", 0) > LOCK_WINDOW:        # the episode decayed (quiet for a whole window): start clean
+                    e.clear(); e.update(t=[], until=0.0, login="")
+                else:                                           # escalation: the wait doubles with every further failed attempt
+                    e["level"] = e.get("level", 0) + 1; e["last"] = now; e["until"] = now + admin_delay_s(e["level"])
+            if not e.get("adm"):
+                e["t"] = [t for t in e["t"] if now - t < LOCK_WINDOW] + [now]
+                reached = len(e["t"]) >= LOCK_THRESHOLD
             if len(_fails) > MAX_ENTRIES:                       # unknown names must not grow memory without bound: drop the oldest quiet counters
-                for kk in sorted((x for x in _fails if _fails[x].get("until", 0) <= now), key=lambda x: (_fails[x]["t"] or [0])[-1])[:len(_fails) - MAX_ENTRIES]:
+                for kk in sorted((x for x in _fails if _fails[x].get("until", 0) <= now and not _fails[x].get("adm")), key=lambda x: (_fails[x]["t"] or [0])[-1])[:len(_fails) - MAX_ENTRIES]:
                     _fails.pop(kk, None)
-        if newly:
+        if e.get("adm") and not reached:
             _persist()
+            return
+        if not reached:
+            return
+        priv = _privileged(name)                                # ONE classification per name, at the threshold, for known and unknown names alike (uniform timing before it)
+        with _lock:
+            e = _fails.setdefault(k, {"t": [], "until": 0.0, "login": ""})
+            if e.get("until", 0) > now:
+                return                                          # a concurrent request already set it
+            if priv:
+                e.update(t=[], until=now + admin_delay_s(0), login=name, adm=True, level=0, last=now)
+            else:
+                e.update(t=[], until=now + LOCK_SECONDS, login=name, adm=False)
+        _persist()
+        if priv:
+            emit(ctx, "LOGIN_THROTTLE", "DENY", "login_throttled", name, "throttled", threshold=LOCK_THRESHOLD, window_s=LOCK_WINDOW, base_s=ADMIN_DELAY_BASE, max_s=ADMIN_DELAY_MAX)
+            _enqueue(dict(kind="login_throttle", login=name, new_ip=ctx["ip"], until=now + ADMIN_DELAY_MAX))
+        else:
             emit(ctx, "LOGIN_LOCKOUT", "DENY", "account_locked", name, "locked", threshold=LOCK_THRESHOLD, window_s=LOCK_WINDOW, lock_s=LOCK_SECONDS)
             _enqueue(dict(kind="account_locked", login=name, new_ip=ctx["ip"], until=now + LOCK_SECONDS))
     except Exception as e:      # noqa: BLE001
@@ -507,7 +552,7 @@ def note_success(name):
     if k:
         with _lock:
             e = _fails.get(k)
-            if e and not e.get("until"):
+            if e and e.get("until", 0) <= time.time():
                 _fails.pop(k, None)
 
 
@@ -522,7 +567,7 @@ def lock_fields(d):
 def locked_logins():
     now = time.time()
     with _lock:
-        return sorted(({"login": v.get("login", ""), "seconds_left": int(v["until"] - now) + 1} for v in _fails.values() if v.get("until", 0) > now), key=lambda x: x["login"])
+        return sorted(({"login": v.get("login", ""), "seconds_left": int(v["until"] - now) + 1, "mode": "delay" if v.get("adm") else "lock"} for v in _fails.values() if v.get("until", 0) > now), key=lambda x: x["login"])
 
 
 def unlock(name, by="local"):
@@ -601,8 +646,8 @@ def _work():
 def process(job):
     """End the old OE session best-effort, then tell the admins.  Never raises."""
     try:
-        if job.get("kind") == "account_locked":
-            send_alert(job["login"], "", job.get("new_ip", ""), kind="account_locked", until=job.get("until"))
+        if job.get("kind") in ("account_locked", "login_throttle", "mfa_throttle"):
+            send_alert(job["login"], "", job.get("new_ip", ""), kind=job["kind"], until=job.get("until"))
             return
         raw = _raw.pop(job["old_sid"], None)
         alive = True

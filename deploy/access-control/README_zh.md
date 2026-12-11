@@ -94,3 +94,35 @@ sidecar JSONL 仍保留為本機備援（只含假名 hash）。
 - 鎖定時寫稽核事件 `LOGIN_LOCKOUT`，並在管理者的 guard 通知清單出現 `account_locked`（不寄 email／簡訊，沒有任何對外發送）。
 - 解鎖：① 另一位管理者：`POST .../digital-employee/admin/guard/lockouts/unlock {"login":...}`（列表 `GET .../admin/guard/lockouts`；DE 需設 `ACL_GATEWAY_URL`）；② 主機本機：`scripts/unlock_login.sh <login>`（在閘道容器內用 guard token 呼叫 `/_acl/lockout/unlock`，token 不外顯）。解鎖寫稽核 `LOGIN_UNLOCK`。
 - 鎖定有時限且不延長，因此無法被拿來永久鎖住管理者；要立刻恢復請用上述解鎖路徑。
+
+## 管理者登入：漸進式延遲而非鎖定（OWC3-04）
+- 問題：知道登入名稱的人可以故意輸入錯誤密碼，把該帳號（包含管理者）鎖 15 分鐘。因此 **管理者（`login_user.is_admin`／OE 角色 Global Administrator）與全範圍（`AllLabUnits`）帳號不再被硬鎖**；定義與 MFA 共用同一個函式（`app.is_privileged`），DEMO 帳號永遠不算。
+- 行為：失敗次數達 `ACL_LOCKOUT_THRESHOLD`（預設 10，跨 IP，同一計數器）後開始「延遲」：下一次嘗試必須先等 `ACL_ADMIN_DELAY_BASE_S`（預設 2 秒），之後每再失敗一次等待加倍，上限 `ACL_ADMIN_DELAY_MAX_S`（預設 60 秒）。等待期間的請求在詢問 OE **之前**就回 403 `login_locked`（與一般鎖定**相同的文字**，含 `Retry-After`），不計入、不延長；等待結束後輸入**正確密碼可以登入**，成功即清除。`ACL_ADMIN_DELAY=false` 則管理者也走一般鎖定。安靜超過 `ACL_LOCKOUT_WINDOW_S` 後該回合自動結束。
+- 每回合只寫一筆 `LOGIN_THROTTLE` 稽核與一則管理者通知（`login_throttle`），不對外發送、不含密碼。`scripts/unlock_login.sh <login>` 也能立即清除延遲；`GET /_acl/lockout/list` 的 `mode` 欄位為 `delay` 或 `lock`。
+- 一般帳號完全不變（10 次／900 秒／鎖 900 秒，解鎖路徑不變）。
+- 不洩漏帳號是否存在／是否為管理者：判斷「是否為管理者」只在**達到門檻的那一次**做一次 DB 查詢（已知與不存在的名稱都做，大小寫不分），門檻前所有名稱的回應內容與耗時一致；門檻後內容與標頭相同，唯一差異是 `Retry-After` 的大小（管理者 2–60 秒、一般與不存在帳號約 900 秒）。這是**殘餘的可區分性**：攻擊者至少要先失敗 10 次才能看到，而且管理者名稱（如 `admin`）本來就容易猜；換來的是管理者不會被鎖死。
+- 殘餘風險：攻擊者可以每隔不到延遲上限（60 秒）就嘗試一次，讓管理者持續處於「最長 60 秒的等待」；這比 15 分鐘硬鎖輕，且管理者仍有主機本機 `unlock_login.sh` 與 MFA 保護（猜密碼本身無法登入）。
+
+## 第二因子 TOTP（MFA）
+**狀態：預設關閉（`ACL_MFA=off`），開啟前現有部署完全不變。** RFC 6238（SHA1、6 位、30 秒），Google／Microsoft Authenticator 可用；以標準庫 `hmac` 實作並以 RFC 測試向量驗證。
+
+| 環境變數 | 預設 | 說明 |
+|---|---|---|
+| `ACL_MFA` | `off` | `on` 才啟用 |
+| `ACL_MFA_KEY` | （無） | base64 的 32 位元組金鑰（AES-256-GCM 加密 TOTP 秘密、HMAC 復原碼）。用 `deploy/trial-full/gen_mfa_key.sh <env檔>` 產生（只印 `set`）。**缺少或無效時：需要 MFA 的帳號一律拒絕（fail closed，403 `mfa_unavailable`，log 一行說明），不影響其他帳號，閘道不會當掉** |
+| `ACL_MFA_REQUIRED_ROLES` | `admin,all-scope` | 必須使用 MFA 的對象：`admin`（is_admin／Global Administrator）、`all-scope`（AllLabUnits），也可寫 OE 角色名稱 |
+| `ACL_MFA_EXEMPT_LOGINS` | 空 | 額外豁免帳號；DEMO 帳號（`ACL_DEMO_LOGINS`）**永遠豁免** |
+| `ACL_MFA_ISSUER` | `astai trial` | 驗證器 App 顯示的名稱 |
+| `ACL_MFA_MAX_FAILS` / `ACL_MFA_DELAY_BASE_S` / `ACL_MFA_DELAY_MAX_S` / `ACL_MFA_FAIL_WINDOW_S` | 5 / 5 / 300 / 900 | 錯誤驗證碼節流：同一帳號（跨 IP）連錯 5 次後，每次再錯等待加倍（5、10、20…最多 300 秒），等待期間連正確的碼也不收 |
+| `ACL_MFA_VERIFIED_TTL_HOURS` | 24 | 已通過驗證的 session 最長有效時間 |
+| `ACL_MFA_STATE_FILE` | `/audit/.mfa_v1.json` | 狀態檔（原子寫入、權限 600） |
+
+- **流程**：OE 密碼登入成功後，閘道把該 session 視為「待第二因子」：**每一個請求**（不只是導向）都回 401 `mfa_required`，只有 `/Logout` 放行；通過後才解除。前端 `frontend/mfa-redirect.block.html`（`scripts/install_mfa_redirect.sh install <fe-dist>`）會把 401 `mfa_required` 導向 `/api/OpenELIS-Global/gw-mfa/`（語言依 `localStorage.locale`，否則 `Accept-Language`；zh-TW／en／ja）。
+- **首次登入（必須 MFA 的帳號）**：顯示 otpauth 連結、手動金鑰與伺服器端產生的 QR code（內嵌 SVG，無外部連線／CDN），輸入驗證器目前的碼確認後才啟用；接著**只顯示一次** 10 組復原碼（資料庫只存加鹽雜湊，每組只能用一次）。
+- **一般帳號為選用**：登入後開啟 `/api/OpenELIS-Global/gw-mfa/` 可自行啟用；啟用後該帳號之後登入都需要第二因子，並可輸入目前的碼或復原碼自行停用（管理者／全範圍帳號不能自行停用）。
+- **驗證**：容許前後 ±1 個時間步（時鐘誤差）；同一帳號已接受過的時間步不可重複使用（防重放）；比對使用常數時間；錯誤訊息一律通用。CSRF：表單帶與 session 綁定的 token。MFA 頁面 `Cache-Control: no-store`、CSP、`X-Frame-Options: DENY`。
+- **儲存位置**：/audit 磁碟區內原子寫入的 JSON（與單一 session 狀態同處）。閘道連 DB 的角色刻意唯讀，新增資料表等於每個環境都要新增寫入角色與 migration；秘密以 AES-GCM 加密（AAD＝帳號雜湊）。
+- **管理者重設**（手機與復原碼都遺失）：主機執行 `scripts/reset_mfa.sh <login>`（在閘道容器內用 guard token 呼叫 `POST /_acl/mfa/reset`，不經 nginx、token 不外顯）。重設後該帳號的已驗證 session 失效，下次登入重新註冊。`GET /_acl/mfa/list` 只列出已註冊的帳號名稱。
+- **稽核事件**（hash chain＋oe_audit）：`MFA_ENROLL_START`、`MFA_ENROLLED`、`MFA_OK`、`MFA_FAIL`、`MFA_RECOVERY_USED`、`MFA_THROTTLE`（每回合一次，並發管理者通知 `mfa_throttle`）、`MFA_DISABLED`、`MFA_RESET`。**不含**驗證碼、秘密、otpauth 連結、復原碼、CSRF token、cookie。
+- 與既有功能並存：新登入擠掉舊 session（single session）、帳號鎖定／管理者延遲都照常運作；被擠掉的 session 仍先回 `session_superseded`。
+- 部署：sidecar 映像需要 `cryptography` 與 `segno==1.6.6`（`requirements.txt`；Dockerfile 在缺少時會 `pip install`，離線主機請用已含這兩個套件的 `BASE_IMAGE`）。nginx 需要 `server.inc` 內新增的 `gw-mfa` location。
