@@ -339,7 +339,14 @@ for ov in compose.owasp-1211.yml compose.mfa-1211.yml; do
   $D inspect "$API_CT" --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null | tr ',' '\n' | grep -q "/$ov\$" && chk "recreated DE api container is still built with $ov" PASS || chk "recreated DE api container uses overlay $ov" FAIL
 done
 $D inspect "$API_CT" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort > "$W1.api.names"
-cmp -s "$W1.api.names" "$BK/api_env_names.before" && chk "DE api env key set unchanged" PASS || chk "DE api env key set unchanged" FAIL
+# the site was in shadow before (hm1212-mode.override.yml): this apply recreates the api WITHOUT the overlay on purpose, so the two keys the overlay added are expected to be gone
+# (found in the v2 simulation: without this, an apply on a site in shadow always failed this check and rolled back - v1 has the same defect)
+if [ "$HAD_MODE_OV" = yes ]; then
+  grep -v -E '^DE_DISCLOSURE_(GUARD|INPUT)$' "$BK/api_env_names.before" > "$W1.api.expect"
+  cmp -s "$W1.api.names" "$W1.api.expect" && chk "DE api env key set unchanged (apart from the shadow overlay keys DE_DISCLOSURE_GUARD / DE_DISCLOSURE_INPUT, dropped on purpose)" PASS || chk "DE api env key set unchanged (apart from the shadow overlay keys)" FAIL
+else
+  cmp -s "$W1.api.names" "$BK/api_env_names.before" && chk "DE api env key set unchanged" PASS || chk "DE api env key set unchanged" FAIL
+fi
 CH1="$(chain_db)"; CHAIN_POST_N="${CH1##*|}"; case "$CH1" in t\|*) [ "$CHAIN_POST_N" -ge "$CHAIN_PRE_N" ] 2>/dev/null && chk "oe_audit verify_chain OK ($CHAIN_PRE_N -> $CHAIN_POST_N rows)" PASS || chk "oe_audit rows did not shrink" FAIL ;; *) chk "oe_audit verify_chain OK" FAIL "${CH1:-no answer}" ;; esac
 # login-based checks through the front URL with two throw-away synthetic accounts
 step "verify: synthetic accounts"
