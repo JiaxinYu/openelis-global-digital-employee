@@ -604,6 +604,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   </span>
                   <span
                     className={`de-status-dot ${isOffline ? "de-status-dot--offline" : "de-status-dot--online"}`}
+                    data-testid="de-status-dot"
+                    role="img"
+                    aria-label={
+                      isOffline
+                        ? t("digitalEmployee.status.offline")
+                        : t("digitalEmployee.status.online")
+                    }
                     title={
                       isOffline
                         ? t("digitalEmployee.status.offline")

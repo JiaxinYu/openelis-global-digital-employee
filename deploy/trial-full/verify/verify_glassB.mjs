@@ -187,6 +187,36 @@ rec("LAYOUT_fr_xlarge_with_chart", a2.issues.length === 0, a2.issues.join(" | ")
 await shot(page, "xlarge_fr_chat");
 await setOeLocale(page, "en");
 await setSize(page, "large");   // restore the default
+
+// ---- B2) offline look: the header dot turns grey (same grey as the launcher's offline ring), never orange.
+// Offline is simulated in this browser only: every Digital MT call answers 503; "Retry" in the banner re-checks at once.
+{
+  const offlineRoute = (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "AGENT_UNAVAILABLE", message: "simulated outage (verify_glassB)" } }) });
+  await page.route(/\/rest\/digital-employee\//, offlineRoute);
+  await page.locator('[data-testid="de-close-btn"]').click();
+  await page.locator('[data-testid="de-launcher-btn"][data-connection="offline"]').waitFor({ state: "visible", timeout: 60000 });
+  await page.mouse.move(300, 300); await page.waitForTimeout(600);
+  const ring = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="de-launcher-btn"]')).borderTopColor);
+  await openPanel(page);
+  const off = await page.evaluate(() => {
+    const px = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); const a = m[1].split(/[ ,/]+/).map(Number); return { r: a[0], g: a[1], b: a[2], a: a[3] === undefined ? 1 : a[3] }; };
+    const over = (f, b) => ({ r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a), b: f.b * f.a + b.b * (1 - f.a), a: 1 });
+    const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+    const cr = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const d = document.querySelector(".de-status-dot"); const cs = getComputedStyle(d);
+    const hdr = over(px(getComputedStyle(document.querySelector(".de-panel-header")).backgroundColor), { r: 255, g: 255, b: 255, a: 1 });
+    const rimM = cs.boxShadow.match(/rgba?\([^)]+\)/);
+    return { cls: d.className, bg: cs.backgroundColor, label: d.getAttribute("aria-label"), dotVsHeader: cr(px(cs.backgroundColor), hdr), rimVsHeader: rimM ? cr(over(px(rimM[0]), hdr), hdr) : 0 };
+  });
+  rec("OFFLINE_DOT_GREY", /de-status-dot--offline/.test(off.cls) && off.bg === "rgb(142, 142, 147)" && off.bg === ring, `offline header dot ${off.bg} === launcher offline ring ${ring} (grey, not orange); aria-label="${off.label}"`);
+  rec("OFFLINE_DOT_VISIBLE", Math.max(off.dotVsHeader, off.rimVsHeader) >= 3, `over a white page (worst case): grey vs header ${off.dotVsHeader.toFixed(2)}:1, light rim vs header ${off.rimVsHeader.toFixed(2)}:1 (min 3 on one of them)`);
+  await shot(page, "offline_grey_dot_large_en");
+  await page.unroute(/\/rest\/digital-employee\//, offlineRoute);
+  await page.locator('[data-testid="de-retry-btn"]').click();
+  await page.locator(".de-status-dot--online").waitFor({ state: "visible", timeout: 30000 });
+  const on = await page.evaluate(() => getComputedStyle(document.querySelector(".de-status-dot")).backgroundColor);
+  rec("ONLINE_DOT_GREEN_AGAIN", on === "rgb(52, 199, 89)", `after Retry with the backend answering again: header dot ${on}`);
+}
 fs.writeFileSync(path.join(LOGS, `verify_glassB_${VER}.json`), JSON.stringify({ base: BASE, at: new Date().toISOString(), probe: cp, results, matrix }, null, 1));
 await browser.close();
 

@@ -1,6 +1,8 @@
 // oe-full: launcher (mockup launcher_v1). Expanded = no floating button, closed only with the header X / Esc;
 // collapsed = avatar thumbnail + unread badge + connection ring (green = connected, grey + dimmed avatar = offline).
 //   BASE_URL=<https url>  CREDS_FILE=<file with username=/password= lines>  node verify/verify_launcher.mjs
+// The offline colour is one grey: the header status dot must have exactly the colour of the launcher's offline ring (and the banner accent too);
+// evidence shots: <GREY_PREFIX>{header_closeup,launcher_closeup,compare}_<VER>.png (GREY_PREFIX default ui1211_offline_grey_dot_ring_; close-ups are 3x enlargements of the live page).
 // Optional: SHOT_DIR, SHOT_PREFIX (default ui1211_launcher_), LOG_DIR, VER (default v1), PLAYWRIGHT_MODULE, CHROME_PATH. Credentials are never printed.
 // "Offline" is simulated in the browser only: every /rest/digital-employee/ request is answered 503 by a Playwright route (the stack itself is not touched).
 // The unread badge needs unread notifications; when the account has none, the notifications LIST response is patched in the browser to unread_count=3 (synthetic).
@@ -31,6 +33,9 @@ const VW = 1440, VH = 900;
 const results = [];
 const rec = (id, ok, note) => { results.push({ id, ok: !!ok, note }); console.log(`${ok ? "PASS" : "FAIL"} ${id}: ${note}`); };
 const file = (name) => `${SHOT}/${PREFIX}${name}_${VER}.png`;
+const GREY_PREFIX = process.env.GREY_PREFIX || "ui1211_offline_grey_dot_ring_";
+const greyFile = (name) => `${SHOT}/${GREY_PREFIX}${name}_${VER}.png`;
+const GREY = "rgb(142, 142, 147)", GREEN = "rgb(52, 199, 89)";
 const shot = async (page, name, clip) => { await page.screenshot({ path: file(name), ...(clip ? { clip } : {}) }); return file(name); };
 const CORNER = { x: VW - 260, y: VH - 260, width: 260, height: 260 };
 const near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
@@ -125,6 +130,8 @@ const e1 = await page.evaluate(() => {
     focusInPanel: p.contains(document.activeElement), focusOn: document.activeElement && (document.activeElement.getAttribute("data-testid") || document.activeElement.tagName),
     close: { tag: x.tagName, type: x.getAttribute("type"), label: x.getAttribute("aria-label"), title: x.getAttribute("title"), tabIndex: x.tabIndex, w: xr.width, h: xr.height, disabled: x.disabled },
     dot: document.querySelector(".de-status-dot").className,
+    dotBg: getComputedStyle(document.querySelector(".de-status-dot")).backgroundColor,
+    dotLabel: document.querySelector(".de-status-dot").getAttribute("aria-label"),
   };
 });
 console.log("   expanded:", JSON.stringify(e1));
@@ -135,6 +142,7 @@ rec("EXPANDED_NO_OVERLAP_OE_HEADER", e1.oeHeaderBottom === null || e1.top >= e1.
 rec("HEADER_X_A11Y", e1.close.tag === "BUTTON" && e1.close.type === "button" && e1.close.label === "Close Digital MT" && e1.close.tabIndex === 0 && !e1.close.disabled && e1.close.w >= 24 && e1.close.h >= 24 && e1.role === "dialog" && e1.panelLabel === "Digital MT",
   `header X: <button> aria-label="${e1.close.label}" title="${e1.close.title}" tabIndex=${e1.close.tabIndex} ${e1.close.w}x${e1.close.h}px; panel role=${e1.role} aria-label="${e1.panelLabel}"`);
 rec("HEADER_DOT_SAME_SOURCE_ONLINE", /de-status-dot--online/.test(e1.dot), `header dot class=${e1.dot} while the ring was online`);
+rec("HEADER_DOT_ONLINE_GREEN", e1.dotBg === GREEN && e1.dotBg === c1.ring && e1.dotLabel === "Online", `connected: header dot ${e1.dotBg} = launcher ring ${c1.ring}; aria-label="${e1.dotLabel}"`);
 await page.locator('[data-testid="de-chat-input"]').fill("Show weekly lab volume");
 await page.locator('[data-testid="de-chat-send"]').click();
 await page.waitForTimeout(5000);
@@ -180,17 +188,67 @@ await page.waitForTimeout(500);
 const o1 = await probe();
 console.log("   collapsed/offline:", JSON.stringify(o1));
 rec("OFFLINE_DETECTED_WHILE_COLLAPSED", tOff >= 0 && tOff <= 35000, `collapsed and idle: ring turned offline ${tOff}ms after the backend started answering 503 (heartbeat every 30s while connected)`);
-rec("OFFLINE_RING", o1.state === "offline" && o1.ring === "rgb(142, 142, 147)" && /de-launcher-fab--offline/.test(o1.cls) && !/--online/.test(o1.cls), `ring ${o1.ringW} ${o1.ring}`);
+rec("OFFLINE_RING", o1.state === "offline" && o1.ring === GREY && /de-launcher-fab--offline/.test(o1.cls) && !/--online/.test(o1.cls), `ring ${o1.ringW} ${o1.ring}`);
 rec("OFFLINE_AVATAR_DIMMED", /grayscale\(0\.85\)/.test(o1.avatar.filter) && /brightness\(0\.82\)/.test(o1.avatar.filter), `avatar filter=${o1.avatar.filter}`);
 rec("OFFLINE_LABEL", /^Open Digital MT · offline( · \d+\+? unread notifications)?$/.test(o1.label || ""), `aria-label="${o1.label}" (not colour only)`);
 rec("OFFLINE_BADGE_KEPT", !!o1.badge && o1.badge.text === c1.badge.text && o1.badge.bg === "rgb(218, 30, 40)", `badge keeps the last known count "${o1.badge ? o1.badge.text : ""}" and stays red`);
 await shot(page, "collapsed_offline");
 await shot(page, "collapsed_offline_closeup", CORNER);
 await launcher.click(); await panel.waitFor({ state: "visible" }); await page.waitForTimeout(500);
-const dotOff = await page.evaluate(() => ({ dot: document.querySelector(".de-status-dot").className, banner: !!document.querySelector('[data-testid="de-offline-banner"]') }));
+const dotOff = await page.evaluate(() => {
+  const px = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); const a = m[1].split(/[ ,/]+/).map(Number); return { r: a[0], g: a[1], b: a[2], a: a[3] === undefined ? 1 : a[3] }; };
+  const over = (f, b) => ({ r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a), b: f.b * f.a + b.b * (1 - f.a), a: 1 });
+  const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const cr = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+  const d = document.querySelector(".de-status-dot"); const cs = getComputedStyle(d); const r = d.getBoundingClientRect();
+  const hdrEl = document.querySelector(".de-panel-header"); const hr = hdrEl.getBoundingClientRect();
+  const hdr = over(px(getComputedStyle(hdrEl).backgroundColor), { r: 255, g: 255, b: 255, a: 1 });   // white page behind the glass = worst case
+  const rimM = cs.boxShadow.match(/rgba?\([^)]+\)/); const rim = rimM ? over(px(rimM[0]), hdr) : null;
+  const bn = document.querySelector('[data-testid="de-offline-banner"]'); const bs = bn ? getComputedStyle(bn) : null;
+  return {
+    dot: d.className, bg: cs.backgroundColor, shadow: cs.boxShadow, role: d.getAttribute("role"), label: d.getAttribute("aria-label"), title: d.getAttribute("title"), w: r.width, h: r.height,
+    dotVsHeader: cr(px(cs.backgroundColor), hdr), rimVsHeader: rim ? cr(rim, hdr) : 0,
+    banner: !!bn, bannerBorder: bs ? bs.borderBottomColor : null, bannerBg: bs ? bs.backgroundColor : null, bannerText: bs ? cr(px(bs.color), px(bs.backgroundColor)) : 0,
+    hdrRect: { x: hr.left, y: hr.top, w: hr.width, h: hr.height }, dotRect: { x: r.left, y: r.top },
+  };
+});
+console.log("   expanded/offline:", JSON.stringify(dotOff));
 rec("HEADER_DOT_SAME_SOURCE_OFFLINE", /de-status-dot--offline/.test(dotOff.dot) && dotOff.banner, `expanded while offline: header dot class=${dotOff.dot}, offline banner=${dotOff.banner}`);
+rec("HEADER_DOT_OFFLINE_GREY", dotOff.bg === GREY && !/de-status-dot--online/.test(dotOff.dot), `offline header dot background=${dotOff.bg} (grey ${GREY}; no longer orange rgb(255, 159, 10))`);
+rec("HEADER_DOT_COLOUR_EQUALS_OFFLINE_RING", dotOff.bg === o1.ring && o1.ring === GREY, `header offline dot ${dotOff.bg} === launcher offline ring ${o1.ring}`);
+rec("HEADER_DOT_OFFLINE_A11Y", dotOff.role === "img" && dotOff.label === "Offline" && dotOff.title === "Offline" && Math.max(dotOff.dotVsHeader, dotOff.rimVsHeader) >= 3,
+  `role=${dotOff.role} aria-label="${dotOff.label}" (not colour only); over a white page (worst case): grey vs header ${dotOff.dotVsHeader.toFixed(2)}:1, light rim vs header ${dotOff.rimVsHeader.toFixed(2)}:1 (need >= 3 on one of them)`);
+rec("OFFLINE_BANNER_GREY_ACCENT", dotOff.bannerBorder === o1.ring && dotOff.bannerText >= 4.5, `offline banner: accent ${dotOff.bannerBorder} = ring grey, background ${dotOff.bannerBg}, text contrast ${dotOff.bannerText.toFixed(1)}:1`);
 await shot(page, "expanded_offline");
+// raw clips for the grey dot / grey ring evidence (enlarged 3x below)
+const HCLIP = { x: Math.max(0, Math.round(dotOff.hdrRect.x)), y: Math.max(0, Math.round(dotOff.hdrRect.y)), width: Math.min(360, Math.round(dotOff.hdrRect.w)), height: Math.round(Math.min(dotOff.hdrRect.h, 110)) };
+const rawHeader = await page.screenshot({ clip: HCLIP });
 await page.locator('[data-testid="de-close-btn"]').click(); await panel.waitFor({ state: "hidden" });
+await page.mouse.move(300, 300); await page.waitForTimeout(700);   // no hover / appear animation on the launcher
+const o2 = await probe();
+rec("OFFLINE_RING_AFTER_CLOSE", o2 && o2.state === "offline" && o2.ring === dotOff.bg, `collapsed again while still offline: ring ${o2 && o2.ring} (same grey as the header dot just measured)`);
+const rawRing = await page.screenshot({ clip: { x: VW - 180, y: VH - 180, width: 180, height: 180 } });
+{
+  // 3x enlargements + a side-by-side page; images are embedded as data: URLs (file:// is blocked from a setContent page)
+  const g = await ctx.newPage(); const d64 = (b) => `data:image/png;base64,${b.toString("base64")}`;
+  const sw = (c, t) => `<span style="display:inline-flex;align-items:center;gap:8px;margin-right:22px"><i style="display:inline-block;width:18px;height:18px;border-radius:50%;background:${c};border:1px solid #fff"></i>${t}</span>`;
+  const one = async (name, buf, w, h, caption) => {
+    await g.setViewportSize({ width: w * 3 + 48, height: h * 3 + 96 });
+    await g.setContent(`<html><body style="margin:0;background:#1c1c1e;color:#f5f5f7;font:15px system-ui,sans-serif"><div style="padding:16px 24px 10px;font-weight:600">${caption}</div><img src="${d64(buf)}" style="width:${w * 3}px;height:${h * 3}px;display:block;margin:0 24px;border-radius:6px"></body></html>`);
+    await g.waitForTimeout(300); await g.screenshot({ path: greyFile(name) });
+  };
+  await one("header_closeup", rawHeader, HCLIP.width, HCLIP.height, `Expanded + offline: header status dot ${dotOff.bg} (3x)`);
+  await one("launcher_closeup", rawRing, 180, 180, `Collapsed + offline: launcher ring ${o2 ? o2.ring : ""} (3x)`);
+  const W = HCLIP.width * 3 + 180 * 3 + 3 * 24, H = Math.max(HCLIP.height * 3, 540) + 150;
+  await g.setViewportSize({ width: W, height: H });
+  await g.setContent(`<html><body style="margin:0;background:#1c1c1e;color:#f5f5f7;font:15px system-ui,sans-serif"><div style="display:flex;gap:24px;padding:24px 24px 12px;align-items:flex-start">
+<div><div style="margin:0 0 10px;font-weight:600">Expanded + offline: header dot (3x)</div><img src="${d64(rawHeader)}" style="width:${HCLIP.width * 3}px;height:${HCLIP.height * 3}px;display:block;border-radius:6px"></div>
+<div><div style="margin:0 0 10px;font-weight:600">Collapsed + offline: launcher ring (3x)</div><img src="${d64(rawRing)}" style="width:540px;height:540px;display:block;border-radius:6px"></div></div>
+<div style="padding:0 24px">${sw(dotOff.bg, `header dot, measured ${dotOff.bg}`)}${sw(o2 ? o2.ring : "#000", `launcher ring, measured ${o2 ? o2.ring : ""}`)}${sw(GREEN, "connected (unchanged)")}</div>
+<div style="padding:10px 24px;color:#a1a1a6">Same connection state, same grey. box test stack, synthetic data. Offline = Digital MT API answered 503 in the browser (Playwright route).</div></body></html>`);
+  await g.waitForTimeout(300); await g.screenshot({ path: greyFile("compare") });
+  await g.close();
+}
 
 // ---- 5) recovery ----
 await page.unroute(/\/rest\/digital-employee\//, offlineRoute);
@@ -222,6 +280,6 @@ await cmp.close();
 await browser.close();
 const bad = results.filter((r) => !r.ok);
 if (bad.length) console.log("   net:", JSON.stringify(net.slice(-40)));
-fs.writeFileSync(path.join(LOGS, `verify_launcher_${VER}.json`), JSON.stringify({ base: BASE, at: new Date().toISOString(), patchedBadge, net, timings: { onlineMs: tOn, offlineMs: tOff, backOnlineMs: tBack }, collapsedOnline: c1, expanded: e1, collapsedOffline: o1, results }, null, 1));
+fs.writeFileSync(path.join(LOGS, `verify_launcher_${VER}.json`), JSON.stringify({ base: BASE, at: new Date().toISOString(), patchedBadge, net, timings: { onlineMs: tOn, offlineMs: tOff, backOnlineMs: tBack }, collapsedOnline: c1, expanded: e1, collapsedOffline: o1, expandedOffline: dotOff, results }, null, 1));
 console.log(`\n${results.length - bad.length}/${results.length} PASS`);
 process.exit(bad.length ? 1 : 0);

@@ -1,5 +1,9 @@
 /* OpenELIS Digital Employee Widget (IBM Carbon aligned, isolated fixed overlay) */
 
+/* One grey for every "backend unreachable" signal: the launcher ring, the header status dot and the
+ * offline banner accent all use this variable (connected stays green #34c759). */
+$de-offline-grey: #8e8e93;
+
 .de-widget-root {
   position: fixed;
   right: 24px;
@@ -63,9 +67,9 @@
   }
 
   &--offline {
-    border-color: #8e8e93;
+    border-color: $de-offline-grey;
     box-shadow:
-      0 0 0 4px rgba(142, 142, 147, 0.18),
+      0 0 0 4px rgba($de-offline-grey, 0.18),
       0 4px 16px rgba(0, 0, 0, 0.22);
 
     > .de-avatar {
@@ -248,9 +252,13 @@
     box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.22);
   }
 
+  /* same grey as the launcher's offline ring. On the dark glass header over a white page the grey
+   * alone is ~2.95:1, so a thin light rim keeps the dot visible (>= 3:1) in the worst case. */
   &--offline {
-    background-color: #ff9f0a;
-    box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.25);
+    background-color: $de-offline-grey;
+    box-shadow:
+      0 0 0 1.5px rgba(255, 255, 255, 0.6),
+      0 0 0 3.5px rgba($de-offline-grey, 0.25);
   }
 }
 
@@ -373,8 +381,9 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #fff1f1;
-  border-bottom: 1px solid #da1e28;
+  /* neutral grey, same accent as the offline ring / dot (was a red error tint) */
+  background-color: #f2f2f7;
+  border-bottom: 1px solid $de-offline-grey;
   font-size: calc(12px * var(--de-fs, 1));
   flex-shrink: 0;
 }

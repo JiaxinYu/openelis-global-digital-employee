@@ -149,7 +149,7 @@ describe("launcher: collapsed avatar thumbnail, no floating close button", () =>
     expect(fab).toMatch(/width:\s*112px/);
     expect(fab).toMatch(/border:\s*5px solid/);
     expect(fab).toMatch(/&--online \{\s*border-color:\s*#34c759/);
-    expect(fab).toMatch(/&--offline \{\s*border-color:\s*#8e8e93/);
+    expect(fab).toMatch(/&--offline \{\s*border-color:\s*\$de-offline-grey/);
     expect(fab).toMatch(/filter:\s*grayscale\(0\.85\) brightness\(0\.82\)/);
     expect(fab).not.toContain("&--open");
     expect(scss).not.toContain("de-fab-offline-dot");
@@ -246,6 +246,39 @@ describe("launcher: connection ring", () => {
     expect(launcher().getAttribute("data-connection")).toBe("unknown");
     expect(launcher().getAttribute("aria-label")).toBe("Open Digital MT");
     expect(digitalEmployeeClient.checkHealth).not.toHaveBeenCalled();
+  });
+
+  it("offline colour is one grey: launcher ring, header dot and banner accent use the same variable; no orange left", () => {
+    expect(scss).toMatch(/^\$de-offline-grey:\s*#8e8e93;$/m);
+    const dot = rule(".de-status-dot");
+    expect(dot).toMatch(
+      /&--offline \{\s*background-color:\s*\$de-offline-grey;/,
+    );
+    expect(dot).toMatch(/&--online \{\s*background-color:\s*#34c759/);
+    expect(rule(".de-launcher-fab")).toMatch(
+      /&--offline \{\s*border-color:\s*\$de-offline-grey;/,
+    );
+    expect(rule(".de-offline-banner")).toMatch(
+      /border-bottom:\s*1px solid \$de-offline-grey/,
+    );
+    // the literal grey is written once (the variable); the old orange dot colour is gone
+    expect(scss.match(/#8e8e93/gi)).toHaveLength(1);
+    expect(scss).not.toMatch(/#ff9f0a|255,\s*159,\s*10/i);
+  });
+
+  it("header dot has an accessible name (not colour only) that follows the state", async () => {
+    render(tree("en"));
+    await waitForState("online");
+    fireEvent.click(launcher());
+    const dot = screen.getByTestId("de-status-dot");
+    expect(dot.getAttribute("role")).toBe("img");
+    expect(dot.getAttribute("aria-label")).toBe("Online");
+    expect(dot.className).toContain("de-status-dot--online");
+    act(() => streamOpts.onPollError(offlineError(503)));
+    expect(dot.getAttribute("aria-label")).toBe("Offline");
+    expect(dot.getAttribute("title")).toBe("Offline");
+    expect(dot.className).toContain("de-status-dot--offline");
+    expect(dot.className).not.toContain("de-status-dot--online");
   });
 
   it("header dot and launcher ring share the same state", async () => {
