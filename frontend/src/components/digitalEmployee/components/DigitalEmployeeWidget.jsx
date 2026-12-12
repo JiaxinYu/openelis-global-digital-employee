@@ -133,7 +133,6 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     setActiveTab,
     isOffline,
     connectionState,
-    health,
     agentContext,
     retryConnection,
     messages,
@@ -247,6 +246,9 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
   const [whTestResults, setWhTestResults] = useState({});
   const [testingWhId, setTestingWhId] = useState(null);
   const [auditOutcomeFilter, setAuditOutcomeFilter] = useState("");
+  // Model / vendor / privacy mode: administrators only, fetched from the admin
+  // endpoint. Ordinary users never receive these values from any API.
+  const [runtimeInfo, setRuntimeInfo] = useState(null);
 
   // Auto-scroll chat to latest message
   useEffect(() => {
@@ -254,6 +256,29 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [isOpen, activeTab, messages.length, isSending]);
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      activeTab !== "settings" ||
+      !agentContext?.can_view_runtime_info
+    ) {
+      setRuntimeInfo(null);
+      return undefined;
+    }
+    let cancelled = false;
+    digitalEmployeeClient
+      .getAssistantRuntime(locale)
+      .then((info) => {
+        if (!cancelled) setRuntimeInfo(info || null);
+      })
+      .catch(() => {
+        if (!cancelled) setRuntimeInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab, agentContext?.can_view_runtime_info, locale]);
 
   // Load tab data lazily when opened/switched
   useEffect(() => {
@@ -527,10 +552,10 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     );
   });
 
-  const privacyLabel =
-    (health?.privacy_mode || agentContext?.privacy_mode) === "local_only"
-      ? t("digitalEmployee.status.privacyLocal")
-      : t("digitalEmployee.status.privacyHybrid");
+  const assistantStatusLabel =
+    connectionState === "offline" || isOffline
+      ? t("digitalEmployee.settings.assistantOffline")
+      : t("digitalEmployee.settings.assistantConnected");
 
   const quickPrompts = [
     t("digitalEmployee.chat.prompt.volume"),
@@ -1358,19 +1383,10 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                 </h5>
                 <dl className="de-env-grid">
                   <div>
-                    <dt>{t("digitalEmployee.settings.provider")}</dt>
-                    <dd>
-                      <code>
-                        {health?.llm_provider ||
-                          agentContext?.llm_provider ||
-                          "mock"}
-                      </code>
-                      {health?.llm_model ? ` (${health.llm_model})` : ""}
+                    <dt>{t("digitalEmployee.settings.assistant")}</dt>
+                    <dd data-testid="de-assistant-status">
+                      {assistantStatusLabel}
                     </dd>
-                  </div>
-                  <div>
-                    <dt>{t("digitalEmployee.settings.privacyMode")}</dt>
-                    <dd>{privacyLabel}</dd>
                   </div>
                   <div>
                     <dt>{t("digitalEmployee.settings.roles")}</dt>
@@ -1383,6 +1399,32 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                     </dd>
                   </div>
                 </dl>
+                {agentContext?.can_view_runtime_info && runtimeInfo && (
+                  <div data-testid="de-admin-runtime">
+                    <h6 className="de-section-title">
+                      {t("digitalEmployee.settings.adminRuntimeTitle")}
+                    </h6>
+                    <dl className="de-env-grid">
+                      <div>
+                        <dt>{t("digitalEmployee.settings.provider")}</dt>
+                        <dd>
+                          <code>{runtimeInfo.llm_provider}</code>
+                          {runtimeInfo.llm_model
+                            ? ` (${runtimeInfo.llm_model})`
+                            : ""}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{t("digitalEmployee.settings.privacyMode")}</dt>
+                        <dd>
+                          {runtimeInfo.privacy_mode === "local_only"
+                            ? t("digitalEmployee.status.privacyLocal")
+                            : t("digitalEmployee.status.privacyHybrid")}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
               </div>
 
               {/* Webhooks Management */}

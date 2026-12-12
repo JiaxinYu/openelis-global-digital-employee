@@ -141,6 +141,11 @@ const zhCN = {
   "digitalEmployee.settings.provider": "LLM 模型供应商",
   "digitalEmployee.settings.privacyMode": "隐私安全模式",
   "digitalEmployee.settings.roles": "当前登录的 OpenELIS 角色",
+  "digitalEmployee.settings.assistant": "AI 助理",
+  "digitalEmployee.settings.assistantConnected": "已连接",
+  "digitalEmployee.settings.assistantOffline": "离线",
+  "digitalEmployee.settings.adminRuntimeTitle":
+    "系统管理员信息（仅管理员可见）",
   "digitalEmployee.settings.webhooksTitle": "外部 Webhook 通知管理",
   "digitalEmployee.settings.webhooksNoPermission":
     "管理 Webhook 需要 Global Administrator 系统管理员权限。",

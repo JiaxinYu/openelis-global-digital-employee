@@ -24,8 +24,10 @@ describe("header subtitle removed", () => {
     expect(scss).not.toContain(".de-header-subtitle");
   });
 
-  it("keeps the privacy label used by the Settings tab", () => {
-    expect(widget).toContain("privacyLabel");
+  it("keeps the privacy label, now only in the administrator section of the Settings tab (hide-model 1212)", () => {
+    expect(widget).not.toContain("privacyLabel");
+    expect(widget).toContain("de-admin-runtime");
+    expect(widget).toContain("digitalEmployee.status.privacyHybrid");
   });
 });
 

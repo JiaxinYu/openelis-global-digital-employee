@@ -153,6 +153,11 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.settings.provider": "LLM Provider",
     "digitalEmployee.settings.privacyMode": "Privacy Mode",
     "digitalEmployee.settings.roles": "Active OpenELIS Roles",
+    "digitalEmployee.settings.assistant": "AI Assistant",
+    "digitalEmployee.settings.assistantConnected": "Connected",
+    "digitalEmployee.settings.assistantOffline": "Offline",
+    "digitalEmployee.settings.adminRuntimeTitle":
+      "Administrator-only information",
     "digitalEmployee.settings.webhooksTitle": "External Webhooks",
     "digitalEmployee.settings.webhooksNoPermission":
       "Webhook management requires Global Administrator permissions.",
@@ -316,6 +321,11 @@ export const DIGITAL_EMPLOYEE_MESSAGES = {
     "digitalEmployee.settings.provider": "LLM 模型供應商",
     "digitalEmployee.settings.privacyMode": "隱私安全模式",
     "digitalEmployee.settings.roles": "目前登入 OpenELIS 角色",
+    "digitalEmployee.settings.assistant": "AI 助理",
+    "digitalEmployee.settings.assistantConnected": "已連線",
+    "digitalEmployee.settings.assistantOffline": "離線",
+    "digitalEmployee.settings.adminRuntimeTitle":
+      "系統管理員資訊（僅管理員可見）",
     "digitalEmployee.settings.webhooksTitle": "外部 Webhook 通知管理",
     "digitalEmployee.settings.webhooksNoPermission":
       "管理 Webhook 需要 Global Administrator 系統管理員權限。",
