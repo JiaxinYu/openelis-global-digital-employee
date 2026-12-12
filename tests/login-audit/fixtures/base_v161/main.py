@@ -64,10 +64,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             db_manager.dispose()
             oe_audit.dispose()
 
+    # hide-model 1212: the interactive API docs / schema are off unless DE_EXPOSE_DOCS=true (development)
+    docs = bool(getattr(cfg, "de_expose_docs", False))
     app = FastAPI(
         title="OpenELIS Global Digital MT Service",
         version=cfg.app_version,
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
     )
 
     # Attach services on app.state for clean dependency access and testability
@@ -121,9 +126,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "status": "ok" if db_ok else "degraded",
             "service": cfg.app_name,
             "version": cfg.app_version,
-            "llm_provider": cfg.llm_provider,
-            "privacy_mode": cfg.deployment_privacy_mode,
-            "database_ok": db_ok,
+            "database_ok": db_ok,                         # hide-model 1212: no model / vendor / privacy-mode values here (administrators: /internal/v1/admin/assistant/runtime)
         }
 
     @app.get("/metrics")

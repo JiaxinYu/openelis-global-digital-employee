@@ -36,7 +36,7 @@ class TestExtendedPublicApiAndLifecycle:
         headers = build_signed_headers("qa_admin")
         r_int = await api_client.get("/internal/v1/health", headers=headers)
         assert r_int.status_code == 200
-        assert r_int.json()["llm_provider"] == "mock"
+        assert "llm_provider" not in r_int.json() and r_int.json()["assistant_ready"] is True      # hide-model 1212
         assert r_int.json()["database_ok"] is True
 
     async def test_chat_sse_stream_conversations_guidance_and_zh_tw(self, api_client):

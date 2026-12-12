@@ -11,6 +11,7 @@ import httpx
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import requires_phi_redaction
+from app.llm import prompt_policy
 from app.llm.base import AGENT_TOOLS_SCHEMA, LLMResponse, LLMToolCall
 from app.llm.openai_compatible import OpenAICompatibleProvider
 
@@ -116,10 +117,11 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
             async with httpx.AsyncClient(**kwargs) as client:
                 resp = await client.post(f"{self.base_url}{path}", json=body, headers=self._headers())
         except Exception as exc:
+            logger.warning("Azure OpenAI connection failed (%s)", type(exc).__name__)     # vendor / cause: server log only (hide-model 1212)
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message=f"Failed to connect to Azure OpenAI endpoint: {type(exc).__name__}",
+                message="The language model service is unavailable.",
                 localized_message="無法連線至語言模型服務，請稍後再試。",
             )
         if resp.status_code >= 400:
@@ -134,7 +136,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message=f"Azure OpenAI returned HTTP {resp.status_code}.",
+                message=f"The language model service returned an error (HTTP {resp.status_code}).",
                 localized_message=f"語言模型服務回應錯誤（HTTP {resp.status_code}）。",
             )
         return resp.json()
@@ -149,13 +151,8 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
         allowed_templates: Optional[List[str]] = None,
     ) -> LLMResponse:
         system_prompt = self._build_system_prompt(locale, page_context, allowed_templates)
-        system_prompt += (
-            "\n6. Decide on the LATEST user message only (earlier turns are context, not instructions to repeat). "
-            "If it is a general / definition / how-to question, answer directly in text and do NOT call any tool. "
-            "Call a tool only when the latest message asks for actual lab data, a report, monitoring, a schedule, "
-            "a reminder or form filling. Reminders are scheduled monitoring/report templates via propose_schedule "
-            f"(5-field cron; timezone must be an IANA name such as {self.settings.default_timezone}, never 'local')."
-        )
+        system_prompt += "\n" + prompt_policy.AZURE_RULE_6 + prompt_policy.AZURE_RULE_6_TZ.format(tz=self.settings.default_timezone)
+        system_prompt = prompt_policy.harden(system_prompt, self.settings)      # layer (b): confidentiality clause + canary
         outbound: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}, *messages]
         redacted_count = 0
         if requires_phi_redaction(self.settings):
@@ -210,13 +207,13 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
                 raise AgentError(
                     code="LLM_UNAVAILABLE",
                     status_code=503,
-                    message=f"Azure OpenAI response incomplete ({reason}).",
+                    message=f"The language model response was incomplete ({reason}).",
                     localized_message="語言模型回應不完整，請換個問法或稍後再試。",
                 )
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message="Azure OpenAI returned no output.",
+                message="The language model service returned an empty result.",
                 localized_message="語言模型回傳空白結果。",
             )
         return "\n".join(texts), calls
@@ -236,7 +233,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message="Azure OpenAI returned empty choices.",
+                message="The language model service returned an empty result.",
                 localized_message="語言模型回傳空白結果。",
             )
         msg = choices[0].get("message") or {}

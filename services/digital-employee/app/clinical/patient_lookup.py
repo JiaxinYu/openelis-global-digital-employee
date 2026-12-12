@@ -226,5 +226,5 @@ def lookup_patient_records(db: Session, settings: Any, ctx: AgentUserContext, ar
 
 
 def _out(zh: bool, *, found: bool, reason: str, ref: str, kind: str, text_zh: str, text_en: str) -> Dict[str, Any]:
-    return {"data_source": "oe_scoped", "tool": TOOL_NAME, "scope": "single_record", "found": found, "reason": reason, "ref_kind": kind, "ref": ref if found else "",
+    return {"data_source": "oe_scoped", "scope": "single_record", "found": found, "reason": reason, "ref_kind": kind, "ref": ref if found else "",
             "summary_text": text_zh if zh else text_en}

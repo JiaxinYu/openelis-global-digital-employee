@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import AgentUserContext
 from app.core.privacy import scrub_sensitive_data
 from app.db.models import AuditLog, new_uuid, utcnow
+from app.privacy.disclosure_guard import public_tool_name
 
 
 def record_audit_log(
@@ -94,11 +95,13 @@ def query_audit_logs(
     if not user_ctx.can_view_all_audit_logs():
         for entry in out:                                   # T33-BR5-2-09: the SELF view hides internal audit fields (key id / keyed reference hash)
             entry["input_summary"] = mask_internal_audit_fields(entry.get("input_summary"))
+            entry["tool_name"] = public_tool_name(entry.get("tool_name"))     # hide-model 1212: internal tool / function names are not shown to non-administrators
     return out
 
 
 # internal audit-correlation fields: only the Global Administrator view shows them (T33-BR5-2-09)
-INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16"})
+# hide-model 1212: the model / vendor recorded with each CHAT entry is administrator-only as well
+INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16", "llm_provider", "llm_model"})
 MASKED = "[hidden]"
 
 

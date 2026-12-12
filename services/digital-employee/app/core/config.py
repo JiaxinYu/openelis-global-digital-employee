@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     # ---- AI guardrails (app/guardrails): topic limit + prompt-injection strikes / suspension ----
     guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
     de_output_guard: str = Field(default="enforce", alias="DE_OUTPUT_GUARD")                   # OWASP-1211: output-side control before a reply is sent / stored: enforce | shadow (audit only) | off (logs a WARNING)
+    # hide-model 1212 (app/privacy/disclosure_guard.py): the assistant never discloses its model / vendor / system prompt / tools.
+    #   DE_DISCLOSURE_INPUT: on | off   - input-side probe (noise reduction): a recognised question about the assistant gets the fixed refusal, no LLM call, no strike
+    #   DE_DISCLOSURE_GUARD: enforce | shadow (audit only) | off   - output-side check (the control) before a reply is stored / sent
+    #   DE_EXPOSE_DOCS: serve /docs, /redoc and /openapi.json (development only; default off)
+    de_disclosure_input: str = Field(default="on", alias="DE_DISCLOSURE_INPUT")
+    de_disclosure_guard: str = Field(default="enforce", alias="DE_DISCLOSURE_GUARD")
+    de_expose_docs: bool = Field(default=False, alias="DE_EXPOSE_DOCS")
     guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes
     guard_week_suspend_seconds: int = Field(default=604800, alias="GUARD_WEEK_SUSPEND_SECONDS")  # strike >= GUARD_WEEK_AT_STRIKE: 7 days
     guard_week_at_strike: int = Field(default=3, alias="GUARD_WEEK_AT_STRIKE")

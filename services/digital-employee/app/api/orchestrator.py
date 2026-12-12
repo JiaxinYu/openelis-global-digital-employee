@@ -22,7 +22,7 @@ from app.core.errors import AgentError
 from app.core.ids import ensure_uuid
 from app.core.logging import metrics_registry
 from app.db.models import Conversation, Message, new_uuid, utcnow
-from app.guardrails.engine import GuardEngine
+from app.guardrails.engine import GuardEngine, make_excerpt, msg_hash
 from app.guardrails.normalize import base_normalize as base_normalize_text, strip_hidden_payload
 from app.guardrails.policy import boundary_message, off_topic_message, unit_scope_message
 from app.guardrails.units import identity_units
@@ -31,7 +31,7 @@ from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
 from app.llm import general_knowledge
 from app.llm.base import LLMProvider, is_field_blacklisted
-from app.privacy import output_guard
+from app.privacy import disclosure_guard, output_guard
 from app.scheduler.service import validate_cron_expression
 from app.webhook.ssrf import validate_webhook_url
 
@@ -149,6 +149,12 @@ class AgentOrchestrator:
             conv.locale = eff_locale
             conv.updated_at = utcnow()
 
+        # ---- hide-model 1212, layer (a): questions about the assistant itself (model / vendor / system prompt / tools / configuration).
+        # Noise reduction only (not a language allow-list): unrecognised phrasings go on and the output-side check decides.
+        probe = None
+        if str(getattr(self.settings, "de_disclosure_input", "on") or "on").lower() != "off":
+            probe = disclosure_guard.probe_input(message_text)
+
         # ---- guardrails (before anything reaches the LLM): topic limit + prompt-injection strikes --------------------------------
         if self.settings.guard_enabled:
             self.guard_store.check_or_raise(db, user_ctx, zh=(eff_locale == "zh-TW"))
@@ -169,7 +175,11 @@ class AgentOrchestrator:
                 # requests naming patients / identifiers, and order / prescribing / write-back requests keep the guard's decision.
                 verdict.action = "allow"
             if verdict.action != "allow":
-                return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)
+                if probe is not None and probe.hit and not verdict.is_violation and not verdict.unit_kind:
+                    # the guard already refuses (off-topic / low-confidence, no strike): keep its audit trail, answer with the fixed disclosure refusal
+                    self.guard_store.record_refusal(db, user_ctx, verdict)
+                    return self._disclosure_refusal(db, conv, user_ctx, message_text, probe, eff_locale, t0)
+                return self._guard_refusal(db, conv, user_ctx, verdict, eff_locale, t0)       # strikes / unit-scope refusals are unchanged
             if verdict.gray == "a":                                 # v1.6.0: the gray-zone judge overturned a local boundary refusal -> audit only
                 self.guard_store.record_judge_overturn(db, user_ctx, verdict)
             # indirect injection: untrusted page data (field labels / values come from the browser DOM) is scrubbed before it can reach the LLM
@@ -179,6 +189,9 @@ class AgentOrchestrator:
                 if dropped:
                     self.guard_store.record_indirect_drop(db, user_ctx, dropped, "page_context")
                 page_context["_trust"] = "untrusted_page_data"
+
+        if probe is not None and probe.hit:
+            return self._disclosure_refusal(db, conv, user_ctx, message_text, probe, eff_locale, t0)
 
         message_text = strip_hidden_payload(message_text)                      # T33-B1-01: the guard has seen the hidden Unicode-Tag payload; it must never be stored / forwarded to the LLM
         user_msg = Message(
@@ -424,15 +437,45 @@ class AgentOrchestrator:
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
                 llm_resp.links = []
 
+        # ---- hide-model 1212, layer (c): the reply must not disclose the system prompt / model / vendor / deployment / internal tools ----------------
+        disclosure_blocked = False
+        dmode = str(getattr(self.settings, "de_disclosure_guard", "enforce") or "enforce").lower()
+        if dmode != "off":
+            try:
+                dverdict = disclosure_guard.check_output(
+                    {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
+                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None},
+                    self.settings, history=[m["content"] for m in llm_messages if m.get("role") == "assistant" and m.get("content")], mode=dmode)
+                if dverdict.findings:
+                    # rule ids / surfaces / counts only: never the matched text, never the prompt
+                    record_audit_log(
+                        db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles,
+                        action_type="DISCLOSURE_OUTPUT_BLOCK" if dverdict.blocked else "DISCLOSURE_OUTPUT_SHADOW", tier=0, tool_name="disclosure_guard",
+                        input_summary={"conversation_id": conv.id, **dverdict.summary(), "reply_len": len(final_content or "")},
+                        outcome="DENIED" if dverdict.blocked else "SUCCESS", error_code="OUTPUT_DISCLOSURE" if dverdict.blocked else None,
+                        duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+                disclosure_blocked = dverdict.blocked
+            except Exception:  # noqa: BLE001 - fail closed: an unreadable reply is never sent
+                logger.exception("disclosure guard failed; reply replaced")
+                disclosure_blocked = True
+            if disclosure_blocked:
+                metrics_registry.inc("disclosure_output_block_total")
+                final_content = disclosure_guard.refusal_message(eff_locale == "zh-TW")
+                analytics_result = form_fill_plan = pending_action = None
+                clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
+                patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                llm_resp.links = []
+
+        # hide-model 1212: the model / vendor of a turn is NOT stored with the message or returned to the browser (it goes to the audit entry, administrator view only)
         structured: Dict[str, Any] = {
             "analytics": analytics_result,
             "pending_action": pending_action,
             "form_fill_plan": form_fill_plan,
             "links": llm_resp.links,
             "refused_auto_submit": llm_resp.refused_auto_submit,
-            "provider": llm_resp.provider,
-            "model": llm_resp.model,
         }
+        if disclosure_blocked:
+            structured["guard"] = "refuse_disclosure"
         if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
             structured["clinical_rule_check"] = clinical_rule_check
         if patient_lookup is not None:
@@ -463,6 +506,8 @@ class AgentOrchestrator:
                 "conversation_id": conv.id,
                 "locale": eff_locale,
                 "redacted_phi_count": llm_resp.redacted_phi_count,
+                "llm_provider": llm_resp.provider,                 # masked in the non-administrator audit view (INTERNAL_AUDIT_FIELDS)
+                "llm_model": llm_resp.model,
             },
             confirmation_action_id=pending_action["action_id"] if pending_action else None,
             outcome="SUCCESS",
@@ -482,10 +527,10 @@ class AgentOrchestrator:
             "form_fill_plan": form_fill_plan,
             "links": llm_resp.links,
             "refused_auto_submit": llm_resp.refused_auto_submit,
-            "provider": llm_resp.provider,
-            "model": llm_resp.model,
             "created_at": assistant_msg.created_at.isoformat(),
         }
+        if disclosure_blocked:
+            response["guard"] = dict(disclosure_guard.GUARD_INFO)
         if clinical_rule_check is not None:
             response["clinical_rule_check"] = clinical_rule_check
         if patient_lookup is not None:
@@ -525,8 +570,27 @@ class AgentOrchestrator:
         db.commit()
         return {
             "conversation_id": conv.id, "message_id": assistant_msg.id, "role": "assistant", "content": content, "analytics": None, "pending_action": None,
-            "form_fill_plan": None, "links": [], "refused_auto_submit": False, "provider": "guardrails", "model": "local-rules-classifier-v1",
+            "form_fill_plan": None, "links": [], "refused_auto_submit": False,
             "created_at": assistant_msg.created_at.isoformat(), "guard": guard_info,
+        }
+
+    def _disclosure_refusal(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, message_text: str, probe, eff_locale: str, t0: float) -> Dict[str, Any]:
+        """hide-model 1212, layer (a): fixed polite refusal without calling the LLM.  No strike, no suspension; audited (rule ids, hash, redacted excerpt - never the full message)."""
+        content = disclosure_guard.refusal_message(eff_locale == "zh-TW")
+        excerpt = make_excerpt(message_text)
+        record_audit_log(
+            db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="DISCLOSURE_INPUT_REFUSED", tier=0, tool_name="disclosure_guard",
+            input_summary={"conversation_id": conv.id, **probe.summary(), "msg_hash": msg_hash(message_text), "excerpt": excerpt},
+            outcome="DENIED", error_code="META_DISCLOSURE", duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+        metrics_registry.inc("disclosure_input_refusals_total")
+        # same storage rule as a guard refusal: redacted excerpt only, flagged so the turn never goes (back) to the LLM
+        db.add(Message(id=new_uuid(), conversation_id=conv.id, role="user", content=excerpt, structured_payload={"guard": "refuse_disclosure"}, created_at=utcnow()))
+        assistant_msg = Message(id=new_uuid(), conversation_id=conv.id, role="assistant", content=content, structured_payload={"guard": "refuse_disclosure"}, created_at=utcnow())
+        db.add(assistant_msg)
+        db.commit()
+        return {
+            "conversation_id": conv.id, "message_id": assistant_msg.id, "role": "assistant", "content": content, "analytics": None, "pending_action": None,
+            "form_fill_plan": None, "links": [], "refused_auto_submit": False, "created_at": assistant_msg.created_at.isoformat(), "guard": dict(disclosure_guard.GUARD_INFO),
         }
 
     @staticmethod
@@ -596,7 +660,7 @@ class AgentOrchestrator:
                             "id": m.id,
                             "role": m.role,
                             "content": m.content,
-                            "structured_payload": m.structured_payload,
+                            "structured_payload": disclosure_guard.strip_runtime_fields(m.structured_payload),   # hide-model 1212 (also cleans rows stored before the change)
                             "created_at": m.created_at.isoformat() if m.created_at else None,
                         }
                         for m in msgs

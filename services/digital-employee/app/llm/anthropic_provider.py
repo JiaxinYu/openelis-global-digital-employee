@@ -4,11 +4,16 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+import logging
+
+from app.llm import prompt_policy
 from app.llm.lang import language_name
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import PHIRedactor
 from app.llm.base import LLMProvider, LLMResponse
+
+logger = logging.getLogger(__name__)
 
 
 class AnthropicProvider(LLMProvider):
@@ -35,8 +40,8 @@ class AnthropicProvider(LLMProvider):
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message="LLM_API_KEY is not configured for Anthropic provider.",
-                localized_message="尚未設定 Anthropic API 金鑰。",
+                message="The language model service is not configured.",
+                localized_message="語言模型服務尚未完成設定，請洽系統管理員。",
             )
 
         redacted_msgs, mapping = self.redactor.redact_messages(messages)
@@ -51,10 +56,7 @@ class AnthropicProvider(LLMProvider):
         payload = {
             "model": self.model,
             "max_tokens": 1024,
-            "system": (
-                f"You are the OpenELIS Global Digital MT. Respond in {lang}. "
-                "Never bypass HITL confirmation or auto-submit forms."
-            ),
+            "system": prompt_policy.harden(f"{prompt_policy.SHORT_IDENTITY} Respond in {lang}. {prompt_policy.SHORT_RULE}", self.settings),
             "messages": claude_messages,
         }
         headers = {
@@ -66,19 +68,20 @@ class AnthropicProvider(LLMProvider):
             async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
                 resp = await client.post(f"{self.base_url}/messages", json=payload, headers=headers)
         except Exception as exc:
+            logger.warning("Anthropic API request failed (%s)", type(exc).__name__)       # vendor / cause: server log only (hide-model 1212)
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message=f"Anthropic API request failed: {exc}",
-                localized_message="無法連線至 Anthropic 語言模型服務。",
+                message="The language model service is unavailable.",
+                localized_message="無法連線至語言模型服務，請稍後再試。",
             )
 
         if resp.status_code >= 400:
             raise AgentError(
                 code="LLM_UNAVAILABLE",
                 status_code=503,
-                message=f"Anthropic API returned HTTP {resp.status_code}.",
-                localized_message=f"Anthropic 服務回應錯誤（HTTP {resp.status_code}）。",
+                message=f"The language model service returned an error (HTTP {resp.status_code}).",
+                localized_message=f"語言模型服務回應錯誤（HTTP {resp.status_code}）。",
             )
 
         data = resp.json()
