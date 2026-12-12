@@ -506,7 +506,7 @@ class AgentOrchestrator:
                 "conversation_id": conv.id,
                 "locale": eff_locale,
                 "redacted_phi_count": llm_resp.redacted_phi_count,
-                "llm_provider": llm_resp.provider,                 # masked in the non-administrator audit view (INTERNAL_AUDIT_FIELDS)
+                "llm_provider": llm_resp.provider,                 # removed from the non-administrator audit view (INTERNAL_AUDIT_FIELDS)
                 "llm_model": llm_resp.model,
             },
             confirmation_action_id=pending_action["action_id"] if pending_action else None,

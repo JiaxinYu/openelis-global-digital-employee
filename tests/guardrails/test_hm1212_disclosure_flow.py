@@ -135,8 +135,8 @@ def test_self_audit_view_hides_tool_names_and_model_but_admin_sees_them(client):
     for e in own["audit_logs"]:
         assert e["tool_name"] in (None, "analytics", "chat", "safety", "schedule", "webhook", "form", "lookup", "rule_review", "export", "assistant"), e["tool_name"]
         if e["action_type"] == "CHAT":
-            assert e["input_summary"]["llm_provider"] == "[hidden]" and e["input_summary"]["llm_model"] == "[hidden]"
-    _no_runtime(json.dumps(own).replace("llm_provider", "").replace("llm_model", ""))
+            assert "llm_provider" not in e["input_summary"] and "llm_model" not in e["input_summary"]      # removed, not masked: the user's view has no such field at all
+    _no_runtime(json.dumps(own))
     assert "run_analytics_template" not in json.dumps(own)
     full = client.get("/internal/v1/audit-logs", params={"action_type": "CHAT"}, headers=admin_headers()).json()
     assert full["scope"] == "GLOBAL" and full["audit_logs"][0]["input_summary"]["llm_provider"] == "mock" and full["audit_logs"][0]["tool_name"] == "run_analytics_template"

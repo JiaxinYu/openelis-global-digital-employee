@@ -100,15 +100,18 @@ def query_audit_logs(
 
 
 # internal audit-correlation fields: only the Global Administrator view shows them (T33-BR5-2-09)
-# hide-model 1212: the model / vendor recorded with each CHAT entry is administrator-only as well
-INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16", "llm_provider", "llm_model"})
+INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16"})
+# hide-model 1212: the model / vendor recorded with each CHAT entry is administrator-only as well.  These keys are REMOVED from the SELF view (not masked):
+# a user-facing response must not even carry a field that says "there is a model name here".
+ADMIN_ONLY_AUDIT_FIELDS = frozenset({"llm_provider", "llm_model"})
 MASKED = "[hidden]"
 
 
 def mask_internal_audit_fields(obj: Any) -> Any:
-    """Copy of *obj* (nested dict / list) with every INTERNAL_AUDIT_FIELDS value replaced by a fixed marker (None stays None so the shape is unchanged)."""
+    """Copy of *obj* (nested dict / list) with every INTERNAL_AUDIT_FIELDS value replaced by a fixed marker (None stays None so the shape is unchanged)
+    and every ADMIN_ONLY_AUDIT_FIELDS key dropped."""
     if isinstance(obj, dict):
-        return {k: (MASKED if k in INTERNAL_AUDIT_FIELDS and v is not None else mask_internal_audit_fields(v)) for k, v in obj.items()}
+        return {k: (MASKED if k in INTERNAL_AUDIT_FIELDS and v is not None else mask_internal_audit_fields(v)) for k, v in obj.items() if k not in ADMIN_ONLY_AUDIT_FIELDS}
     if isinstance(obj, list):
         return [mask_internal_audit_fields(v) for v in obj]
     return obj
