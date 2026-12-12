@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { setOeLocale } from "./lib_locale.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));            // deploy/trial-full/verify
 const TRIAL_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(TRIAL_DIR, "../..");
@@ -92,7 +93,7 @@ async function askAnalytics(msg) {
 const queries = [["Q_ABNORMAL_EN", "show abnormal results", "06"], ["Q_OVERDUE_EN", "show overdue tests", "07"], ["Q_ABNORMAL_ZH", "查看異常結果", "08"], ["Q_STAGED_TAT_ZH", "分段 TAT", "09"]];
 for (const [id, q, n] of queries) {
   await step(id, async () => {
-    if (id === "Q_ABNORMAL_ZH") { const zh = page.locator('[data-testid="de-lang-toggle"]'); if (await zh.count()) { await zh.click(); await page.waitForTimeout(800); } }
+    if (id === "Q_ABNORMAL_ZH") { await setOeLocale(page, "zh"); }
     const b = await askAnalytics(q);
     const t = (await b.innerText()).replace(/\s+/g, " ");
     const api = apiResponses.at(-1) || {};

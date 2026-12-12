@@ -354,6 +354,7 @@ export const digitalEmployeeClient = {
   subscribeNotificationStream({
     onNotification,
     onPollData,
+    onPollError,
     onConnectionModeChange,
     pollIntervalMs = 30000,
     locale = "en",
@@ -377,8 +378,9 @@ export const digitalEmployeeClient = {
             locale,
           );
           onPollData?.(data);
-        } catch {
-          // Silently wait for next poll cycle to preserve fault isolation
+        } catch (err) {
+          // Keep polling (fault isolation); the caller only learns that this poll failed
+          onPollError?.(err);
         }
       }, pollIntervalMs);
     };

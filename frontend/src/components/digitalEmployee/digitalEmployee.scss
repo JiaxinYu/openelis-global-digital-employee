@@ -1,16 +1,17 @@
 /* OpenELIS Digital Employee Widget (IBM Carbon aligned, isolated fixed overlay) */
 
+/* One grey for every "backend unreachable" signal: the launcher ring, the header status dot and the
+ * offline banner accent all use this variable (connected stays green #34c759). */
+$de-offline-grey: #8e8e93;
+
 .de-widget-root {
   position: fixed;
   right: 24px;
   bottom: 24px;
   z-index: 9000;
   font-family:
-    "IBM Plex Sans",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui,
+    "Segoe UI", "IBM Plex Sans", sans-serif;
   color: #161616;
   pointer-events: none;
 
@@ -19,101 +20,134 @@
   }
 }
 
-/* Floating Launcher FAB */
+/* Launcher: avatar thumbnail shown only while the panel is closed (mockup launcher_v1).
+ * 112px outer diameter = 5px connection ring (the button border) + avatar with a 3px white edge.
+ *   ring green  = backend connected      (--online)
+ *   ring grey + dimmed, desaturated avatar = backend unreachable (--offline)
+ *   ring light neutral = not known yet / not signed in (--unknown)
+ * The unread severity outline (--warning / --critical) sits OUTSIDE the ring behind a white gap,
+ * so the two signals never share the same pixels. */
 .de-launcher-fab {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 112px; /* 2× 放大（原 56px）*/
+  box-sizing: border-box;
+  width: 112px;
   height: 112px;
+  padding: 0;
   vertical-align: top; /* inline-flex 的基線空隙會讓按鈕離底多出幾 px；確保貼齊 root 的 24px */
   border-radius: 50%;
-  border: none;
-  background-color: #0043ce;
+  border: 5px solid #c6c6c6;
+  background-color: #ffffff;
   color: #ffffff;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
   transition:
-    background-color 0.15s ease,
+    border-color 0.2s ease,
     transform 0.15s ease,
-    box-shadow 0.15s ease;
+    box-shadow 0.2s ease;
+  animation: de-launcher-in 0.16s ease-out;
 
   &:hover {
-    background-color: #0353e9;
     transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   }
 
   &:focus-visible {
-    outline: 2px solid #0f62fe;
-    outline-offset: 3px;
+    outline: 3px solid #0f62fe;
+    outline-offset: 4px;
   }
 
-  &--open {
-    background-color: #393939;
+  &--online {
+    border-color: #34c759;
+    box-shadow:
+      0 0 0 4px rgba(52, 199, 89, 0.22),
+      0 0 18px rgba(52, 199, 89, 0.45),
+      0 4px 16px rgba(0, 0, 0, 0.22);
+  }
 
-    &:hover {
-      background-color: #262626;
+  &--offline {
+    border-color: $de-offline-grey;
+    box-shadow:
+      0 0 0 4px rgba($de-offline-grey, 0.18),
+      0 4px 16px rgba(0, 0, 0, 0.22);
+
+    > .de-avatar {
+      filter: grayscale(0.85) brightness(0.82);
     }
   }
 
+  /* severity of the unread notifications: white gap + coloured outline outside the ring */
   &--warning {
     box-shadow:
-      0 0 0 3px #f1c21b,
+      0 0 0 3px #ffffff,
+      0 0 0 6px #f1c21b,
       0 4px 16px rgba(0, 0, 0, 0.24);
   }
 
   &--critical {
     box-shadow:
-      0 0 0 3px #da1e28,
+      0 0 0 3px #ffffff,
+      0 0 0 6px #da1e28,
       0 4px 16px rgba(218, 30, 40, 0.35);
+  }
+}
+
+@keyframes de-launcher-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .de-launcher-fab {
+    animation: none;
+    transition: none;
   }
 }
 
 .de-unread-badge {
   position: absolute;
-  top: -8px;
-  right: -8px;
+  top: -12px; /* relative to the padding box, i.e. inside the 5px ring */
+  right: -12px;
   min-width: 28px;
   height: 28px;
   padding: 0 8px;
   border-radius: 14px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 700;
   line-height: 24px; /* 28px 高 − 2×2px 邊框 */
   text-align: center;
   border: 2px solid #ffffff;
-}
-
-.de-fab-offline-dot {
-  position: absolute;
-  bottom: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background-color: #ff832b;
-  border: 2px solid #ffffff;
+  box-sizing: border-box;
 }
 
 /* Main Drawer Panel */
 .de-panel {
   position: fixed;
   right: 24px;
-  bottom: 148px; /* 24px + 112px launcher + 12px 間距 */
+  bottom: 24px; /* the launcher is hidden while the panel is open, so no room is reserved for it */
   width: 420px;
   max-width: calc(100vw - 32px);
-  height: 640px;
-  max-height: calc(100vh - 168px); /* bottom 148px + 頂端留白 20px */
+  height: 764px; /* 640px + the 124px the launcher used to take: the top edge stays where it was */
+  max-height: calc(100vh - 44px); /* bottom 24px + 頂端留白 20px */
   display: flex;
   flex-direction: column;
-  background-color: #ffffff;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  /* Glass B: the frame is transparent so the header/tabs can blur the page behind them;
+     the content area (.de-tab-content) keeps its own light background. */
+  background-color: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 22px 56px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   transition: width 0.2s ease;
 
@@ -127,9 +161,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  background-color: #161616;
-  color: #ffffff;
+  /* fallback (no backdrop-filter): opaque dark grey */
+  background-color: #2c2c2e;
+  color: #f5f5f7;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   flex-shrink: 0;
+  position: relative;
+  z-index: 3; /* the Aa menu hangs below the header and must paint above the tab bar */
 }
 
 .de-header-brand {
@@ -163,21 +201,21 @@
   -webkit-user-drag: none;
 }
 
-/* 面板開啟時 launcher 顯示關閉 X：隨按鈕放大一倍（原 22px） */
-.de-launcher-fab > svg {
-  width: 44px;
-  height: 44px;
-}
-
-/* 啟動按鈕：頭像絕對定位填滿整個 112px 圓形按鈕（不受按鈕 padding 影響），外圈留白色細邊；
+/* 啟動按鈕：頭像絕對定位填滿連線環以內的圓（不受按鈕 padding 影響），與環之間留 3px 白邊；
    不對按鈕設 overflow:hidden，未讀徽章才能凸出按鈕外緣 */
 .de-launcher-fab > .de-avatar {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  border: 2px solid #ffffff;
+  border: 3px solid #ffffff;
   box-sizing: border-box;
+  background-color: #ffffff;
+  transition: filter 0.2s ease;
+}
+
+.de-panel:focus {
+  outline: none; /* focused programmatically on open; its controls keep their own focus rings */
 }
 
 .de-header-titles {
@@ -196,7 +234,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
+  font-size: calc(14px * var(--de-fs, 1));
   font-weight: 600;
   line-height: 1.2;
 }
@@ -207,12 +245,20 @@
   border-radius: 50%;
   display: inline-block;
 
+  margin-left: 2px;
+
   &--online {
-    background-color: #42be65;
+    background-color: #34c759;
+    box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.22);
   }
 
+  /* same grey as the launcher's offline ring. On the dark glass header over a white page the grey
+   * alone is ~2.95:1, so a thin light rim keeps the dot visible (>= 3:1) in the worst case. */
   &--offline {
-    background-color: #ff832b;
+    background-color: $de-offline-grey;
+    box-shadow:
+      0 0 0 1.5px rgba(255, 255, 255, 0.6),
+      0 0 0 3.5px rgba($de-offline-grey, 0.25);
   }
 }
 
@@ -227,28 +273,105 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
+  height: 30px;
+  min-width: 30px;
+  justify-content: center;
   padding: 0 8px;
-  background: transparent;
-  color: #f4f4f4;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
 
   &:hover {
-    background-color: #393939;
+    background-color: rgba(255, 255, 255, 0.26);
   }
 
   &:focus-visible {
-    outline: 2px solid #ffffff;
-    outline-offset: -2px;
+    outline: 2px solid #0a84ff;
+    outline-offset: 1px;
   }
 }
 
-.de-lang-btn {
-  border-color: #262626;
-  font-weight: 500;
+/* Header "Aa" font-size control + popover menu (position matches the design mockups). */
+.de-fontsize {
+  position: relative;
+  display: inline-flex;
+}
+
+.de-fontsize-glyph {
+  font-weight: 600;
+  font-size: 13px; /* fixed: the control itself must not move when the scale changes */
+  letter-spacing: -0.02em;
+}
+
+.de-fontsize-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  min-width: 168px;
+  padding: 6px;
+  background: #2c2c2e; /* fallback: opaque */
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.de-fontsize-menu-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a1a1a6;
+  text-transform: none;
+}
+
+.de-fontsize-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  color: #f5f5f7;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #0a84ff;
+    outline-offset: -2px;
+  }
+
+  &--active {
+    background: rgba(10, 132, 255, 0.35);
+    font-weight: 600;
+  }
+}
+
+.de-fontsize-check {
+  margin-left: auto;
+  color: #78c0ff;
+  font-style: normal;
+}
+
+.de-fontsize-sample {
+  display: inline-block;
+  width: 20px;
+  text-align: center;
+  line-height: 1;
+  font-weight: 600;
 }
 
 /* Offline Banner */
@@ -258,9 +381,10 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #fff1f1;
-  border-bottom: 1px solid #da1e28;
-  font-size: 12px;
+  /* neutral grey, same accent as the offline ring / dot (was a red error tint) */
+  background-color: #f2f2f7;
+  border-bottom: 1px solid $de-offline-grey;
+  font-size: calc(12px * var(--de-fs, 1));
   flex-shrink: 0;
 }
 
@@ -281,48 +405,69 @@
 /* Tabs Navigation */
 .de-tabs-bar {
   display: flex;
-  background-color: #f4f4f4;
-  border-bottom: 1px solid #e0e0e0;
+  background-color: #262628; /* fallback: opaque */
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   flex-shrink: 0;
+  position: relative;
+  z-index: 2;
 }
 
 .de-tab-btn {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: min-content; /* a tab is never narrower than its longest word (no mid-word break / overflow); others shrink */
+  text-align: center;
+  line-height: 1.2;
   display: inline-flex;
+  flex-direction: column; /* icon above the label: the label gets the full tab width */
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 10px 6px;
+  gap: 3px;
+  padding: 8px 3px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #161616;
-  font-size: 12px;
+  color: #c7c7cc;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 500;
+  position: relative;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  hyphens: manual; /* no automatic hyphenation: a word is never split in the middle */
+
+  svg {
+    flex-shrink: 0;
+  }
 
   &:hover {
-    background-color: #e8e8e8;
-    color: #161616;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #0a84ff;
+    outline-offset: -2px;
   }
 
   &--active {
-    color: #161616;
+    color: #78c0ff;
     font-weight: 600;
-    border-bottom-color: #0043ce;
-    background-color: #ffffff;
+    border-bottom-color: #0a84ff;
+    background-color: transparent;
   }
 }
 
 .de-tab-count {
+  position: absolute; /* badge sits on the tab corner now that the tab content is stacked */
+  top: 3px;
+  right: 4px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
   background-color: #da1e28;
   color: #ffffff;
-  font-size: 10px;
+  font-size: calc(10px * var(--de-fs, 1));
   font-weight: 700;
   line-height: 16px;
   text-align: center;
@@ -335,6 +480,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  background-color: #ffffff; /* content stays light (the panel frame is transparent) */
 }
 
 .de-scroll-body {
@@ -348,7 +494,7 @@
   padding: 6px 12px;
   background-color: #f4f4f4;
   border-bottom: 1px solid #e0e0e0;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   flex-shrink: 0;
 }
 
@@ -381,7 +527,7 @@
   background: none;
   border: none;
   color: #0043ce;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 500;
   cursor: pointer;
   padding: 0;
@@ -407,13 +553,13 @@
   padding: 10px 4px;
 
   h4 {
-    font-size: 15px;
+    font-size: calc(15px * var(--de-fs, 1));
     font-weight: 600;
     margin: 0 0 6px;
   }
 
   p {
-    font-size: 12px;
+    font-size: calc(12px * var(--de-fs, 1));
     color: #262626;
     margin: 0 0 14px;
     line-height: 1.45;
@@ -421,7 +567,7 @@
 }
 
 .de-quick-prompts-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 600;
   color: #393939;
   text-transform: uppercase;
@@ -436,7 +582,7 @@
 
 .de-quick-prompt-chip {
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #0043ce;
   background-color: #edf5ff;
   border: 1px solid #a6c8ff;
@@ -485,7 +631,7 @@
 
 .de-msg-bubble {
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   line-height: 1.5;
   word-break: break-word;
 }
@@ -504,7 +650,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   background-color: #fcf4d6;
   border-left: 3px solid #f1c21b;
   color: #3d2e00;
@@ -543,7 +689,7 @@
     padding: 1px 4px;
     background-color: #e0e0e0;
     border-radius: 3px;
-    font-size: 12px;
+    font-size: calc(12px * var(--de-fs, 1));
     font-family: "IBM Plex Mono", monospace;
   }
 
@@ -553,7 +699,7 @@
     background-color: #262626;
     color: #f4f4f4;
     border-radius: 4px;
-    font-size: 11px;
+    font-size: calc(11px * var(--de-fs, 1));
     overflow-x: auto;
   }
 
@@ -576,9 +722,10 @@
 
 .de-chat-input {
   flex: 1;
+  min-height: calc(52px * var(--de-fs, 1));
   resize: none;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-family: inherit;
   border: 1px solid #8d8d8d;
   border-radius: 4px;
@@ -618,19 +765,19 @@
 }
 
 .de-kpi-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
 }
 
 .de-kpi-value {
-  font-size: 18px;
+  font-size: calc(18px * var(--de-fs, 1));
   font-weight: 600;
   color: #161616;
   margin-top: 2px;
 }
 
 .de-kpi-unit {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   font-weight: 400;
   color: #393939;
   margin-left: 3px;
@@ -644,7 +791,7 @@
 }
 
 .de-chart-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 600;
   margin-bottom: 6px;
 }
@@ -656,12 +803,12 @@
 }
 
 .de-svg-axis-text {
-  font-size: 9px;
+  font-size: calc(9px * var(--de-fs, 1));
   fill: #525252;
 }
 
 .de-svg-val-text {
-  font-size: 9px;
+  font-size: calc(9px * var(--de-fs, 1));
   fill: #161616;
   font-weight: 600;
 }
@@ -683,7 +830,7 @@
   margin: 0;
   padding: 0;
   flex: 1;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-pie-legend-item {
@@ -712,7 +859,7 @@
 }
 
 .de-chart-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #393939;
   padding: 12px 0;
   text-align: center;
@@ -737,7 +884,7 @@
 .de-data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 
   th,
   td {
@@ -800,7 +947,7 @@
 }
 
 .de-hitl-summary {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   font-weight: 600;
   margin-bottom: 8px;
 }
@@ -812,7 +959,7 @@
 .de-hitl-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 
   th,
   td {
@@ -846,13 +993,13 @@
 
 .de-hitl-safety-note {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
 }
 
 .de-hitl-kv {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   background-color: #f4f4f4;
   padding: 6px 8px;
   border-radius: 4px;
@@ -888,7 +1035,7 @@
   background-color: #fcf4d6;
   border: 1px solid #f1c21b;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-secret-once-title {
@@ -987,18 +1134,18 @@
 }
 
 .de-item-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 600;
 }
 
 .de-item-meta {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #262626;
   margin-top: 2px;
 }
 
 .de-item-body {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   margin: 6px 0;
   line-height: 1.4;
 }
@@ -1024,7 +1171,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-run-summary {
@@ -1058,7 +1205,7 @@
 
 .de-section-title {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--de-fs, 1));
   font-weight: 600;
 }
 
@@ -1067,10 +1214,10 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
 
   dt {
-    font-size: 11px;
+    font-size: calc(11px * var(--de-fs, 1));
     color: #262626;
   }
 
@@ -1095,7 +1242,7 @@
   padding: 6px 8px;
   background-color: #f4f4f4;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
 }
 
 .de-audit-row-top {
@@ -1110,7 +1257,7 @@
 }
 
 .de-audit-tier {
-  font-size: 10px;
+  font-size: calc(10px * var(--de-fs, 1));
   padding: 1px 4px;
   border-radius: 3px;
   background-color: #e0e0e0;
@@ -1118,19 +1265,19 @@
 
 .de-empty-state,
 .de-muted-text {
-  font-size: 12px;
+  font-size: calc(12px * var(--de-fs, 1));
   color: #393939;
   padding: 10px 4px;
 }
 
 .de-inline-error {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #da1e28;
   margin-top: 4px;
 }
 
 .de-inline-success {
-  font-size: 11px;
+  font-size: calc(11px * var(--de-fs, 1));
   color: #198038;
   margin-top: 4px;
 }
@@ -1255,7 +1402,7 @@
   border-left: 3px solid #da1e28;
   background: #fff1f1;
   color: #750e13;
-  font-size: 0.8125rem;
+  font-size: calc(0.8125rem * var(--de-fs, 1));
 }
 
 .de-rating .de-msg-bubble {
@@ -1290,7 +1437,7 @@
 }
 .de-rating-count {
   text-align: right;
-  font-size: 0.75rem;
+  font-size: calc(0.75rem * var(--de-fs, 1));
   color: #6f6f6f;
 }
 .de-rating-actions {
@@ -1342,5 +1489,84 @@
   .de-safety-callout,
   .de-secret-once-box {
     color: #161616;
+  }
+}
+
+/* ===== Font-size scale for Carbon components =====
+ * Carbon sets its own rem font sizes; scale them with the same --de-fs factor as the
+ * widget's own px sizes so buttons, tags, inputs and notifications follow the setting. */
+.de-widget-root .de-panel {
+  .cds--btn,
+  .cds--select-input,
+  .cds--text-input,
+  .cds--text-area,
+  .cds--search-input,
+  .cds--toggle__text,
+  .cds--inline-notification__title,
+  .cds--inline-notification__subtitle,
+  .cds--inline-loading__text {
+    font-size: calc(0.875rem * var(--de-fs, 1));
+  }
+
+  .cds--tag,
+  .cds--label,
+  .cds--form__helper-text,
+  .cds--toggle__label-text,
+  .cds--checkbox-label-text,
+  .cds--radio-button__label-text {
+    font-size: calc(0.75rem * var(--de-fs, 1));
+  }
+
+  .cds--tag {
+    min-height: calc(1.125rem * var(--de-fs, 1));
+  }
+}
+
+/* ===== Glass B: translucent dark header + tabs (blur) =====
+ * Only when the browser can blur what is behind; otherwise the opaque dark greys above stay.
+ * Alpha is .82 (mockup .62/.55) so white text keeps >= 4.5:1 even over a white page. */
+@supports (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .de-panel-header,
+  .de-tabs-bar {
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+  }
+
+  .de-panel-header {
+    background-color: rgba(28, 28, 30, 0.82);
+  }
+
+  .de-tabs-bar {
+    background-color: rgba(28, 28, 30, 0.8);
+  }
+
+  .de-fontsize-menu {
+    background-color: rgba(44, 44, 46, 0.93);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+  }
+}
+
+/* Users who asked the OS for less transparency get the opaque greys too. */
+@media (prefers-reduced-transparency: reduce) {
+  .de-panel-header,
+  .de-tabs-bar,
+  .de-fontsize-menu {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .de-panel-header {
+    background-color: #2c2c2e;
+  }
+
+  .de-tabs-bar {
+    background-color: #262628;
+  }
+
+  .de-fontsize-menu {
+    background-color: #2c2c2e;
   }
 }

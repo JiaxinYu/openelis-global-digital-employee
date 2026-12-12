@@ -1,7 +1,14 @@
 import React from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  cleanup,
+  act,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { IntlProvider } from "react-intl";
 
 const waitFor = vi.waitFor;
 
@@ -16,11 +23,10 @@ import {
 import UserSessionDetailsContext from "../../../frontend/src/UserSessionDetailsContext";
 import {
   DIGITAL_EMPLOYEE_MESSAGES,
-  DE_LOCALE_STORAGE_KEY,
   getMessage,
-  getStoredLocale,
-  setStoredLocale,
   normalizeLocale,
+  canonicalOeLocale,
+  readOpenElisLocale,
 } from "../../../frontend/src/components/digitalEmployee/i18n/messages";
 import FormActionBridge, {
   registerFormAdapter,
@@ -60,7 +66,7 @@ describe("SafeMarkdown (TC-UI-007)", () => {
       "# Security Report",
       "## Summary",
       "### Details",
-      "Hello <script>window.__xss=1</script> and <img src=x onerror=\"window.__xss=2\">",
+      'Hello <script>window.__xss=1</script> and <img src=x onerror="window.__xss=2">',
       "- Item **bold** and *italic* and `code`",
       "1. Safe [OpenELIS](/ResultValidation) and [External](https://openelis-global.org)",
       "2. Evil [Click](javascript:alert(1)) and [Data](data:text/html,<script>window.__xss=3</script>)",
@@ -81,7 +87,9 @@ describe("SafeMarkdown (TC-UI-007)", () => {
     expect(links[0].getAttribute("href")).toBe("/ResultValidation");
     expect(links[1].getAttribute("href")).toBe("https://openelis-global.org");
     expect(links[1].getAttribute("rel")).toBe("noopener noreferrer");
-    expect(container.querySelector("pre code")?.textContent).toContain("SELECT COUNT(*)");
+    expect(container.querySelector("pre code")?.textContent).toContain(
+      "SELECT COUNT(*)",
+    );
   });
 
   it("returns null on empty content", () => {
@@ -153,10 +161,34 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
       route: "/SamplePatientEntry",
       auto_submit: true, // Even if forged, Bridge NEVER submits
       items: [
-        { fieldId: "pwd", label: "Password", type: "password", proposedValue: "hacked", status: "READY" },
-        { fieldId: "_csrf", label: "CSRF", type: "hidden", proposedValue: "forged", status: "READY" },
-        { fieldId: "disabledInput", label: "Disabled", type: "text", proposedValue: "override", status: "READY" },
-        { fieldId: "labNo", label: "Accession", type: "text", proposedValue: "OE-QA-9001", status: "READY" },
+        {
+          fieldId: "pwd",
+          label: "Password",
+          type: "password",
+          proposedValue: "hacked",
+          status: "READY",
+        },
+        {
+          fieldId: "_csrf",
+          label: "CSRF",
+          type: "hidden",
+          proposedValue: "forged",
+          status: "READY",
+        },
+        {
+          fieldId: "disabledInput",
+          label: "Disabled",
+          type: "text",
+          proposedValue: "override",
+          status: "READY",
+        },
+        {
+          fieldId: "labNo",
+          label: "Accession",
+          type: "text",
+          proposedValue: "OE-QA-9001",
+          status: "READY",
+        },
       ],
     };
 
@@ -169,11 +201,19 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
     expect(document.getElementById("_csrf").value).toBe("csrf_orig");
     expect(document.getElementById("disabledInput").value).toBe("cant_touch");
     expect(document.getElementById("labNo").value).toBe("OE-QA-9001");
-    expect(document.getElementById("labNo").getAttribute("data-de-filled")).toBe("true");
+    expect(
+      document.getElementById("labNo").getAttribute("data-de-filled"),
+    ).toBe("true");
 
     // Admin route completely blocked
     expect(isRouteRestrictedForFormFill("/admin/users")).toBe(true);
-    const adminRes = applyFormFillPlan({ route: "/admin/users", items: [{ fieldId: "labNo", proposedValue: "X", status: "READY" }] }, "act-2");
+    const adminRes = applyFormFillPlan(
+      {
+        route: "/admin/users",
+        items: [{ fieldId: "labNo", proposedValue: "X", status: "READY" }],
+      },
+      "act-2",
+    );
     expect(adminRes.status).toBe("SKIPPED");
     expect(adminRes.appliedFields).toEqual([]);
 
@@ -182,7 +222,9 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
     const undoRes = undoLastFill("act-1");
     expect(undoRes.undone).toBe(true);
     expect(document.getElementById("labNo").value).toBe("INIT");
-    expect(document.getElementById("labNo").getAttribute("data-de-filled")).toBeNull();
+    expect(
+      document.getElementById("labNo").getAttribute("data-de-filled"),
+    ).toBeNull();
   });
 
   it("applies via registered React adapter and supports Select, Checkbox, Textarea, and Undo", () => {
@@ -194,7 +236,14 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
     const state = { customField: "before" };
     const unregister = registerFormAdapter("qa-adapter", {
       route: "/SamplePatientEntry",
-      getFields: () => [{ fieldId: "customField", label: "Custom", type: "text", currentValue: state.customField }],
+      getFields: () => [
+        {
+          fieldId: "customField",
+          label: "Custom",
+          type: "text",
+          currentValue: state.customField,
+        },
+      ],
       setFieldValue: (id, val) => {
         if (id === "customField") {
           state.customField = val;
@@ -207,10 +256,30 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
     const plan = {
       route: "/SamplePatientEntry",
       items: [
-        { fieldId: "customField", label: "Custom", proposedValue: "after", status: "READY" },
-        { fieldId: "priority", label: "Priority", proposedValue: "STAT", status: "READY" },
-        { fieldId: "urgent", label: "Urgent", proposedValue: "true", status: "READY" },
-        { fieldId: "notes", label: "Notes", proposedValue: "new note", status: "READY" },
+        {
+          fieldId: "customField",
+          label: "Custom",
+          proposedValue: "after",
+          status: "READY",
+        },
+        {
+          fieldId: "priority",
+          label: "Priority",
+          proposedValue: "STAT",
+          status: "READY",
+        },
+        {
+          fieldId: "urgent",
+          label: "Urgent",
+          proposedValue: "true",
+          status: "READY",
+        },
+        {
+          fieldId: "notes",
+          label: "Notes",
+          proposedValue: "new note",
+          status: "READY",
+        },
       ],
     };
 
@@ -239,7 +308,12 @@ describe("FormActionBridge (TC-FORM-001, TC-FORM-007, TC-UI-008)", () => {
     expect(legacyCtx.isLegacyPage).toBe(true);
     expect(legacyCtx.fields).toEqual([]);
 
-    expect(getFieldExclusionReason({ fieldId: "x", readOnly: true }, "/SamplePatientEntry")).toContain("read-only");
+    expect(
+      getFieldExclusionReason(
+        { fieldId: "x", readOnly: true },
+        "/SamplePatientEntry",
+      ),
+    ).toContain("read-only");
   });
 });
 
@@ -262,37 +336,58 @@ describe("ChartRenderer (TC-ANL-002)", () => {
         ],
       },
       table_columns: ["Lab Unit", "Samples"],
-      table_rows: [["Hematology", 20], ["Biochemistry", 18]],
+      table_rows: [
+        ["Hematology", 20],
+        ["Biochemistry", 18],
+      ],
       export_token: "exp_qa_001",
     };
 
     const { rerender } = render(
-      <ChartRenderer analytics={baseAnalytics} locale="en" onDownloadExport={onDownload} />,
+      <ChartRenderer
+        analytics={baseAnalytics}
+        locale="en"
+        onDownloadExport={onDownload}
+      />,
     );
     expect(screen.getByTestId("de-analytics-block")).toBeInTheDocument();
-    expect(screen.getByTestId("de-chart-box").querySelector("svg")).not.toBeNull();
+    expect(
+      screen.getByTestId("de-chart-box").querySelector("svg"),
+    ).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("de-export-csv-btn"));
-    await waitFor(() => expect(onDownload).toHaveBeenCalledWith("exp_qa_001", "csv"));
+    await waitFor(() =>
+      expect(onDownload).toHaveBeenCalledWith("exp_qa_001", "csv"),
+    );
     fireEvent.click(screen.getByTestId("de-export-pdf-btn"));
-    await waitFor(() => expect(onDownload).toHaveBeenCalledWith("exp_qa_001", "pdf"));
+    await waitFor(() =>
+      expect(onDownload).toHaveBeenCalledWith("exp_qa_001", "pdf"),
+    );
     expect(onDownload).toHaveBeenCalledTimes(2);
 
     // Line, Area, Pie, and Empty chart specs
     for (const type of ["line", "area", "pie"]) {
       rerender(
         <ChartRenderer
-          analytics={{ ...baseAnalytics, chart_spec: { ...baseAnalytics.chart_spec, type } }}
+          analytics={{
+            ...baseAnalytics,
+            chart_spec: { ...baseAnalytics.chart_spec, type },
+          }}
           locale="zh-TW"
           onDownloadExport={onDownload}
         />,
       );
-      expect(screen.getByTestId("de-chart-box").querySelector("svg")).not.toBeNull();
+      expect(
+        screen.getByTestId("de-chart-box").querySelector("svg"),
+      ).not.toBeNull();
     }
 
     rerender(
       <ChartRenderer
-        analytics={{ ...baseAnalytics, chart_spec: { ...baseAnalytics.chart_spec, data: [] } }}
+        analytics={{
+          ...baseAnalytics,
+          chart_spec: { ...baseAnalytics.chart_spec, data: [] },
+        }}
         locale="en"
       />,
     );
@@ -319,8 +414,21 @@ describe("HitlActionCard", () => {
         route: "/SamplePatientEntry",
         auto_submit: false,
         items: [
-          { fieldId: "labNo", label: "Accession #", currentValue: "", proposedValue: "OE-101", status: "READY" },
-          { fieldId: "password", label: "Password", currentValue: "", proposedValue: null, status: "SKIPPED", skipReason: "Blocked" },
+          {
+            fieldId: "labNo",
+            label: "Accession #",
+            currentValue: "",
+            proposedValue: "OE-101",
+            status: "READY",
+          },
+          {
+            fieldId: "password",
+            label: "Password",
+            currentValue: "",
+            proposedValue: null,
+            status: "SKIPPED",
+            skipReason: "Blocked",
+          },
         ],
       },
     };
@@ -369,37 +477,51 @@ describe("HitlActionCard", () => {
         locale="zh-TW"
       />,
     );
-    expect(screen.getByTestId("de-webhook-secret-once")).toHaveTextContent("whsec_once_secret_123");
+    expect(screen.getByTestId("de-webhook-secret-once")).toHaveTextContent(
+      "whsec_once_secret_123",
+    );
   });
 });
 
 // ---------------------------------------------------------------------------
 // i18n messages completeness (TC-UI-002 / TC-UI-003)
 // ---------------------------------------------------------------------------
-describe("i18n messages (en & zh-TW)", () => {
-  it("has 100% key parity between en and zh-TW with no missing keys", () => {
+describe("i18n messages (all widget locales)", () => {
+  it("has 100% key parity between en and every other widget locale with no missing keys", () => {
     const enKeys = Object.keys(DIGITAL_EMPLOYEE_MESSAGES.en).sort();
-    const zhKeys = Object.keys(DIGITAL_EMPLOYEE_MESSAGES["zh-TW"]).sort();
-    expect(zhKeys).toEqual(enKeys);
+    for (const loc of Object.keys(DIGITAL_EMPLOYEE_MESSAGES)) {
+      expect(Object.keys(DIGITAL_EMPLOYEE_MESSAGES[loc]).sort(), loc).toEqual(
+        enKeys,
+      );
+    }
     for (const key of enKeys) {
       expect(key.startsWith("digitalEmployee.")).toBe(true);
-      expect(getMessage("en", key)).not.toBe(key);
-      expect(getMessage("zh-TW", key)).not.toBe(key);
+      for (const loc of Object.keys(DIGITAL_EMPLOYEE_MESSAGES)) {
+        expect(getMessage(loc, key), `${loc} ${key}`).not.toBe(key);
+      }
     }
     expect(normalizeLocale("zh-Hant")).toBe("zh-TW");
     expect(normalizeLocale("en-US")).toBe("en");
-    expect(getStoredLocale()).toBe("en");
-    setStoredLocale("zh-TW");
-    expect(localStorage.getItem(DE_LOCALE_STORAGE_KEY)).toBe("zh-TW");
-    expect(getStoredLocale()).toBe("zh-TW");
+    expect(normalizeLocale("fr_MG")).toBe("fr");
+    expect(normalizeLocale("de")).toBe("en");
+    expect(canonicalOeLocale("fr_MG")).toBe("fr-MG");
+    // The widget has no locale of its own: it reads the OpenELIS key "locale" (never "de_locale").
+    expect(readOpenElisLocale()).toBe(canonicalOeLocale(navigator.language));
+    localStorage.setItem("locale", "fr");
+    expect(readOpenElisLocale()).toBe("fr");
+    expect(localStorage.getItem("de_locale")).toBeNull();
   });
 
   it("user-visible strings use the new assistant names (Digital MT / 數位醫檢師), never the old ones", () => {
     expect(getMessage("en", "digitalEmployee.title")).toBe("Digital MT");
     expect(getMessage("zh-TW", "digitalEmployee.title")).toBe("數位醫檢師");
-    expect(getMessage("en", "digitalEmployee.launcher.ariaLabel")).toBe("Open Digital MT");
-    expect(getMessage("en", "digitalEmployee.offline.title")).toBe("Digital MT service is offline");
-    for (const loc of ["en", "zh-TW"]) {
+    expect(getMessage("en", "digitalEmployee.launcher.ariaLabel")).toBe(
+      "Open Digital MT",
+    );
+    expect(getMessage("en", "digitalEmployee.offline.title")).toBe(
+      "Digital MT service is offline",
+    );
+    for (const loc of Object.keys(DIGITAL_EMPLOYEE_MESSAGES)) {
       for (const v of Object.values(DIGITAL_EMPLOYEE_MESSAGES[loc])) {
         expect(v).not.toMatch(/Digital Employee|數位員工/);
       }
@@ -411,22 +533,34 @@ describe("i18n messages (en & zh-TW)", () => {
 // DigitalEmployeeWidget + Context (TC-UI-002, 003, 004, 006, 008, TC-NFR-001)
 // ---------------------------------------------------------------------------
 describe("DigitalEmployeeWidget integration with mocked API", () => {
-  function mountWidget({ authenticated = true, initialRoute = "/SamplePatientEntry" } = {}) {
-    return render(
-      <MemoryRouter initialEntries={[initialRoute]}>
-        <UserSessionDetailsContext.Provider
-          value={{ userSessionDetails: { authenticated } }}
-        >
-          <DigitalEmployeeProvider>
-            <DigitalEmployeeWidget />
-          </DigitalEmployeeProvider>
-        </UserSessionDetailsContext.Provider>
-      </MemoryRouter>,
+  function mountWidget({
+    authenticated = true,
+    initialRoute = "/SamplePatientEntry",
+    locale = "en",
+  } = {}) {
+    // The widget follows the application (react-intl) locale; rerender with another locale = OpenELIS "Select Locale".
+    const tree = (loc) => (
+      <IntlProvider locale={loc} messages={{}}>
+        <MemoryRouter initialEntries={[initialRoute]}>
+          <UserSessionDetailsContext.Provider
+            value={{ userSessionDetails: { authenticated } }}
+          >
+            <DigitalEmployeeProvider>
+              <DigitalEmployeeWidget />
+            </DigitalEmployeeProvider>
+          </UserSessionDetailsContext.Provider>
+        </MemoryRouter>
+      </IntlProvider>
     );
+    const utils = render(tree(locale));
+    return { ...utils, setAppLocale: (loc) => utils.rerender(tree(loc)) };
   }
 
   beforeEach(() => {
-    vi.spyOn(digitalEmployeeClient, "subscribeNotificationStream").mockReturnValue(() => {});
+    vi.spyOn(
+      digitalEmployeeClient,
+      "subscribeNotificationStream",
+    ).mockReturnValue(() => {});
     vi.spyOn(digitalEmployeeClient, "checkHealth").mockResolvedValue({
       status: "ok",
       llm_provider: "mock",
@@ -447,16 +581,37 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     });
     vi.spyOn(digitalEmployeeClient, "listNotifications").mockResolvedValue({
       notifications: [
-        { id: "n1", severity: "CRITICAL", title: "Alert 1", message: "Msg 1", is_read: false },
-        { id: "n2", severity: "WARNING", title: "Alert 2", message: "Msg 2", is_read: false },
+        {
+          id: "n1",
+          severity: "CRITICAL",
+          title: "Alert 1",
+          message: "Msg 1",
+          is_read: false,
+        },
+        {
+          id: "n2",
+          severity: "WARNING",
+          title: "Alert 2",
+          message: "Msg 2",
+          is_read: false,
+        },
       ],
       unread_count: 2,
       highest_unread_severity: "CRITICAL",
     });
-    vi.spyOn(digitalEmployeeClient, "getConversations").mockResolvedValue({ conversations: [] });
-    vi.spyOn(digitalEmployeeClient, "listSchedules").mockResolvedValue({ schedules: [] });
-    vi.spyOn(digitalEmployeeClient, "listWebhooks").mockResolvedValue({ webhooks: [] });
-    vi.spyOn(digitalEmployeeClient, "listAuditLogs").mockResolvedValue({ audit_logs: [], scope: "GLOBAL" });
+    vi.spyOn(digitalEmployeeClient, "getConversations").mockResolvedValue({
+      conversations: [],
+    });
+    vi.spyOn(digitalEmployeeClient, "listSchedules").mockResolvedValue({
+      schedules: [],
+    });
+    vi.spyOn(digitalEmployeeClient, "listWebhooks").mockResolvedValue({
+      webhooks: [],
+    });
+    vi.spyOn(digitalEmployeeClient, "listAuditLogs").mockResolvedValue({
+      audit_logs: [],
+      scope: "GLOBAL",
+    });
   });
 
   it("hides widget when unauthenticated", () => {
@@ -464,12 +619,16 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     expect(screen.queryByTestId("de-launcher-btn")).toBeNull();
   });
 
-  it("renders default English, switches to zh-TW, toggles wide mode, shows unread badge 2 -> 1", async () => {
-    vi.spyOn(digitalEmployeeClient, "markNotificationRead").mockResolvedValue({ notification: { id: "n1", is_read: true } });
+  it("renders default English, follows OpenELIS locale switch to zh-TW, toggles wide mode, shows unread badge 2 -> 1", async () => {
+    vi.spyOn(digitalEmployeeClient, "markNotificationRead").mockResolvedValue({
+      notification: { id: "n1", is_read: true },
+    });
 
-    mountWidget();
+    const { setAppLocale } = mountWidget();
     const launcher = await screen.findByTestId("de-launcher-btn");
-    await waitFor(() => expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("2"),
+    );
 
     // Open panel -> default English, zero raw keys
     fireEvent.click(launcher);
@@ -482,8 +641,9 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     fireEvent.click(screen.getByTestId("de-wide-toggle"));
     expect(panel.className).toContain("de-panel--wide");
 
-    // Language toggle to zh-TW (TC-UI-003)
-    fireEvent.click(screen.getByTestId("de-lang-toggle"));
+    // No translate button any more; the widget follows the OpenELIS locale (TC-UI-003)
+    expect(screen.queryByTestId("de-lang-toggle")).toBeNull();
+    act(() => setAppLocale("zh-TW"));
     expect(panel.textContent).toContain("數位醫檢師");
     expect(panel.textContent).toContain("排程任務");
 
@@ -491,7 +651,9 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     fireEvent.click(screen.getByTestId("de-tab-alerts"));
     const markBtns = await screen.findAllByText("標記已讀");
     fireEvent.click(markBtns[0]);
-    await waitFor(() => expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"));
+    // the badge lives on the launcher, which is hidden while the panel is open: checked after closing
+    expect(screen.queryByTestId("de-unread-badge")).toBeNull();
+    expect(screen.queryByTestId("de-launcher-btn")).toBeNull();
 
     // Switch to Schedules & Settings tabs cleanly
     fireEvent.click(screen.getByTestId("de-tab-schedules"));
@@ -499,30 +661,48 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
     fireEvent.click(screen.getByTestId("de-tab-settings"));
     expect(screen.getByTestId("de-settings-tab")).toBeInTheDocument();
 
-    // Collapse back to FAB
+    // Collapse back to the launcher (header X; there is no floating close button)
     fireEvent.click(screen.getByTestId("de-close-btn"));
     expect(screen.queryByTestId("de-panel")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"),
+    );
   });
 
   it("assistant name: en shows Digital MT / zh-TW shows 數位醫檢師 in title, aria-labels and welcome text", async () => {
-    mountWidget();
+    const { setAppLocale } = mountWidget();
     const launcher = await screen.findByTestId("de-launcher-btn");
-    expect(launcher.getAttribute("aria-label")).toBe("Open Digital MT");
+    await waitFor(() =>
+      expect(launcher.getAttribute("aria-label")).toBe(
+        "Open Digital MT · connected · 2 unread notifications",
+      ),
+    );
     fireEvent.click(launcher);
     const panel = screen.getByTestId("de-panel");
     expect(panel.getAttribute("aria-label")).toBe("Digital MT");
-    expect(panel.querySelector(".de-header-title").textContent).toBe("Digital MT");
-    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("Close Digital MT");
+    expect(panel.querySelector(".de-header-title").textContent).toBe(
+      "Digital MT",
+    );
+    expect(screen.queryByTestId("de-launcher-btn")).toBeNull();
+    expect(screen.getByTestId("de-close-btn").getAttribute("aria-label")).toBe(
+      "Close Digital MT",
+    );
     expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
 
-    fireEvent.click(screen.getByTestId("de-lang-toggle"));
+    act(() => setAppLocale("zh-TW"));
     expect(panel.getAttribute("aria-label")).toBe("數位醫檢師");
-    expect(panel.querySelector(".de-header-title").textContent).toBe("數位醫檢師");
-    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("收合數位醫檢師助理");
+    expect(panel.querySelector(".de-header-title").textContent).toBe(
+      "數位醫檢師",
+    );
+    expect(screen.getByTestId("de-close-btn").getAttribute("aria-label")).toBe(
+      "收合數位醫檢師助理",
+    );
     expect(panel.textContent).toContain("今天需要數位醫檢師協助什麼？");
     expect(document.body.textContent).not.toMatch(/Digital Employee|數位員工/);
     fireEvent.click(screen.getByTestId("de-close-btn"));
-    expect(screen.getByTestId("de-launcher-btn").getAttribute("aria-label")).toBe("開啟數位醫檢師助理");
+    expect(
+      screen.getByTestId("de-launcher-btn").getAttribute("aria-label"),
+    ).toBe("開啟數位醫檢師助理 · 已連線 · 2 則未讀通知");
   });
 
   it("TC-UI-008: shows legacy JSP banner when mounted on .do route", async () => {
@@ -535,17 +715,26 @@ describe("DigitalEmployeeWidget integration with mocked API", () => {
 
   it("TC-NFR-001: displays offline banner + retry button when Agent API is unreachable", async () => {
     vi.spyOn(digitalEmployeeClient, "checkHealth").mockRejectedValue(
-      new DigitalEmployeeApiError({ status: 503, code: "AGENT_UNAVAILABLE", isOffline: true }),
+      new DigitalEmployeeApiError({
+        status: 503,
+        code: "AGENT_UNAVAILABLE",
+        isOffline: true,
+      }),
     );
     mountWidget();
     fireEvent.click(await screen.findByTestId("de-launcher-btn"));
-    await waitFor(() => expect(screen.getByTestId("de-offline-banner")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("de-offline-banner")).toBeInTheDocument(),
+    );
     expect(screen.getByTestId("de-retry-btn")).toBeInTheDocument();
   });
 
   it("verifies digitalEmployeeClient base URL override and error handling", () => {
-    window.__OE_DE_API_BASE__ = "http://localhost:15173/rest/digital-employee///";
-    expect(getBridgeBaseUrl()).toBe("http://localhost:15173/rest/digital-employee");
+    window.__OE_DE_API_BASE__ =
+      "http://localhost:15173/rest/digital-employee///";
+    expect(getBridgeBaseUrl()).toBe(
+      "http://localhost:15173/rest/digital-employee",
+    );
     expect(digitalEmployeeClient.getExportUrl("tok1", "pdf")).toBe(
       "http://localhost:15173/rest/digital-employee/exports/tok1?format=pdf",
     );
@@ -575,7 +764,11 @@ describe("digitalEmployeeClient HTTP & SSE transport", () => {
     await digitalEmployeeClient.getConversations("conv-1", "en");
     await digitalEmployeeClient.confirmAction("a1", "en");
     await digitalEmployeeClient.rejectAction("a1", "no", "en");
-    await digitalEmployeeClient.reportFormAction("a1", { status: "APPLIED", route: "/", fields: [] }, "en");
+    await digitalEmployeeClient.reportFormAction(
+      "a1",
+      { status: "APPLIED", route: "/", fields: [] },
+      "en",
+    );
     await digitalEmployeeClient.listSchedules("en");
     await digitalEmployeeClient.proposeSchedule({ operation: "CREATE" }, "en");
     await digitalEmployeeClient.runScheduleNow("s1", "en");
@@ -585,7 +778,10 @@ describe("digitalEmployeeClient HTTP & SSE transport", () => {
     await digitalEmployeeClient.testWebhook("w1", "en");
     await digitalEmployeeClient.listNotifications({ unreadOnly: true }, "en");
     await digitalEmployeeClient.markNotificationRead("n1", "en");
-    await digitalEmployeeClient.listAuditLogs({ actionType: "CHAT", outcome: "SUCCESS", userId: "1001" }, "en");
+    await digitalEmployeeClient.listAuditLogs(
+      { actionType: "CHAT", outcome: "SUCCESS", userId: "1001" },
+      "en",
+    );
 
     // Verify CSRF header sent on POST
     const postCall = fetchMock.mock.calls.find((c) => c[1]?.method === "POST");
@@ -607,7 +803,9 @@ describe("digitalEmployeeClient HTTP & SSE transport", () => {
       ok: false,
       status: 503,
       headers: new Headers({ "content-type": "application/json" }),
-      json: async () => ({ error: { code: "AGENT_UNAVAILABLE", message: "Offline" } }),
+      json: async () => ({
+        error: { code: "AGENT_UNAVAILABLE", message: "Offline" },
+      }),
     });
     await expect(digitalEmployeeClient.checkHealth()).rejects.toMatchObject({
       status: 503,
@@ -635,7 +833,9 @@ describe("digitalEmployeeClient HTTP & SSE transport", () => {
     expect(window.URL.createObjectURL).toHaveBeenCalled();
 
     fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
-    await expect(digitalEmployeeClient.downloadExport("bad", "pdf", "en")).rejects.toMatchObject({
+    await expect(
+      digitalEmployeeClient.downloadExport("bad", "pdf", "en"),
+    ).rejects.toMatchObject({
       status: 404,
       code: "EXPORT_FAILED",
     });
@@ -666,8 +866,16 @@ describe("digitalEmployeeClient HTTP & SSE transport", () => {
     });
     listeners.connected?.();
     expect(onMode).toHaveBeenCalledWith("sse");
-    listeners.notification?.({ data: JSON.stringify({ id: "sse-1", severity: "WARNING", is_read: false }) });
-    expect(onNotif).toHaveBeenCalledWith(expect.objectContaining({ id: "sse-1" }));
+    listeners.notification?.({
+      data: JSON.stringify({
+        id: "sse-1",
+        severity: "WARNING",
+        is_read: false,
+      }),
+    });
+    expect(onNotif).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "sse-1" }),
+    );
     MockES.last.onerror?.();
     expect(onMode).toHaveBeenCalledWith("polling");
     unsub();
@@ -689,7 +897,10 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     document.body.appendChild(hostForm);
 
     let sseCallback = null;
-    vi.spyOn(digitalEmployeeClient, "subscribeNotificationStream").mockImplementation(({ onNotification, onConnectionModeChange }) => {
+    vi.spyOn(
+      digitalEmployeeClient,
+      "subscribeNotificationStream",
+    ).mockImplementation(({ onNotification, onConnectionModeChange }) => {
       sseCallback = onNotification;
       onConnectionModeChange?.("sse");
       return () => {};
@@ -706,7 +917,12 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
       roles: ["Global Administrator"],
       allowed_templates: ["REPORT_LAB_VOLUME", "REPORT_TAT_SUMMARY"],
       templates: [
-        { code: "REPORT_LAB_VOLUME", name_en: "Lab Volume", name_zh: "檢體量", default_cron: "0 8 * * *" },
+        {
+          code: "REPORT_LAB_VOLUME",
+          name_en: "Lab Volume",
+          name_zh: "檢體量",
+          default_cron: "0 8 * * *",
+        },
       ],
       can_manage_webhooks: true,
       can_view_webhooks: true,
@@ -716,12 +932,22 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     });
     vi.spyOn(digitalEmployeeClient, "listNotifications").mockResolvedValue({
       notifications: [
-        { id: "n1", severity: "INFO", title: "Report Ready", message: "Done", artifact_id: "exp_1", is_read: false, created_at: "2026-12-03T08:00:00Z" },
+        {
+          id: "n1",
+          severity: "INFO",
+          title: "Report Ready",
+          message: "Done",
+          artifact_id: "exp_1",
+          is_read: false,
+          created_at: "2026-12-03T08:00:00Z",
+        },
       ],
       unread_count: 1,
       highest_unread_severity: "INFO",
     });
-    vi.spyOn(digitalEmployeeClient, "getConversations").mockResolvedValue({ conversations: [] });
+    vi.spyOn(digitalEmployeeClient, "getConversations").mockResolvedValue({
+      conversations: [],
+    });
     vi.spyOn(digitalEmployeeClient, "listSchedules").mockResolvedValue({
       schedules: [
         {
@@ -736,7 +962,14 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
       ],
     });
     vi.spyOn(digitalEmployeeClient, "getScheduleRuns").mockResolvedValue({
-      runs: [{ id: "run-1", status: "SUCCESS", summary: "50 samples", started_at: "2026-12-03T08:00:00Z" }],
+      runs: [
+        {
+          id: "run-1",
+          status: "SUCCESS",
+          summary: "50 samples",
+          started_at: "2026-12-03T08:00:00Z",
+        },
+      ],
     });
     vi.spyOn(digitalEmployeeClient, "runScheduleNow").mockResolvedValue({
       run: { id: "run-2", status: "SUCCESS", triggered_by: "MANUAL" },
@@ -748,11 +981,22 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
         action_type: "SCHEDULE_CREATE",
         status: "PENDING",
         summary: "Create schedule",
-        payload: { name: "New Sch", template_code: "REPORT_LAB_VOLUME", cron_expr: "0 8 * * *" },
+        payload: {
+          name: "New Sch",
+          template_code: "REPORT_LAB_VOLUME",
+          cron_expr: "0 8 * * *",
+        },
       },
     });
     vi.spyOn(digitalEmployeeClient, "listWebhooks").mockResolvedValue({
-      webhooks: [{ id: "wh-1", name: "QA Hook", target_url: "https://hooks.example.org/qa", enabled: true }],
+      webhooks: [
+        {
+          id: "wh-1",
+          name: "QA Hook",
+          target_url: "https://hooks.example.org/qa",
+          enabled: true,
+        },
+      ],
     });
     vi.spyOn(digitalEmployeeClient, "proposeWebhook").mockResolvedValue({
       pending_action: {
@@ -772,7 +1016,15 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     vi.spyOn(digitalEmployeeClient, "listAuditLogs").mockResolvedValue({
       scope: "GLOBAL",
       audit_logs: [
-        { id: "aud-1", outcome: "SUCCESS", action_type: "CHAT", tier: 0, login_name: "qa_admin", tool_name: "chat", timestamp: "2026-12-03T08:00:00Z" },
+        {
+          id: "aud-1",
+          outcome: "SUCCESS",
+          action_type: "CHAT",
+          tier: 0,
+          login_name: "qa_admin",
+          tool_name: "chat",
+          timestamp: "2026-12-03T08:00:00Z",
+        },
       ],
     });
     vi.spyOn(digitalEmployeeClient, "sendChat").mockResolvedValue({
@@ -790,35 +1042,75 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
         payload: {
           route: "/SamplePatientEntry",
           auto_submit: false,
-          items: [{ fieldId: "labNo", label: "Accession", currentValue: "ORIG-1", proposedValue: "OE-NEW-99", status: "READY" }],
+          items: [
+            {
+              fieldId: "labNo",
+              label: "Accession",
+              currentValue: "ORIG-1",
+              proposedValue: "OE-NEW-99",
+              status: "READY",
+            },
+          ],
         },
       },
       form_fill_plan: {
         route: "/SamplePatientEntry",
         auto_submit: false,
-        items: [{ fieldId: "labNo", label: "Accession", currentValue: "ORIG-1", proposedValue: "OE-NEW-99", status: "READY" }],
+        items: [
+          {
+            fieldId: "labNo",
+            label: "Accession",
+            currentValue: "ORIG-1",
+            proposedValue: "OE-NEW-99",
+            status: "READY",
+          },
+        ],
       },
     });
-    vi.spyOn(digitalEmployeeClient, "confirmAction").mockImplementation(async (aid) => {
-      if (aid === "act-ff-1") {
-        return {
-          action: { action_id: "act-ff-1", tier: 1, action_type: "FORM_FILL", status: "EXECUTED" },
-          result: {
-            form_fill_plan: {
-              route: "/SamplePatientEntry",
-              auto_submit: false,
-              items: [{ fieldId: "labNo", label: "Accession", currentValue: "ORIG-1", proposedValue: "OE-NEW-99", status: "READY" }],
+    vi.spyOn(digitalEmployeeClient, "confirmAction").mockImplementation(
+      async (aid) => {
+        if (aid === "act-ff-1") {
+          return {
+            action: {
+              action_id: "act-ff-1",
+              tier: 1,
+              action_type: "FORM_FILL",
+              status: "EXECUTED",
             },
+            result: {
+              form_fill_plan: {
+                route: "/SamplePatientEntry",
+                auto_submit: false,
+                items: [
+                  {
+                    fieldId: "labNo",
+                    label: "Accession",
+                    currentValue: "ORIG-1",
+                    proposedValue: "OE-NEW-99",
+                    status: "READY",
+                  },
+                ],
+              },
+            },
+          };
+        }
+        return {
+          action: {
+            action_id: aid,
+            tier: 2,
+            action_type: "SCHEDULE_CREATE",
+            status: "EXECUTED",
           },
+          result: { secret_once: "whsec_test_1" },
         };
-      }
-      return {
-        action: { action_id: aid, tier: 2, action_type: "SCHEDULE_CREATE", status: "EXECUTED" },
-        result: { secret_once: "whsec_test_1" },
-      };
+      },
+    );
+    vi.spyOn(digitalEmployeeClient, "reportFormAction").mockResolvedValue({
+      recorded: true,
     });
-    vi.spyOn(digitalEmployeeClient, "reportFormAction").mockResolvedValue({ recorded: true });
-    vi.spyOn(digitalEmployeeClient, "downloadExport").mockResolvedValue(undefined);
+    vi.spyOn(digitalEmployeeClient, "downloadExport").mockResolvedValue(
+      undefined,
+    );
 
     function BridgeUser() {
       useDigitalEmployeeFormBridge("test-page", {
@@ -831,7 +1123,9 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
 
     render(
       <MemoryRouter initialEntries={["/SamplePatientEntry"]}>
-        <UserSessionDetailsContext.Provider value={{ userSessionDetails: { authenticated: true } }}>
+        <UserSessionDetailsContext.Provider
+          value={{ userSessionDetails: { authenticated: true } }}
+        >
           <DigitalEmployeeProvider>
             <BridgeUser />
             <DigitalEmployeeWidget />
@@ -841,13 +1135,30 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     );
 
     // Push SSE notification to test live badge increment
-    fireEvent.click(await screen.findByTestId("de-launcher-btn"));
-    await waitFor(() => expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"));
-    sseCallback?.({ id: "n-sse", severity: "CRITICAL", title: "Live Alert", message: "Overdue", is_read: false });
-    await waitFor(() => expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("2"));
+    await waitFor(() =>
+      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("1"),
+    );
+    act(() => {
+      sseCallback?.({
+        id: "n-sse",
+        severity: "CRITICAL",
+        title: "Live Alert",
+        message: "Overdue",
+        is_read: false,
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("de-unread-badge")).toHaveTextContent("2"),
+    );
+    expect(screen.getByTestId("de-launcher-btn").className).toContain(
+      "de-launcher-fab--critical",
+    );
+    fireEvent.click(screen.getByTestId("de-launcher-btn"));
 
     // Send chat -> Form Fill HITL -> Apply -> Undo
-    fireEvent.change(screen.getByTestId("de-chat-input"), { target: { value: "Fill labNo and submit" } });
+    fireEvent.change(screen.getByTestId("de-chat-input"), {
+      target: { value: "Fill labNo and submit" },
+    });
     fireEvent.click(screen.getByTestId("de-chat-send"));
     const confirmBtn = await screen.findByTestId("de-hitl-confirm-btn");
     fireEvent.click(confirmBtn);
@@ -863,29 +1174,50 @@ describe("DigitalEmployeeWidget full interactive flows (Chat, Form Fill + Undo, 
     fireEvent.click(screen.getByTestId("de-tab-schedules"));
     await screen.findByTestId("de-schedule-item");
     fireEvent.click(screen.getByText("Run Now"));
-    await waitFor(() => expect(digitalEmployeeClient.runScheduleNow).toHaveBeenCalledWith("sch-1", "en"));
+    await waitFor(() =>
+      expect(digitalEmployeeClient.runScheduleNow).toHaveBeenCalledWith(
+        "sch-1",
+        expect.stringMatching(/^en/),
+      ),
+    );
     fireEvent.click(screen.getByText("History"));
     await screen.findByText("50 samples");
     fireEvent.click(screen.getByTestId("de-new-schedule-btn"));
-    fireEvent.change(document.getElementById("de-sch-name"), { target: { value: "Weekly QA" } });
+    fireEvent.change(document.getElementById("de-sch-name"), {
+      target: { value: "Weekly QA" },
+    });
     fireEvent.click(screen.getByTestId("de-propose-schedule-btn"));
-    await waitFor(() => expect(digitalEmployeeClient.proposeSchedule).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(digitalEmployeeClient.proposeSchedule).toHaveBeenCalled(),
+    );
 
     // Alerts tab: CSV & PDF download
     fireEvent.click(screen.getByTestId("de-tab-alerts"));
     const csvBtn = await screen.findByText("CSV");
     fireEvent.click(csvBtn);
-    await waitFor(() => expect(digitalEmployeeClient.downloadExport).toHaveBeenCalledWith("exp_1", "csv", "en"));
+    await waitFor(() =>
+      expect(digitalEmployeeClient.downloadExport).toHaveBeenCalledWith(
+        "exp_1",
+        "csv",
+        expect.stringMatching(/^en/),
+      ),
+    );
 
     // Settings tab: Test webhook + propose webhook + audit filter
     fireEvent.click(screen.getByTestId("de-tab-settings"));
     const testWhBtn = await screen.findByText("Send Test");
     fireEvent.click(testWhBtn);
     await screen.findByText(/Delivered \(HTTP 200/);
-    fireEvent.change(document.getElementById("de-wh-name"), { target: { value: "Hook 2" } });
-    fireEvent.change(document.getElementById("de-wh-url"), { target: { value: "https://hooks.example.org/2" } });
+    fireEvent.change(document.getElementById("de-wh-name"), {
+      target: { value: "Hook 2" },
+    });
+    fireEvent.change(document.getElementById("de-wh-url"), {
+      target: { value: "https://hooks.example.org/2" },
+    });
     fireEvent.click(screen.getByTestId("de-propose-webhook-btn"));
-    await waitFor(() => expect(digitalEmployeeClient.proposeWebhook).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(digitalEmployeeClient.proposeWebhook).toHaveBeenCalled(),
+    );
 
     hostForm.remove();
   });
@@ -899,13 +1231,29 @@ describe("FormActionBridge with real React controlled inputs (Input, Select, Che
       const [urgent, setUrgent] = React.useState(false);
       return (
         <form>
-          <input id="ctrlLabNo" type="text" value={labNo} onChange={(e) => setLabNo(e.target.value)} />
-          <select id="ctrlPriority" value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <input
+            id="ctrlLabNo"
+            type="text"
+            value={labNo}
+            onChange={(e) => setLabNo(e.target.value)}
+          />
+          <select
+            id="ctrlPriority"
+            value={priority}
+            onChange={(e) => setPriority(e.target.value)}
+          >
             <option value="ROUTINE">ROUTINE</option>
             <option value="STAT">STAT</option>
           </select>
-          <input id="ctrlUrgent" type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
-          <div data-testid="ctrl-state">{JSON.stringify({ labNo, priority, urgent })}</div>
+          <input
+            id="ctrlUrgent"
+            type="checkbox"
+            checked={urgent}
+            onChange={(e) => setUrgent(e.target.checked)}
+          />
+          <div data-testid="ctrl-state">
+            {JSON.stringify({ labNo, priority, urgent })}
+          </div>
         </form>
       );
     }
@@ -915,9 +1263,24 @@ describe("FormActionBridge with real React controlled inputs (Input, Select, Che
       {
         route: "/SamplePatientEntry",
         items: [
-          { fieldId: "ctrlLabNo", label: "Lab No", proposedValue: "OE-CTRL-1", status: "READY" },
-          { fieldId: "ctrlPriority", label: "Priority", proposedValue: "STAT", status: "READY" },
-          { fieldId: "ctrlUrgent", label: "Urgent", proposedValue: "true", status: "READY" },
+          {
+            fieldId: "ctrlLabNo",
+            label: "Lab No",
+            proposedValue: "OE-CTRL-1",
+            status: "READY",
+          },
+          {
+            fieldId: "ctrlPriority",
+            label: "Priority",
+            proposedValue: "STAT",
+            status: "READY",
+          },
+          {
+            fieldId: "ctrlUrgent",
+            label: "Urgent",
+            proposedValue: "true",
+            status: "READY",
+          },
         ],
       },
       "act-ctrl-1",

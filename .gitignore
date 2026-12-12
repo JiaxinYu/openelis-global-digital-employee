@@ -184,3 +184,4 @@ volume/nce-attachments/
 # local test artifacts
 tests/digital_employee_dev.db
 *.orig
+tests/guardrails/digital_employee_dev.db

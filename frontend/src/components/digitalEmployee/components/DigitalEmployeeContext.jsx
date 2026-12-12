@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { IntlContext } from "react-intl";
 import { useLocation } from "react-router-dom";
 import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
 import digitalEmployeeClient from "../api/digitalEmployeeClient";
@@ -16,26 +17,23 @@ import {
   scanCurrentPageContext,
   undoLastFill,
 } from "../bridge/FormActionBridge";
-import { getMessage, getStoredLocale, setStoredLocale } from "../i18n/messages";
+import {
+  OE_LOCALE_STORAGE_KEY,
+  fontScaleFor,
+  getMessage,
+  getStoredFontSize,
+  isChineseLocale,
+  normalizeLocale,
+  readOpenElisLocale,
+  setStoredFontSize,
+} from "../i18n/messages";
+
+// How often the connection to the Digital MT backend is re-checked (GET /health):
+// every 30 s while it answers, every 10 s while it is unreachable (quick return to "connected").
+export const CONNECTION_PROBE_MS = 30000;
+export const CONNECTION_PROBE_OFFLINE_MS = 10000;
 
 const DigitalEmployeeContext = createContext(null);
-
-function normalizeMessagesFromServer(rawMessages = []) {
-  return rawMessages.map((m) => {
-    const payload = m.structured_payload || {};
-    return {
-      id: m.id,
-      role: m.role,
-      content: m.content || "",
-      analytics: payload.analytics || null,
-      pendingAction: payload.pending_action || null,
-      formFillPlan: payload.form_fill_plan || null,
-      links: Array.isArray(payload.links) ? payload.links : [],
-      refusedAutoSubmit: Boolean(payload.refused_auto_submit),
-      createdAt: m.created_at || null,
-    };
-  });
-}
 
 export function DigitalEmployeeProvider({ children }) {
   const sessionCtx = useContext(UserSessionDetailsContext) || {};
@@ -45,12 +43,44 @@ export function DigitalEmployeeProvider({ children }) {
   const location = useLocation();
   const currentRoute = location?.pathname || "/";
 
-  const [locale, setLocaleState] = useState(() => getStoredLocale());
+  // The widget has no language setting of its own: it follows the OpenELIS "Select Locale".
+  // Source of truth is the react-intl locale (App.jsx keeps it in sync with localStorage "locale"
+  // and re-renders on every switch, so no reload is needed). Outside an IntlProvider we fall back
+  // to localStorage "locale" and the cross-tab "storage" event.
+  const intlCtx = useContext(IntlContext);
+  const intlLocale = intlCtx?.locale;
+  const [storageTick, setStorageTick] = useState(0);
+  useEffect(() => {
+    if (intlLocale) return undefined;
+    const onStorage = (e) => {
+      if (!e || e.key === null || e.key === OE_LOCALE_STORAGE_KEY) {
+        setStorageTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [intlLocale]);
+  // oeLocale: canonical OpenELIS code (e.g. "fr", "fr-MG", "zh-CN"), sent to the backend as reply language.
+  // locale: widget dictionary key ("en" | "fr" | "es" | "zh-TW" | "zh-CN"), English when untranslated.
+  const oeLocale = useMemo(
+    () => readOpenElisLocale(intlLocale),
+    [intlLocale, storageTick],
+  );
+  const locale = normalizeLocale(oeLocale);
+
+  const [fontSize, setFontSizeState] = useState(() => getStoredFontSize());
+  const setFontSize = useCallback((next) => {
+    setFontSizeState(setStoredFontSize(next));
+  }, []);
+  const fontScale = fontScaleFor(fontSize);
   const [isOpen, setIsOpen] = useState(false);
   const [isWide, setIsWide] = useState(false);
   const [activeTab, setActiveTab] = useState("chat");
 
   const [isOffline, setIsOffline] = useState(false);
+  // false until the first API call of this session has either succeeded or failed as "unreachable":
+  // before that the launcher shows a neutral ring instead of claiming "connected".
+  const [connectionKnown, setConnectionKnown] = useState(false);
   // AI guardrails: ISO time until which this account is suspended for prompt abuse ("" = not locked)
   const [guardLockedUntil, setGuardLockedUntil] = useState("");
   const [health, setHealth] = useState(null);
@@ -80,24 +110,16 @@ export function DigitalEmployeeProvider({ children }) {
     scanCurrentPageContext(currentRoute),
   );
 
-  const localeRef = useRef(locale);
+  // API calls carry the full OpenELIS locale (reply language), not the dictionary key.
+  const localeRef = useRef(oeLocale);
   useEffect(() => {
-    localeRef.current = locale;
-  }, [locale]);
+    localeRef.current = oeLocale;
+  }, [oeLocale]);
 
   const t = useCallback(
     (key, values) => getMessage(locale, key, values),
     [locale],
   );
-
-  const setLocale = useCallback((nextLocale) => {
-    const normalized = setStoredLocale(nextLocale);
-    setLocaleState(normalized);
-  }, []);
-
-  const toggleLocale = useCallback(() => {
-    setLocale(localeRef.current === "en" ? "zh-TW" : "en");
-  }, [setLocale]);
 
   const toggleOpen = useCallback(() => {
     setIsOpen((prev) => !prev);
@@ -124,9 +146,15 @@ export function DigitalEmployeeProvider({ children }) {
     return () => clearTimeout(timer);
   }, [currentRoute, refreshPageContext]);
 
+  const markOnline = useCallback(() => {
+    setIsOffline(false);
+    setConnectionKnown(true);
+  }, []);
+
   const handleApiError = useCallback((err) => {
     if (err && err.isOffline) {
       setIsOffline(true);
+      setConnectionKnown(true);
     }
     if (err && err.code === "GUARD_SUSPENDED" && err.suspendedUntil) {
       setGuardLockedUntil(err.suspendedUntil);
@@ -212,7 +240,7 @@ export function DigitalEmployeeProvider({ children }) {
         );
         setUnreadCount(Number(data?.unread_count || 0));
         setHighestUnreadSeverity(data?.highest_unread_severity || "INFO");
-        setIsOffline(false);
+        markOnline();
         return data;
       } catch (err) {
         handleApiError(err);
@@ -228,7 +256,7 @@ export function DigitalEmployeeProvider({ children }) {
       const data = await digitalEmployeeClient.listSchedules(localeRef.current);
       const list = Array.isArray(data?.schedules) ? data.schedules : [];
       setSchedules(list);
-      setIsOffline(false);
+      markOnline();
       return list;
     } catch (err) {
       handleApiError(err);
@@ -242,7 +270,7 @@ export function DigitalEmployeeProvider({ children }) {
       const data = await digitalEmployeeClient.listWebhooks(localeRef.current);
       const list = Array.isArray(data?.webhooks) ? data.webhooks : [];
       setWebhooks(list);
-      setIsOffline(false);
+      markOnline();
       return list;
     } catch (err) {
       if (err?.code === "RBAC_FORBIDDEN") {
@@ -265,7 +293,7 @@ export function DigitalEmployeeProvider({ children }) {
         const list = Array.isArray(data?.audit_logs) ? data.audit_logs : [];
         setAuditLogs(list);
         setAuditScope(data?.scope || "SELF");
-        setIsOffline(false);
+        markOnline();
         return list;
       } catch (err) {
         handleApiError(err);
@@ -284,7 +312,7 @@ export function DigitalEmployeeProvider({ children }) {
       ]);
       setHealth(healthData);
       setAgentContext(ctxData);
-      setIsOffline(false);
+      markOnline();
       return true;
     } catch (err) {
       handleApiError(err);
@@ -303,20 +331,7 @@ export function DigitalEmployeeProvider({ children }) {
       const ok = await checkHealthAndContext();
       if (!active || !ok) return;
       await refreshNotifications();
-      try {
-        const convData = await digitalEmployeeClient.getConversations(
-          null,
-          localeRef.current,
-        );
-        if (!active) return;
-        const firstConv = convData?.conversations?.[0];
-        if (firstConv && messages.length === 0) {
-          setConversationId(firstConv.id);
-          setMessages(normalizeMessagesFromServer(firstConv.messages || []));
-        }
-      } catch {
-        // Non-fatal: start with a fresh chat stream
-      }
+      // Previous conversations are intentionally NOT loaded here: the widget always opens on a new chat.
     })();
 
     const unsubscribe = digitalEmployeeClient.subscribeNotificationStream({
@@ -351,7 +366,11 @@ export function DigitalEmployeeProvider({ children }) {
         );
         setUnreadCount(Number(data.unread_count || 0));
         setHighestUnreadSeverity(data.highest_unread_severity || "INFO");
-        setIsOffline(false);
+        markOnline();
+      },
+      // a failed poll (502/503/504 or network error) flips the status to offline right away
+      onPollError: (err) => {
+        if (active) handleApiError(err);
       },
     });
 
@@ -359,7 +378,91 @@ export function DigitalEmployeeProvider({ children }) {
       active = false;
       unsubscribe();
     };
-  }, [isAuthenticated, checkHealthAndContext, refreshNotifications]);
+  }, [
+    isAuthenticated,
+    checkHealthAndContext,
+    refreshNotifications,
+    handleApiError,
+    markOnline,
+  ]);
+
+  // Connection heartbeat. isOffline used to change only as a side effect of other API calls, so a
+  // collapsed, idle widget (SSE connected = no polling at all) could show a stale status for a long
+  // time. A cheap GET /health every CONNECTION_PROBE_MS (CONNECTION_PROBE_OFFLINE_MS while offline)
+  // keeps the header dot and the launcher ring honest; it is skipped while the tab is hidden and
+  // re-run as soon as the tab is visible again or the browser reports a network change.
+  const isOfflineRef = useRef(isOffline);
+  useEffect(() => {
+    isOfflineRef.current = isOffline;
+  }, [isOffline]);
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    let active = true;
+    let inFlight = false;
+    let timer = null;
+    const schedule = () => {
+      if (!active) return;
+      clearTimeout(timer);
+      timer = setTimeout(
+        tick,
+        isOfflineRef.current
+          ? CONNECTION_PROBE_OFFLINE_MS
+          : CONNECTION_PROBE_MS,
+      );
+    };
+    const probe = async () => {
+      if (!active || inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlight = true;
+      try {
+        const healthData = await digitalEmployeeClient.checkHealth(
+          localeRef.current,
+        );
+        if (!active) return;
+        const wasOffline = isOfflineRef.current;
+        setHealth(healthData);
+        markOnline();
+        if (wasOffline) {
+          // back online: the badge may be stale
+          refreshNotifications().catch(() => {});
+        }
+      } catch (err) {
+        if (active) handleApiError(err);
+        // the ref follows the state one render later; the next delay must already be the short one
+        if (err && err.isOffline) isOfflineRef.current = true;
+      } finally {
+        inFlight = false;
+        schedule(); // also after a probe triggered by a visibility / network event
+      }
+    };
+    const tick = async () => {
+      await probe();
+      schedule();
+    };
+    schedule();
+    const onVisible = () => {
+      if (!document.hidden) probe();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", probe);
+    window.addEventListener("offline", probe);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", probe);
+      window.removeEventListener("offline", probe);
+    };
+  }, [isAuthenticated, markOnline, handleApiError, refreshNotifications]);
+
+  // "online" | "offline" | "unknown" (not signed in, or nothing has answered yet)
+  const connectionState = !isAuthenticated
+    ? "unknown"
+    : isOffline
+      ? "offline"
+      : connectionKnown
+        ? "online"
+        : "unknown";
 
   const retryConnection = useCallback(async () => {
     const ok = await checkHealthAndContext();
@@ -369,10 +472,23 @@ export function DigitalEmployeeProvider({ children }) {
     return ok;
   }, [checkHealthAndContext, refreshNotifications]);
 
+  // chatEpoch bumps on every new chat so a reply still in flight for the old chat cannot land in the new one.
+  const chatEpochRef = useRef(0);
   const startNewChat = useCallback(() => {
+    chatEpochRef.current += 1;
     setConversationId(null);
     setMessages([]);
+    setIsSending(false);
   }, []);
+
+  // Opening the widget always shows the welcome screen (new chat), never the previous conversation.
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      startNewChat();
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, startNewChat]);
 
   const updateActionInState = useCallback((actionId, updater) => {
     setMessages((prev) =>
@@ -409,6 +525,7 @@ export function DigitalEmployeeProvider({ children }) {
       };
       setMessages((prev) => [...prev, userEntry]);
       setIsSending(true);
+      const epoch = chatEpochRef.current;
 
       try {
         const resp = await digitalEmployeeClient.sendChat({
@@ -418,10 +535,11 @@ export function DigitalEmployeeProvider({ children }) {
           pageContext: freshPageContext,
           stream: false,
         });
-        setIsOffline(false);
+        markOnline();
         if (resp?.guard?.suspended && resp.guard.suspended_until) {
           setGuardLockedUntil(resp.guard.suspended_until);
         }
+        if (epoch !== chatEpochRef.current) return; // chat was reset while waiting
         if (resp?.conversation_id) {
           setConversationId(resp.conversation_id);
         }
@@ -439,8 +557,9 @@ export function DigitalEmployeeProvider({ children }) {
         setMessages((prev) => [...prev, assistantEntry]);
       } catch (err) {
         handleApiError(err);
+        if (epoch !== chatEpochRef.current) return;
         const errMsg =
-          (localeRef.current === "zh-TW"
+          (isChineseLocale(localeRef.current)
             ? err?.localizedMessage || err?.message
             : err?.message || err?.localizedMessage) ||
           getMessage(localeRef.current, "digitalEmployee.chat.errorGeneric");
@@ -455,7 +574,7 @@ export function DigitalEmployeeProvider({ children }) {
           },
         ]);
       } finally {
-        setIsSending(false);
+        if (epoch === chatEpochRef.current) setIsSending(false);
       }
     },
     [
@@ -476,7 +595,7 @@ export function DigitalEmployeeProvider({ children }) {
           actionId,
           localeRef.current,
         );
-        setIsOffline(false);
+        markOnline();
         const confirmedAction = resp?.action || pendingAction;
         const execResult = resp?.result || {};
         const actionType = String(confirmedAction?.action_type || "");
@@ -538,10 +657,9 @@ export function DigitalEmployeeProvider({ children }) {
         return resp;
       } catch (err) {
         handleApiError(err);
-        const errMsg =
-          localeRef.current === "zh-TW"
-            ? err?.localizedMessage || err?.message
-            : err?.message || err?.localizedMessage;
+        const errMsg = isChineseLocale(localeRef.current)
+          ? err?.localizedMessage || err?.message
+          : err?.message || err?.localizedMessage;
         const nextStatus =
           err?.code === "ACTION_EXPIRED" ? "EXPIRED" : undefined;
         updateActionInState(actionId, (prev) => ({
@@ -575,7 +693,7 @@ export function DigitalEmployeeProvider({ children }) {
           reason,
           localeRef.current,
         );
-        setIsOffline(false);
+        markOnline();
         updateActionInState(actionId, (prev) => ({
           ...prev,
           ...(resp?.action || {}),
@@ -585,10 +703,9 @@ export function DigitalEmployeeProvider({ children }) {
         return resp;
       } catch (err) {
         handleApiError(err);
-        const errMsg =
-          localeRef.current === "zh-TW"
-            ? err?.localizedMessage || err?.message
-            : err?.message || err?.localizedMessage;
+        const errMsg = isChineseLocale(localeRef.current)
+          ? err?.localizedMessage || err?.message
+          : err?.message || err?.localizedMessage;
         updateActionInState(actionId, (prev) => ({
           ...prev,
           errorMessage: errMsg || "Action rejection failed",
@@ -663,8 +780,10 @@ export function DigitalEmployeeProvider({ children }) {
     () => ({
       isAuthenticated,
       locale,
-      setLocale,
-      toggleLocale,
+      oeLocale,
+      fontSize,
+      setFontSize,
+      fontScale,
       t,
       isOpen,
       setIsOpen,
@@ -674,6 +793,7 @@ export function DigitalEmployeeProvider({ children }) {
       activeTab,
       setActiveTab,
       isOffline,
+      connectionState,
       guardLockedUntil,
       ratingDue,
       submitRating,
@@ -713,8 +833,10 @@ export function DigitalEmployeeProvider({ children }) {
     [
       isAuthenticated,
       locale,
-      setLocale,
-      toggleLocale,
+      oeLocale,
+      fontSize,
+      setFontSize,
+      fontScale,
       t,
       isOpen,
       toggleOpen,
@@ -722,6 +844,7 @@ export function DigitalEmployeeProvider({ children }) {
       toggleWide,
       activeTab,
       isOffline,
+      connectionState,
       guardLockedUntil,
       ratingDue,
       submitRating,

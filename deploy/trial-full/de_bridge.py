@@ -133,8 +133,17 @@ def guard_status(login, now=None):
     return st
 
 
+_LOCALE_RE = re.compile(r"^[a-z]{2,3}(?:[-_][a-z0-9]{2,8}){0,2}$")
+
+
 def request_locale(header_value, body, content_type=""):
-    """P-09: the locale of the JSON request body (chat sends `locale`) wins over X-OE-Locale / Accept-Language.  Returns 'zh-TW' or 'en'."""
+    """P-09: the locale of the JSON request body (chat sends `locale`) wins over X-OE-Locale / Accept-Language.
+
+    Returns the user's OpenELIS locale as a validated lowercase-language code ('en', 'fr', 'fr-MG', 'zh-TW', 'zh-CN', ...).
+    Traditional-Chinese variants (zh-TW / zh-HK / zh-MO / zh-Hant) are 'zh-TW'; a bare 'zh' (OpenELIS "zh" is Simplified)
+    and zh-CN / zh-SG / zh-Hans are 'zh-CN'.  A malformed value (anything that is not a language
+    code) becomes 'en', so the string that is signed into the identity can never carry free text.  The DE API reduces it
+    to the coarse zh-TW/en switch for canned texts and uses the full code only to pick the LLM reply language."""
     loc = None
     if body and "json" in (content_type or "").lower():
         try:
@@ -142,8 +151,13 @@ def request_locale(header_value, body, content_type=""):
             loc = j.get("locale") if isinstance(j, dict) else None
         except (ValueError, UnicodeDecodeError, RecursionError):      # T33-BR5-3-07: a 20000-level nested body raised RecursionError (not a ValueError) -> 502
             loc = None
-    loc = str(loc or header_value or "en").strip().lower()
-    return "zh-TW" if loc.startswith("zh") else "en"
+    loc = str(loc or header_value or "en").strip().lower().split(",")[0].split(";")[0].strip()
+    if not _LOCALE_RE.match(loc):
+        return "en"
+    parts = loc.replace("_", "-").split("-")
+    if parts[0] == "zh":
+        return "zh-TW" if any(p in ("tw", "hk", "mo", "hant") for p in parts[1:]) else "zh-CN"
+    return "-".join([parts[0]] + [p.upper() if len(p) == 2 else p for p in parts[1:]])
 
 
 _B64URL_STRICT = re.compile(r"[A-Za-z0-9_-]+={0,2}")
@@ -256,7 +270,7 @@ class H(BaseHTTPRequestHandler):
                 return self._err(401, code, "Gateway identity verification failed.", "閘道身分驗證失敗。", rid)
         gst = guard_status(sess.get("loginName") or "")
         if gst and gst.get("suspended"):
-            zh_user = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", "")) == "zh-TW"
+            zh_user = request_locale(self.headers.get("X-OE-Locale") or self.headers.get("Accept-Language"), body, self.headers.get("Content-Type", "")).startswith("zh")
             msg_zh = gst.get("message_zh") or "帳號因濫用提示詞停權中。"
             msg_en = gst.get("message_en") or "Account suspended for prompt abuse."
             body = json.dumps({"error": {"code": "GUARD_SUSPENDED", "message": msg_zh if zh_user else msg_en,    # message follows the user's language (P-09)

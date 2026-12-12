@@ -22,7 +22,7 @@ export default {
   },
   resolve: {
     extensions: [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"],
-    dedupe: ["react", "react-dom", "react-router-dom"],
+    dedupe: ["react", "react-dom", "react-router-dom", "react-intl"],
     alias: [
       {
         find: "react-dom",
@@ -31,6 +31,10 @@ export default {
       {
         find: "react-router-dom",
         replacement: path.resolve(frontendNodeModules, "react-router-dom"),
+      },
+      {
+        find: "react-intl",
+        replacement: path.resolve(frontendNodeModules, "react-intl"),
       },
       {
         find: "react",
@@ -46,7 +50,10 @@ export default {
       },
       {
         find: "@testing-library/react",
-        replacement: path.resolve(frontendNodeModules, "@testing-library/react"),
+        replacement: path.resolve(
+          frontendNodeModules,
+          "@testing-library/react",
+        ),
       },
       {
         find: /.*config\.json$/,

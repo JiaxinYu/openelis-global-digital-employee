@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.llm.lang import language_name
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import PHIRedactor, requires_phi_redaction
@@ -115,7 +116,7 @@ class OpenAICompatibleProvider(LLMProvider):
         page_context: Optional[Dict[str, Any]],
         allowed_templates: Optional[List[str]],
     ) -> str:
-        lang = "Traditional Chinese (zh-TW)" if (locale or "en").lower().startswith("zh") else "English"
+        lang = language_name(locale)
         return (
             "You are the OpenELIS Global Digital MT assistant for a clinical laboratory LIS.\n"
             f"Respond in {lang}.\n"

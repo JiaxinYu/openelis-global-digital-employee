@@ -28,7 +28,6 @@ import {
   Send,
   Settings,
   Time,
-  Translate,
   TrashCan,
   WarningAlt,
 } from "@carbon/icons-react";
@@ -39,6 +38,7 @@ import ChartRenderer from "./ChartRenderer";
 import DigitalEmployeeAvatar from "./DigitalEmployeeAvatar";
 import HitlActionCard from "./HitlActionCard";
 import WeeklyRatingCard from "./WeeklyRatingCard";
+import { FONT_SIZE_LEVELS, isChineseLocale } from "../i18n/messages";
 import "../digitalEmployee.scss";
 
 const DEFAULT_TEMPLATES = [
@@ -120,16 +120,19 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
   const {
     isAuthenticated,
     locale,
-    toggleLocale,
+    oeLocale,
+    fontSize,
+    setFontSize,
+    fontScale,
     t,
     isOpen,
     setIsOpen,
-    toggleOpen,
     isWide,
     toggleWide,
     activeTab,
     setActiveTab,
     isOffline,
+    connectionState,
     health,
     agentContext,
     retryConnection,
@@ -164,6 +167,59 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     undoFormFill,
     downloadExport,
   } = useDigitalEmployee();
+
+  // Font-size menu (header "Aa")
+  const [fontMenuOpen, setFontMenuOpen] = useState(false);
+  const fontMenuRef = useRef(null);
+  useEffect(() => {
+    if (!fontMenuOpen) return undefined;
+    const onDown = (e) => {
+      if (fontMenuRef.current && !fontMenuRef.current.contains(e.target)) {
+        setFontMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setFontMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [fontMenuOpen]);
+
+  // Open / close focus management. The launcher is only rendered while the panel is closed and
+  // the panel only while it is open, so focus is handed over explicitly in both directions.
+  const panelRef = useRef(null);
+  const launcherRef = useRef(null);
+  const prevOpenRef = useRef(isOpen);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (isOpen && !wasOpen) {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const input = panel.querySelector('[data-testid="de-chat-input"]');
+      const target = input && !input.disabled ? input : panel;
+      target.focus({ preventScroll: true });
+    } else if (!isOpen && wasOpen && launcherRef.current) {
+      launcherRef.current.focus({ preventScroll: true });
+    }
+  }, [isOpen]);
+
+  // Esc closes the panel when the keyboard focus is inside it. Not while an IME composition is
+  // being cancelled, not when a nested control (Aa menu, Carbon dropdown / modal) already used the key.
+  const onPanelKeyDown = (e) => {
+    if (e.key !== "Escape") return;
+    const composing =
+      (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229;
+    if (e.defaultPrevented || composing) return;
+    if (fontMenuOpen) return; // the Aa menu closes itself first
+    if (e.target && e.target.closest && e.target.closest(".cds--modal")) return;
+    e.stopPropagation();
+    setIsOpen(false);
+  };
 
   // Chat composer state
   const [chatInput, setChatInput] = useState("");
@@ -269,7 +325,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           cron_expr: schCron.trim(),
           timezone: schTz.trim() || "UTC",
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
@@ -278,7 +334,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule",
       );
@@ -296,14 +352,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           schedule_id: sch.id,
           status: nextStatus,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule toggle",
       );
@@ -319,14 +375,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           operation: "DELETE",
           schedule_id: sch.id,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose schedule deletion",
       );
@@ -338,7 +394,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     setSchError("");
     setSchInfo("");
     try {
-      const resp = await digitalEmployeeClient.runScheduleNow(schId, locale);
+      const resp = await digitalEmployeeClient.runScheduleNow(schId, oeLocale);
       const runStatus = resp?.run?.status || "SUCCESS";
       setSchInfo(
         t("digitalEmployee.schedules.runTriggered", { status: runStatus }),
@@ -348,13 +404,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       if (expandedRuns[schId]) {
         const runsResp = await digitalEmployeeClient.getScheduleRuns(
           schId,
-          locale,
+          oeLocale,
         );
         setExpandedRuns((prev) => ({ ...prev, [schId]: runsResp?.runs || [] }));
       }
     } catch (err) {
       setSchError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Manual run failed",
       );
@@ -373,7 +429,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       return;
     }
     try {
-      const resp = await digitalEmployeeClient.getScheduleRuns(schId, locale);
+      const resp = await digitalEmployeeClient.getScheduleRuns(schId, oeLocale);
       setExpandedRuns((prev) => ({ ...prev, [schId]: resp?.runs || [] }));
     } catch (err) {
       setSchError(
@@ -393,7 +449,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           target_url: whUrl.trim(),
           enabled: true,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
@@ -402,7 +458,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       }
     } catch (err) {
       setWhError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose webhook",
       );
@@ -417,14 +473,14 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
           operation: "DELETE",
           webhook_id: wh.id,
         },
-        locale,
+        oeLocale,
       );
       if (resp?.pending_action) {
         setStandalonePendingAction(resp.pending_action);
       }
     } catch (err) {
       setWhError(
-        (locale === "zh-TW"
+        (isChineseLocale(oeLocale)
           ? err?.localizedMessage || err?.message
           : err?.message) || "Failed to propose webhook deletion",
       );
@@ -435,7 +491,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
     setTestingWhId(whId);
     setWhError("");
     try {
-      const resp = await digitalEmployeeClient.testWebhook(whId, locale);
+      const resp = await digitalEmployeeClient.testWebhook(whId, oeLocale);
       setWhTestResults((prev) => ({ ...prev, [whId]: resp }));
     } catch (err) {
       setWhTestResults((prev) => ({
@@ -492,6 +548,23 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         ? "de-launcher-fab--warning"
         : "";
 
+  // Accessible name: action + connection (never colour alone) + unread count.
+  const launcherLabel = [
+    t("digitalEmployee.launcher.ariaLabel"),
+    connectionState === "online"
+      ? t("digitalEmployee.launcher.connected")
+      : connectionState === "offline"
+        ? t("digitalEmployee.launcher.offline")
+        : "",
+    unreadCount > 0
+      ? t("digitalEmployee.launcher.unread", {
+          count: unreadCount > 99 ? "99+" : unreadCount,
+        })
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   const standaloneIsSchedule = String(
     standalonePendingAction?.action_type || "",
   ).startsWith("SCHEDULE_");
@@ -500,12 +573,23 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
   ).startsWith("WEBHOOK_");
 
   return (
-    <div className="de-widget-root" data-de-widget="true">
+    <div
+      className="de-widget-root"
+      data-de-widget="true"
+      data-de-font-size={fontSize}
+      lang={locale}
+      style={{ "--de-fs": fontScale }}
+    >
       {isOpen && (
         <section
           className={`de-panel ${isWide ? "de-panel--wide" : ""}`}
           data-testid="de-panel"
+          role="dialog"
+          aria-modal="false"
           aria-label={t("digitalEmployee.title")}
+          tabIndex={-1}
+          ref={panelRef}
+          onKeyDown={onPanelKeyDown}
         >
           {/* Header */}
           <header className="de-panel-header">
@@ -520,6 +604,13 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                   </span>
                   <span
                     className={`de-status-dot ${isOffline ? "de-status-dot--offline" : "de-status-dot--online"}`}
+                    data-testid="de-status-dot"
+                    role="img"
+                    aria-label={
+                      isOffline
+                        ? t("digitalEmployee.status.offline")
+                        : t("digitalEmployee.status.online")
+                    }
                     title={
                       isOffline
                         ? t("digitalEmployee.status.offline")
@@ -531,17 +622,65 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
             </div>
 
             <div className="de-header-controls">
-              <button
-                type="button"
-                className="de-icon-btn de-lang-btn"
-                onClick={toggleLocale}
-                aria-label={t("digitalEmployee.header.langToggleAria")}
-                title={t("digitalEmployee.header.langToggleAria")}
-                data-testid="de-lang-toggle"
-              >
-                <Translate size={14} />
-                <span>{t("digitalEmployee.header.langToggle")}</span>
-              </button>
+              <div className="de-fontsize" ref={fontMenuRef}>
+                <button
+                  type="button"
+                  className="de-icon-btn de-fontsize-btn"
+                  onClick={() => setFontMenuOpen((v) => !v)}
+                  aria-label={t("digitalEmployee.header.fontSizeAria")}
+                  title={t("digitalEmployee.header.fontSize")}
+                  aria-haspopup="menu"
+                  aria-expanded={fontMenuOpen}
+                  data-testid="de-fontsize-btn"
+                >
+                  <span className="de-fontsize-glyph" aria-hidden="true">
+                    Aa
+                  </span>
+                </button>
+                {fontMenuOpen && (
+                  <div
+                    className="de-fontsize-menu"
+                    role="menu"
+                    aria-label={t("digitalEmployee.header.fontSize")}
+                    data-testid="de-fontsize-menu"
+                  >
+                    <div className="de-fontsize-menu-title">
+                      {t("digitalEmployee.header.fontSize")}
+                    </div>
+                    {FONT_SIZE_LEVELS.map((lvl) => (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={fontSize === lvl.id}
+                        className={`de-fontsize-item ${fontSize === lvl.id ? "de-fontsize-item--active" : ""}`}
+                        onClick={() => {
+                          setFontSize(lvl.id);
+                          setFontMenuOpen(false);
+                        }}
+                        data-testid={`de-fontsize-${lvl.id}`}
+                      >
+                        <span
+                          className="de-fontsize-sample"
+                          style={{ fontSize: `${13 * lvl.scale}px` }}
+                          aria-hidden="true"
+                        >
+                          A
+                        </span>
+                        <span>{t(`digitalEmployee.fontSize.${lvl.id}`)}</span>
+                        {fontSize === lvl.id && (
+                          <span
+                            className="de-fontsize-check"
+                            aria-hidden="true"
+                          >
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 className="de-icon-btn"
@@ -564,7 +703,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                 type="button"
                 className="de-icon-btn"
                 onClick={() => setIsOpen(false)}
-                aria-label={t("digitalEmployee.header.close")}
+                aria-label={t("digitalEmployee.launcher.closeAriaLabel")}
                 title={t("digitalEmployee.header.close")}
                 data-testid="de-close-btn"
               >
@@ -939,7 +1078,7 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                       <SelectItem
                         key={tpl.code}
                         value={tpl.code}
-                        text={`${locale === "zh-TW" ? tpl.name_zh || tpl.name_en : tpl.name_en} (${tpl.code})`}
+                        text={`${isChineseLocale(oeLocale) ? tpl.name_zh || tpl.name_en : tpl.name_en} (${tpl.code})`}
                       />
                     ))}
                   </Select>
@@ -1468,33 +1607,35 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
         </section>
       )}
 
-      {/* Floating Launcher FAB (FR-001.1 & FR-001.5) */}
-      <button
-        type="button"
-        className={`de-launcher-fab ${isOpen ? "de-launcher-fab--open" : ""} ${launcherAlertClass}`}
-        onClick={toggleOpen}
-        aria-label={
-          isOpen
-            ? t("digitalEmployee.launcher.closeAriaLabel")
-            : t("digitalEmployee.launcher.ariaLabel")
-        }
-        aria-expanded={isOpen}
-        data-testid="de-launcher-btn"
-      >
-        {isOpen ? (
-          <Close size={22} />
-        ) : (
+      {/* Launcher (FR-001.1 & FR-001.5): avatar thumbnail, only while the panel is closed.
+          The panel is closed with the header X (or Esc); there is no floating close button.
+          Ring = connection to the Digital MT backend (same state as the header dot),
+          badge = unread notifications, outer outline = highest unread severity. */}
+      {!isOpen && (
+        <button
+          type="button"
+          ref={launcherRef}
+          className={`de-launcher-fab de-launcher-fab--${connectionState} ${launcherAlertClass}`}
+          onClick={() => setIsOpen(true)}
+          aria-label={launcherLabel}
+          title={launcherLabel}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          data-connection={connectionState}
+          data-testid="de-launcher-btn"
+        >
           <DigitalEmployeeAvatar testId="de-launcher-avatar" />
-        )}
-        {unreadCount > 0 && (
-          <span className="de-unread-badge" data-testid="de-unread-badge">
-            {unreadCount > 99 ? "99+" : unreadCount}
-          </span>
-        )}
-        {isOffline && (
-          <span className="de-fab-offline-dot" aria-hidden="true" />
-        )}
-      </button>
+          {unreadCount > 0 && (
+            <span
+              className="de-unread-badge"
+              data-testid="de-unread-badge"
+              aria-hidden="true"
+            >
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </button>
+      )}
     </div>
   );
 }

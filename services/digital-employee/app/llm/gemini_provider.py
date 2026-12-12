@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.llm.lang import language_name
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import PHIRedactor
@@ -46,7 +47,7 @@ class GeminiProvider(LLMProvider):
             role = "model" if m.get("role") == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": str(m.get("content") or "")}]})
 
-        lang = "Traditional Chinese (zh-TW)" if (locale or "en").lower().startswith("zh") else "English"
+        lang = language_name(locale)
         payload = {
             "system_instruction": {
                 "parts": [

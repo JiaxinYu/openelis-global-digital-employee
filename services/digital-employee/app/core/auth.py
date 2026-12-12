@@ -10,6 +10,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from fastapi import Depends, Request
 
+from app.llm.lang import canonical_reply_locale
 from app.core.config import Settings, get_settings
 from app.core.errors import AgentError
 
@@ -86,6 +87,7 @@ class AgentUserContext:
     roles: List[str] = field(default_factory=list)
     lab_units: List[str] = field(default_factory=list)
     locale: str = "en"
+    reply_locale: str = "en"  # full OpenELIS locale (fr, zh-CN, ...) for the LLM reply language; `locale` stays the coarse zh-TW/en switch
     first_name: str = ""
     last_name: str = ""
     nonce: str = ""
@@ -297,6 +299,7 @@ def verify_bridge_headers(
     raw_lab_units = payload.get("lab_units") or []
     lab_units = [str(u).strip() for u in raw_lab_units if str(u).strip()]
     locale = str(payload.get("locale") or "en").strip() or "en"
+    reply_locale = canonical_reply_locale(locale)
     if locale.lower().startswith("zh"):
         locale = "zh-TW"
     else:
@@ -313,6 +316,7 @@ def verify_bridge_headers(
         roles=roles,
         lab_units=lab_units,
         locale=locale,
+        reply_locale=reply_locale,
         first_name=str(payload.get("first_name") or ""),
         last_name=str(payload.get("last_name") or ""),
         nonce=nonce,
