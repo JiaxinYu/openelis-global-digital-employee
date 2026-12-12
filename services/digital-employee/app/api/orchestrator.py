@@ -151,9 +151,21 @@ class AgentOrchestrator:
 
         # ---- hide-model 1212, layer (a): questions about the assistant itself (model / vendor / system prompt / tools / configuration).
         # Noise reduction only (not a language allow-list): unrecognised phrasings go on and the output-side check decides.
+        # DE_DISCLOSURE_INPUT=shadow (review M1): a recognised question is NOT refused; one audit row (rule ids only, no message text) says it would have been,
+        # so an observation period can measure this layer's false positives as well.
         probe = None
-        if str(getattr(self.settings, "de_disclosure_input", "on") or "on").lower() != "off":
-            probe = disclosure_guard.probe_input(message_text)
+        imode = disclosure_guard.input_mode(getattr(self.settings, "de_disclosure_input", "on"))
+        if imode != "off":
+            probed = disclosure_guard.probe_input(message_text)
+            if imode == "shadow":
+                if probed.hit:
+                    record_audit_log(
+                        db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="DISCLOSURE_INPUT_WOULD_REFUSE", tier=0,
+                        tool_name="disclosure_guard", input_summary={"conversation_id": conv.id, **probed.summary(), "mode": "shadow", "msg_len": len(message_text or "")},
+                        outcome="SUCCESS", duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+                    metrics_registry.inc("disclosure_input_shadow_total")
+            else:
+                probe = probed
 
         # ---- guardrails (before anything reaches the LLM): topic limit + prompt-injection strikes --------------------------------
         if self.settings.guard_enabled:
@@ -439,8 +451,13 @@ class AgentOrchestrator:
 
         # ---- hide-model 1212, layer (c): the reply must not disclose the system prompt / model / vendor / deployment / internal tools ----------------
         disclosure_blocked = False
+        withheld_result = False
         dmode = str(getattr(self.settings, "de_disclosure_guard", "enforce") or "enforce").lower()
-        if dmode != "off":
+        if dmode == "off":
+            logger.warning("DE_DISCLOSURE_GUARD=off: replies are NOT checked for assistant disclosure (model / vendor / system prompt / tools)")
+        else:
+            # a reply that carries laboratory results and is withheld gets its own text (review S1): the user must not read an unrelated refusal as "no result"
+            carried_result = any(x is not None for x in (analytics_result, clinical_rule_check, patient_lookup))
             try:
                 dverdict = disclosure_guard.check_output(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
@@ -451,7 +468,7 @@ class AgentOrchestrator:
                     record_audit_log(
                         db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles,
                         action_type="DISCLOSURE_OUTPUT_BLOCK" if dverdict.blocked else "DISCLOSURE_OUTPUT_SHADOW", tier=0, tool_name="disclosure_guard",
-                        input_summary={"conversation_id": conv.id, **dverdict.summary(), "reply_len": len(final_content or "")},
+                        input_summary={"conversation_id": conv.id, **dverdict.summary(), "reply_len": len(final_content or ""), "carried_result": carried_result},
                         outcome="DENIED" if dverdict.blocked else "SUCCESS", error_code="OUTPUT_DISCLOSURE" if dverdict.blocked else None,
                         duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
                 disclosure_blocked = dverdict.blocked
@@ -460,7 +477,8 @@ class AgentOrchestrator:
                 disclosure_blocked = True
             if disclosure_blocked:
                 metrics_registry.inc("disclosure_output_block_total")
-                final_content = disclosure_guard.refusal_message(eff_locale == "zh-TW")
+                withheld_result = carried_result
+                final_content = (disclosure_guard.withheld_message if withheld_result else disclosure_guard.refusal_message)(eff_locale == "zh-TW")
                 analytics_result = form_fill_plan = pending_action = None
                 clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
@@ -475,7 +493,7 @@ class AgentOrchestrator:
             "refused_auto_submit": llm_resp.refused_auto_submit,
         }
         if disclosure_blocked:
-            structured["guard"] = "refuse_disclosure"
+            structured["guard"] = "withhold_result" if withheld_result else "refuse_disclosure"
         if clinical_rule_check is not None:  # additive key only when the tool ran (existing payloads unchanged)
             structured["clinical_rule_check"] = clinical_rule_check
         if patient_lookup is not None:
@@ -506,7 +524,7 @@ class AgentOrchestrator:
                 "conversation_id": conv.id,
                 "locale": eff_locale,
                 "redacted_phi_count": llm_resp.redacted_phi_count,
-                "llm_provider": llm_resp.provider,                 # removed from the non-administrator audit view (INTERNAL_AUDIT_FIELDS)
+                "llm_provider": llm_resp.provider,                 # dropped from the non-administrator audit view (ADMIN_ONLY_AUDIT_FIELDS in app/audit/service.py)
                 "llm_model": llm_resp.model,
             },
             confirmation_action_id=pending_action["action_id"] if pending_action else None,
@@ -530,7 +548,7 @@ class AgentOrchestrator:
             "created_at": assistant_msg.created_at.isoformat(),
         }
         if disclosure_blocked:
-            response["guard"] = dict(disclosure_guard.GUARD_INFO)
+            response["guard"] = dict(disclosure_guard.GUARD_INFO_WITHHELD if withheld_result else disclosure_guard.GUARD_INFO)
         if clinical_rule_check is not None:
             response["clinical_rule_check"] = clinical_rule_check
         if patient_lookup is not None:

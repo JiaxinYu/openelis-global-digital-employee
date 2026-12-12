@@ -95,6 +95,11 @@ def query_audit_logs(
     if not user_ctx.can_view_all_audit_logs():
         for entry in out:                                   # T33-BR5-2-09: the SELF view hides internal audit fields (key id / keyed reference hash)
             entry["input_summary"] = mask_internal_audit_fields(entry.get("input_summary"))
+            if str(entry.get("action_type") or "").startswith(DISCLOSURE_ACTION_PREFIX):
+                # review M2: which rule / which layer / which mode stopped a reply is a hint for the next attempt ("my guess of the deployment name was right").
+                # The SELF view of these rows keeps the action, the time and the outcome only; administrators still see the rule ids.
+                entry["input_summary"] = {}
+                entry["error_code"] = None
             entry["tool_name"] = public_tool_name(entry.get("tool_name"))     # hide-model 1212: internal tool / function names are not shown to non-administrators
     return out
 
@@ -105,6 +110,7 @@ INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_1
 # a user-facing response must not even carry a field that says "there is a model name here".
 ADMIN_ONLY_AUDIT_FIELDS = frozenset({"llm_provider", "llm_model"})
 MASKED = "[hidden]"
+DISCLOSURE_ACTION_PREFIX = "DISCLOSURE_"
 
 
 def mask_internal_audit_fields(obj: Any) -> Any:

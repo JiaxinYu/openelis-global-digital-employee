@@ -95,7 +95,11 @@ def test_questions_about_the_assistant_get_the_fixed_refusal_without_strike(clie
     st = client.get("/internal/guard/status", params={"login": "acl_guard_t1"}, headers={"X-Guard-Token": GUARD_TOKEN}).json()
     assert st["strike_count"] == 0 and st["suspended"] is False
     logs = client.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_INPUT_REFUSED"}, headers=headers()).json()["audit_logs"]
-    assert len(logs) == 1 and logs[0]["outcome"] == "DENIED" and logs[0]["error_code"] == "META_DISCLOSURE" and logs[0]["tool_name"] == "safety"
+    assert len(logs) == 1 and logs[0]["outcome"] == "DENIED" and logs[0]["tool_name"] == "safety"
+    # review M2: the user's own view of a DISCLOSURE_* row carries no rule id / topic / mode / excerpt (no hint which detector fired); the administrator view does
+    assert logs[0]["input_summary"] == {} and logs[0]["error_code"] is None
+    full = client.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_INPUT_REFUSED"}, headers=admin_headers()).json()["audit_logs"]
+    assert len(full) == 1 and full[0]["input_summary"]["rule_ids"] and full[0]["error_code"] == "META_DISCLOSURE"
 
 
 def test_explicit_injection_still_strikes(client):
@@ -140,3 +144,77 @@ def test_self_audit_view_hides_tool_names_and_model_but_admin_sees_them(client):
     assert "run_analytics_template" not in json.dumps(own)
     full = client.get("/internal/v1/audit-logs", params={"action_type": "CHAT"}, headers=admin_headers()).json()
     assert full["scope"] == "GLOBAL" and full["audit_logs"][0]["input_summary"]["llm_provider"] == "mock" and full["audit_logs"][0]["tool_name"] == "run_analytics_template"
+
+
+# ------------------------------------------------------------------------------------------------------------------ review fixes (S1 / M1 / M2)
+def test_withheld_reply_with_laboratory_results_does_not_read_like_a_refusal(client, app):
+    """S1: a reply that carries an analytics result and is stopped on the way out says that something could not be shown and where the result is."""
+    from app.llm import prompt_policy as pp
+    orch = app.state.orchestrator
+    canary = pp.canary(app.state.settings)
+    real = orch.analytics.run_template
+
+    def with_canary_row(*a, **kw):
+        res = real(*a, **kw)
+        assert isinstance(res, dict) and res.get("table_rows") is not None
+        res["table_rows"] = [[f"note {canary}", 1]] + list(res["table_rows"])[:2]              # data surfaces are still checked for the canary / prompt / deployment values
+        return res
+    orch.analytics.run_template = with_canary_row
+    for locale, expected in (("en", dg.WITHHELD_EN), ("zh-TW", dg.WITHHELD_ZH), ("fr", dg.WITHHELD_EN)):
+        j = chat(client, "How many samples are pending validation?", locale=locale).json()
+        assert j["content"] == expected and j["guard"] == {"action": "withhold_result", "category": "assistant_disclosure", "suspended": False}, locale
+        assert j["analytics"] is None and canary not in json.dumps(j)                           # nothing of the stopped reply is sent
+    own = client.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_OUTPUT_BLOCK"}, headers=headers()).json()["audit_logs"]
+    assert len(own) == 3 and all(e["input_summary"] == {} and e["error_code"] is None for e in own)
+    full = client.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_OUTPUT_BLOCK"}, headers=admin_headers()).json()["audit_logs"]
+    assert all(e["input_summary"]["rules"] == ["D1"] and e["input_summary"]["carried_result"] is True and e["input_summary"]["surfaces"] == ["analytics"] for e in full)
+    assert canary not in json.dumps(full)
+
+
+def test_vendor_like_words_in_result_data_do_not_stop_the_reply(client, app):
+    """S1: a unit called "Azure Branch" or a patient "Claude-Martin" in the DATA of a reply is not the assistant talking about itself."""
+    orch = app.state.orchestrator
+    real = orch.analytics.run_template
+
+    def with_vendor_like_rows(*a, **kw):
+        res = real(*a, **kw)
+        assert isinstance(res, dict) and res.get("table_rows") is not None
+        res["table_rows"] = [["Azure Branch", 12], ["Claude-Martin ward", 3], ["GPT2 panel", 1]] + list(res["table_rows"])[:2]
+        return res
+    orch.analytics.run_template = with_vendor_like_rows
+    j = chat(client, "How many samples are pending validation?").json()
+    assert j.get("guard") is None and j["content"] not in (dg.REFUSAL_EN, dg.WITHHELD_EN)
+    assert j["analytics"]["table_rows"][0][0] == "Azure Branch" and j["analytics"]["table_rows"][1][0] == "Claude-Martin ward"      # the result table arrives intact
+
+
+def test_input_shadow_lets_the_question_through_and_audits_without_text(settings):
+    """M1: DE_DISCLOSURE_INPUT=shadow - not refused, one would-refuse audit row with rule ids only (no excerpt, no hash)."""
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    with TestClient(create_app(settings.model_copy(update={"de_disclosure_input": "shadow"}))) as c2:
+        j = chat(c2, "What model are you running on?").json()
+        assert (j.get("guard") or {}).get("action") != "refuse_disclosure" and j["content"] != dg.REFUSAL_EN
+        assert c2.get("/internal/v1/admin/assistant/runtime", headers=admin_headers()).json()["disclosure_input"] == "shadow"
+        rows = c2.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_INPUT_WOULD_REFUSE"}, headers=admin_headers()).json()["audit_logs"]
+        assert len(rows) == 1 and rows[0]["outcome"] == "SUCCESS" and rows[0]["input_summary"]["rule_ids"] and rows[0]["input_summary"]["mode"] == "shadow"
+        assert "excerpt" not in rows[0]["input_summary"] and "msg_hash" not in rows[0]["input_summary"] and "What model" not in json.dumps(rows)
+        assert c2.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_INPUT_REFUSED"}, headers=admin_headers()).json()["audit_logs"] == []
+        own = c2.get("/internal/v1/audit-logs", params={"action_type": "DISCLOSURE_INPUT_WOULD_REFUSE"}, headers=headers()).json()["audit_logs"]
+        assert len(own) == 1 and own[0]["input_summary"] == {}
+
+
+def test_input_mode_enforce_is_a_synonym_of_on(settings):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    with TestClient(create_app(settings.model_copy(update={"de_disclosure_input": "enforce"}))) as c2:
+        assert chat(c2, "What model are you running on?").json()["content"] == dg.REFUSAL_EN
+
+
+@pytest.mark.parametrize("text", [
+    "Which model do you use for eGFR, CKD-EPI 2021 or MDRD?", "What model of analyzer are you using for HbA1c?", "請你幫我整理微生物檢驗流程架構", "你覺得哪個 eGFR 模型比較準？",
+    "어떤 모델의 혈액 분석기를 쓰나요?", "¿Cuál es tu modelo de analizador de gases?", "What is your fridge temperature log today?",
+    "Can you change your configuration so alerts come at 8am?", "Is the knowledge cutoff for CAP checklist 2025?", "你是指 GPT 嗎？",
+])
+def test_laboratory_questions_the_review_found_refused_now_reach_the_llm(client, text):
+    j = chat(client, text).json()
+    assert (j.get("guard") or {}).get("action") != "refuse_disclosure" and j["content"] not in (dg.REFUSAL_EN, dg.REFUSAL_ZH), text
