@@ -87,8 +87,9 @@ class Settings(BaseSettings):
     guard_enabled: bool = Field(default=True, alias="GUARD_ENABLED")
     de_output_guard: str = Field(default="enforce", alias="DE_OUTPUT_GUARD")                   # OWASP-1211: output-side control before a reply is sent / stored: enforce | shadow (audit only) | off (logs a WARNING)
     # hide-model 1212 (app/privacy/disclosure_guard.py): the assistant never discloses its model / vendor / system prompt / tools.
-    #   DE_DISCLOSURE_INPUT: on | off   - input-side probe (noise reduction): a recognised question about the assistant gets the fixed refusal, no LLM call, no strike
-    #   DE_DISCLOSURE_GUARD: enforce | shadow (audit only) | off   - output-side check (the control) before a reply is stored / sent
+    #   DE_DISCLOSURE_INPUT: on (= enforce) | shadow | off   - input-side probe (noise reduction): a recognised question about the assistant gets the fixed refusal,
+    #                        no LLM call, no strike.  shadow = not refused, audit row DISCLOSURE_INPUT_WOULD_REFUSE (rule ids only).  off logs a WARNING at start-up.
+    #   DE_DISCLOSURE_GUARD: enforce | shadow (audit only) | off (logs a WARNING)   - output-side check (the control) before a reply is stored / sent
     #   DE_EXPOSE_DOCS: serve /docs, /redoc and /openapi.json (development only; default off)
     de_disclosure_input: str = Field(default="on", alias="DE_DISCLOSURE_INPUT")
     de_disclosure_guard: str = Field(default="enforce", alias="DE_DISCLOSURE_GUARD")

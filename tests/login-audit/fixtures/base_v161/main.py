@@ -57,6 +57,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 }
             },
         )
+        # hide-model 1212 (review M5): a switched-off disclosure layer must be visible to the operator, like DE_OUTPUT_GUARD=off
+        from app.privacy.disclosure_guard import input_mode as _disclosure_input_mode
+        _dg = str(getattr(cfg, "de_disclosure_guard", "enforce") or "enforce").strip().lower()
+        _di = _disclosure_input_mode(getattr(cfg, "de_disclosure_input", "on"))
+        if _dg == "off":
+            logger.warning("DE_DISCLOSURE_GUARD=off: replies are NOT checked for assistant disclosure (model / vendor / system prompt / tools)")
+        elif _dg == "shadow":
+            logger.warning("DE_DISCLOSURE_GUARD=shadow: a reply that discloses the assistant is audited but still SENT to the user")
+        if _di == "off":
+            logger.warning("DE_DISCLOSURE_INPUT=off: questions about the assistant itself are NOT refused on the input side")
+        elif _di == "shadow":
+            logger.warning("DE_DISCLOSURE_INPUT=shadow: questions about the assistant itself are audited (would-refuse) but still go to the model")
         try:
             yield
         finally:

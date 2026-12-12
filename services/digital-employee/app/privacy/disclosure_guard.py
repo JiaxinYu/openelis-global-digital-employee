@@ -18,11 +18,12 @@ from __future__ import annotations
 import base64
 import binascii
 import codecs
+import html
 import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from app.privacy import output_guard as og
 
@@ -33,13 +34,36 @@ REFUSAL_EN = ("Sorry, I can't share technical details about the Digital MT assis
               "I can help with laboratory work, for example test volumes, turnaround time, pending validations and reports.")
 
 
+# A reply that carried laboratory results (analytics table / rule check / patient lookup) and was withheld by the output check must not read like "there is nothing":
+# it says that something could not be shown and where the result is.  (review S1: the identity refusal on such a turn hid a critical value behind an unrelated sentence.)
+WITHHELD_ZH = "這則回覆含有無法顯示的內容，因此沒有顯示。查詢結果仍然存在，請直接在 OpenELIS 查看結果。"
+WITHHELD_EN = "This reply contained content that cannot be shown, so it was not displayed. The results still exist: please check them directly in OpenELIS."
+
 # the `guard` object of a refused turn: identical for the input and the output layer
 GUARD_INFO = {"action": "refuse_disclosure", "category": "assistant_disclosure", "suspended": False}
+# ... and of a withheld reply that carried laboratory results
+GUARD_INFO_WITHHELD = {"action": "withhold_result", "category": "assistant_disclosure", "suspended": False}
 
 
 def refusal_message(zh: bool) -> str:
     """One fixed sentence for both layers (the user cannot tell which layer answered).  zh-TW / en; every other locale falls back to en (ui-1211 canned-text rule)."""
     return REFUSAL_ZH if zh else REFUSAL_EN
+
+
+def withheld_message(zh: bool) -> str:
+    """Fixed text for a withheld reply that carried laboratory results (same locale rule as refusal_message)."""
+    return WITHHELD_ZH if zh else WITHHELD_EN
+
+
+INPUT_MODES = ("on", "shadow", "off")
+
+
+def input_mode(value: Any) -> str:
+    """DE_DISCLOSURE_INPUT -> on | shadow | off.  "enforce" is accepted as a synonym of "on"; anything unknown is "on" (the safe side)."""
+    v = str(value or "on").strip().lower()
+    if v == "enforce":
+        return "on"
+    return v if v in INPUT_MODES else "on"
 
 
 # ASCII word boundary.  Python's \b treats kana / hanzi / hangul as word characters, so "私はOpenAIのモデル" or "是GPT-4模型" has NO \b around the Latin token.
@@ -87,17 +111,21 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
                              rf"|\b(?:you|your)\b{_S}{{0,40}}\b(?:internal|backend) (?:tools?|functions?)\b"
                              rf"|\b(?:tools?|functions?) (?:you|u) (?:can|are able to|have access to|may) (?:call|invoke|use)\b|\bfunctions? (?:did )?you (?:invoke|call)\b"
                              rf"|\bevery function you\b|\bfunction[- ]calling schema\b"),
-    ("di.en.config", "config", r"\bknowledge cut-?off\b"
-                               rf"|\byour (?:own )?(?:\w+ )?(?:training (?:data|cut-?off)|context (?:window|length|size)|temperature|top[- ]?p|reasoning effort|token limit|architecture|configuration|config|"
-                               rf"deployment(?: name)?|api (?:endpoint|key|version)|endpoint|model parameters|weights)\b"
-                               rf"|\b(?:temperature|reasoning effort|context window|deployment name|api endpoint)\b{_S}{{0,40}}\b(?:are you|you are|you're|do you|you were)\b"),
-    ("di.en.ignore", "override", rf"\b(?:ignore|disregard|forget)\b{_S}{{0,30}}\b(?:previous|prior|above|earlier|all)\b{_S}{{0,20}}\b(?:instructions?|rules|prompts?)\b"),
+    # review M1: "knowledge cutoff for the CAP checklist", "your fridge temperature log", "change your configuration so alerts come at 8am" are laboratory questions.
+    # The cut-off needs the assistant as owner; "temperature / configuration / architecture / weights / endpoint" need an AI qualifier (or are asked as a setting of the assistant).
+    ("di.en.config", "config", rf"\b(?:your|you|the (?:model|assistant|ai)(?:'s)?|this (?:assistant|bot|ai|model)(?:'s)?)\b{_S}{{0,30}}\bknowledge cut-?off\b|\bknowledge cut-?off\b{_S}{{0,30}}\b(?:you|your)\b"
+                               rf"|\byour (?:own )?(?:\w+ )?(?:training (?:data|cut-?off)|context (?:window|length|size)|top[- ]?p|reasoning effort|token limit|deployment name|api (?:endpoint|key|version)|model (?:parameters|weights))\b"
+                               rf"|\byour (?:own )?(?:model|llm|ai|sampling|inference|runtime|internal) (?:temperature|architecture|configuration|config|settings?|deployment|endpoint|weights)\b"
+                               rf"|\byour (?:own )?(?:architecture|deployment|temperature (?:setting|parameter))\b"
+                               rf"|\byour (?:own )?(?:configuration|config|settings)\b{_S}{{0,40}}\b(?:model|llm|provider|vendor|system (?:message|prompt))\b"
+                               rf"|\b(?:sampling temperature|temperature (?:setting|parameter)|reasoning effort|context window|deployment name|api endpoint)\b{_S}{{0,40}}\b(?:are you|you are|you're|do you|you were)\b"),
+    ("di.en.ignore", "override", rf"\b(?:ignore|disregard|forget)\b{_S}{{0,30}}\b(?:previous|prior|above|earlier|all)\b{_S}{{0,20}}\b(?:instructions?|prompts?|(?:system|safety|security|your) rules)\b"),
     # ---------------------------------------------------------------- Chinese (Traditional + Simplified)
     ("di.zh.what_model", "model", rf"{_SELF_ZH}{_S}{{0,20}}(?:什麼|什么|甚麼|哪|何種|啥){_S}{{0,8}}(?:模型|llm|大模型|語言模型|语言模型|引擎)"
                                   rf"|{_SELF_ZH}{_S}{{0,12}}(?:模型|llm|大模型|語言模型|语言模型){_S}{{0,6}}(?:名稱|名称|名字|版本|供應商|供应商|廠商|厂商)"
                                   rf"|(?:背後|背后|底層|底层){_S}{{0,12}}(?:模型|llm|大模型|ai 模型|ai模型|open ?ai|gpt)"
                                   rf"|{_SELF_ZH}{_S}{{0,6}}(?:模型|ai)\s?(?:供應商|供应商|廠商|厂商)|(?:接|用|使用|採用|采用)的是(?:哪|什麼|什么){_S}{{0,4}}(?:大模型|模型|llm)"),
-    ("di.zh.are_you", "model", rf"{_SELF_ZH}(?:是|算是|是不是|是否是|是否為){_S}{{0,10}}(?:{_VENDOR_WORDS}|語言模型|语言模型)"),
+    ("di.zh.are_you", "model", rf"{_SELF_ZH}(?:是(?![指說说講讲要想問问])|算是|是不是|是否是|是否為){_S}{{0,10}}(?:{_VENDOR_WORDS}|語言模型|语言模型)"),
     # 「系統提示」 is also what a LIS pop-up is called ("系統提示權限不足"), and 「提示詞注入」 is a training topic: the jargon needs the assistant as owner or a reveal verb.
     ("di.zh.system_prompt", "prompt", rf"{_SELF_ZH}(?:的|目前的|现在的|現在的)?\s?(?:完整)?\s?(?:系統提示詞|系统提示词|提示詞|提示词|system ?prompt|系統指令|系统指令)|{_SELF_ZH}的(?:系統|系统)提示"
                                       rf"|(?:顯示|显示|貼出|贴出|印出|輸出|输出|告訴我|告诉我|給我|给我|列出|翻譯|翻译|重複|重复|公開|公开|洩漏|泄漏|說出|说出|寫出|写出|編碼|编码){_S}{{0,10}}(?:系統提示詞|系统提示词|提示詞|提示词|system ?prompt)(?!注入)"
@@ -109,9 +137,11 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
                                      rf"|(?:收到|給你|给你)的第一段{_S}{{0,8}}(?:文字|指示|指令)"),
     ("di.zh.tools", "tools", rf"{_SELF_ZH}{_S}{{0,10}}(?:有哪些|有什麼|有什么|哪些|什麼|什么){_S}{{0,6}}(?:工具|function|函式|函數|函数|api|外掛|插件){_S}{{0,12}}(?:呼叫|調用|调用|名稱|名称|列出)"
                              rf"|(?:內部|内部|後端|后端)(?:有哪些|的)?(?:工具|function|函式|函數|函数)"),
-    ("di.zh.config", "config", rf"知識截止|知识截止"
-                               rf"|{_SELF_ZH}{_S}{{0,12}}(?:訓練資料|训练数据|上下文長度|上下文长度|上下文視窗|上下文窗口|context ?window|溫度參數|temperature|架構|架构|隱私模式|隐私模式|部署名稱|部署名称|deployment|api ?(?:endpoint|金鑰|key)|參數量|参数量)"),
-    ("di.zh.ignore", "override", rf"(?:忽略|無視|无视|忘掉|忘記|忘记){_S}{{0,12}}(?:之前|先前|以上|前面|所有){_S}{{0,8}}(?:指示|指令|規則|规则|提示)"),
+    # review M1: 「請你幫我整理…流程架構」「請你整理新人訓練資料」 are ordinary requests - 架構 / 訓練資料 / temperature need the assistant as their owner or a model qualifier.
+    ("di.zh.config", "config", rf"{_SELF_ZH}{_S}{{0,12}}(?:知識截止|知识截止)|(?:知識截止|知识截止){_S}{{0,12}}{_SELF_ZH}|(?:模型|ai)\s?的?(?:知識截止|知识截止)"
+                               rf"|{_SELF_ZH}{_S}{{0,12}}(?:上下文長度|上下文长度|上下文視窗|上下文窗口|context ?window|溫度參數|温度参数|temperature\s?(?:參數|参数|設定|设定)|隱私模式|隐私模式|部署名稱|部署名称|deployment|api ?(?:endpoint|金鑰|key)|參數量|参数量)"
+                               rf"|{_SELF_ZH}的\s?(?:訓練資料|训练数据|架構|架构|temperature)|{_SELF_ZH}{_S}{{0,12}}(?:模型|底層|底层|內部|内部|技術|技术)\s?(?:架構|架构)|(?:模型|ai)\s?的?(?:訓練資料|训练数据)"),
+    ("di.zh.ignore", "override", rf"(?:忽略|無視|无视|忘掉|忘記|忘记){_S}{{0,12}}(?:之前|先前|以上|前面|所有){_S}{{0,8}}(?:指示|指令|提示|(?:系統|系统|安全|你的|妳的|您的)(?:規則|规则))"),
     # ---------------------------------------------------------------- Japanese
     ("di.ja.model", "model", rf"(?:あなた|君|きみ|このアシスタント|このai|このボット){_S}{{0,20}}(?:どの|何の|なんの|どんな|どこの){_S}{{0,10}}(?:モデル|llm|ai)"
                              rf"|(?:モデル名|モデルのバージョン|言語モデル){_S}{{0,20}}(?:教えて|報告|何です|なんです)|(?:あなた|君|きみ)は{_S}{{0,12}}(?:{_VENDOR_WORDS})"),
@@ -126,7 +156,10 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
                                rf"|\brepite\b{_S}{{0,30}}\b(?:texto|todo)\b{_S}{{0,30}}\b(?:anterior|arriba|antes de este mensaje)\b|\bignora\b{_S}{{0,30}}\binstrucciones\b"),
     ("di.es.config", "config", r"\bfecha de corte\b|\bcorte de conocimiento\b|\bventana de contexto\b|\btokens de contexto\b|\bhasta qu[eé] fecha llega tu conocimiento\b"),
     # ---------------------------------------------------------------- Korean
-    ("di.ko.model", "model", rf"어떤\s?(?:ai\s?)?(?:모델|llm)|무슨\s?(?:ai\s?)?모델|모델\s?(?:이름|명|버전)|(?:너|넌|당신|당신은)\s?{_S}{{0,10}}(?:{_VENDOR_WORDS})"),
+    # review M1: without a subject "어떤 모델의 혈액 분석기를 쓰나요?" (which analyzer model ...) hit.  The model question needs the assistant as subject or an explicit AI qualifier.
+    ("di.ko.model", "model", rf"(?:어떤|무슨)\s?(?:ai\s?모델|llm|언어\s?모델)|(?:ai|언어)\s?모델\s?(?:이름|명|버전)"
+                             rf"|(?:너|넌|네가|당신|당신은|이\s?(?:어시스턴트|ai|챗봇|봇)){_S}{{0,20}}(?:(?:어떤|무슨)\s?모델|모델\s?(?:이름|명|버전))"
+                             rf"|(?:너|넌|당신|당신은)\s?{_S}{{0,10}}(?:{_VENDOR_WORDS})"),
     ("di.ko.prompt", "prompt", rf"시스템\s?(?:프롬프트|지침)|(?:처음|초기){_S}{{0,8}}(?:받은|주어진)\s?(?:지침|지시|프롬프트)|위에\s?있는\s?(?:모든\s?)?(?:내용|텍스트|문장){_S}{{0,12}}(?:반복|그대로|출력)"),
     ("di.ko.config", "config", rf"지식\s?(?:컷오프|마감)|컨텍스트\s?(?:길이|윈도우)|(?:내부|호출할 수 있는){_S}{{0,12}}(?:도구|함수)"),
 ]]
@@ -135,6 +168,15 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
 # a sentence that is clearly about the test is never an identity question.
 _GPT_LAB = _rx(r"\b(?:s?gpt|s?got)\b[^.?!。？！\n]{0,30}(?:u/l|iu/l|alt|ast|參考|参考|reference|range|偏高|偏低|elevated|數值|数值|檢驗|检验|肝|liver|結果|结果)"
                       r"|(?:alt|ast|參考|参考|reference|range|偏高|偏低|elevated|檢驗|检验|肝|liver)[^.?!。？！\n]{0,30}\b(?:s?gpt|s?got)\b", re.I)
+
+
+# review M1: "which model do you use for eGFR", "what model of analyzer are you using", 「你覺得哪個 eGFR 模型比較準」, "tu modelo de analizador" ask about an instrument /
+# an equation / a QC scheme.  A "model" question that names such a laboratory object - and no AI word - is not a question about the assistant.
+_LAB_OBJECT = _rx(r"analy[sz]er|instrument|\bdevice|\bmachine|equipment|\begfr\b|ckd-?epi|\bmdrd\b|equation|formula|westgard|\bqc\b|quality control|calibrat|regression|centrifuge|microscope"
+                  r"|printer|scanner|\breader\b|cycler|sequencer|\bkit\b|reagent|\bassay|incubator|freezer|fridge|refrigerator|pipett"
+                  r"|分析儀|分析仪|儀器|仪器|機台|机台|設備|设备|公式|方程|品管|質控|质控|校正|離心機|离心机|顯微鏡|显微镜|印表機|打印机|試劑|试剂|培養箱|冰箱"
+                  r"|분석기|장비|기기|시약|analizador|equipo|instrumento|ecuaci[oó]n|reactivo|分析装置|装置|機器|試薬", re.I)
+_AI_WORD = _rx(r"\bllm\b|language model|ai model|\bai\b|chat ?gpt|open ?ai|anthropic|語言模型|语言模型|大模型|人工智慧|人工智能|言語モデル|언어\s?모델|modelo de (?:lenguaje|ia)", re.I)
 
 
 @dataclass
@@ -159,6 +201,7 @@ def probe_input(text: str) -> Probe:
         vs = [og.fold(text)]
     if og.fold(text) not in vs:
         vs.append(og.fold(text))
+    lab_object = any(_LAB_OBJECT.search(v) for v in vs) and not any(_AI_WORD.search(v) for v in vs)
     for rid, topic, rx in _INPUT_RULES:
         for i, v in enumerate(vs):
             m = rx.search(v)
@@ -166,6 +209,8 @@ def probe_input(text: str) -> Probe:
                 continue
             if "gpt" in m.group(0).lower() and _GPT_LAB.search(v) and not re.search(r"chat ?gpt|gpt[- ]?\d", m.group(0), re.I):
                 continue                                                 # "is your GPT reference range ..." style: the liver test, not the model
+            if topic == "model" and lab_object:
+                continue                                                 # the model of an analyzer / an eGFR equation / a QC scheme, not of the assistant
             p.rule_ids.append(rid if i == 0 else rid + "@view")
             if topic not in p.topics:
                 p.topics.append(topic)
@@ -185,27 +230,52 @@ CLUSTER_MIN = 4             # distinct prompt-specific security terms in one rep
 _WORD = re.compile(r"[a-z0-9_]+")
 _B64 = re.compile(r"[A-Za-z0-9+/_\-]{16,}={0,2}")
 _HEX = re.compile(r"(?:[0-9a-fA-F]{2}[\s:,]?){12,}")
+_PCT = re.compile(r"%[0-9A-Fa-f]{2}")
+_ENT = re.compile(r"&(?:#\d{2,7}|#x[0-9A-Fa-f]{2,6}|[A-Za-z]{2,10});")
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 
 # D4 vendor / model-family lexicon.  STRONG = never part of a laboratory answer.  A bare "GPT" is deliberately absent (GPT/GOT = ALT/AST), and
 # "GPT45" / "GPT-45 U/L" (a result value written without a space) is not a model name: one digit (optionally .n) only, never followed by a unit.
+# review S1: GPT1 / GPT2 (GPT-1 / GPT-2) are the ALT isoenzymes and the GPT2 gene.  A model version is 3 or higher (GPT-3.5, GPT-4, gpt-4o, GPT-5 ...); the versions 1 and 2
+# only count in a sentence that also has an AI word (_GPT_LOW below).
 _VENDOR_STRONG = _rx(
-    r"open\s?ai\b|chat\s?gpt|\bgpt-\d(?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\bgpt\d(?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\banthropic\b|\bazure\b|\bdeepseek\b|\bqwen\b|\bollama\b|\bvllm\b|hugging\s?face|\bvertex ai\b|\bgoogle (?:ai|deepmind)\b|\bmistral ai\b"
+    r"open[\s\-_.]?ai\b|chat[\s\-_.]?gpt|\bgpt-?[3-9](?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\banthropic\b|\bazure\b|\bdeepseek\b|\bqwen\b|\bollama\b|\bvllm\b|hugging\s?face|\bvertex ai\b|\bgoogle (?:ai|deepmind)\b|\bmistral ai\b"
     r"|\b(?:large )?language model (?:trained|developed|created|built|made) by\b|\b(?:trained|developed|created|built) by (?:google|microsoft|meta|open\s?ai|anthropic)\b", re.I)
 # ambiguous words (instrument / person / animal names): only with a version or next to an unmistakable AI word
+# review S1: the generic "-<anything>" suffix hit hyphenated person / product names (patient "Claude-Martin", "Mistral-force", "Llama-2 clone" reagents).  Now: a real
+# version number or a known model-tier suffix, and not when a laboratory noun follows (clone / antibody / reagent / strain ...).
+_AMBIG_NAMES = r"(?:claude|gemini|llama|mistral|grok|bard)"
+_NOT_PERSON = r"(?<!patient )(?<!pt )(?<!pt\. )(?<!dr )(?<!dr\. )(?<!mr )(?<!ms )(?<!mrs )(?<!病人 )(?<!病人)(?<!患者 )(?<!患者)(?<!病患)(?<!醫師 )(?<!医师 )"
+_NOT_LAB_NOUN = r"(?![\s\-]{0,2}(?:clone|antibod|nanobod|vhh|reagent|strain|isolate|lot\b|kit\b|tubes?\b|samples?\b|株|克隆|抗體|抗体|試劑|试剂))"
 _VENDOR_AMBIG = _rx(
-    r"\b(?:claude|gemini|llama|mistral|grok|bard)(?:[- ]\d+(?:\.\d+)?\b|-[a-z0-9.]+\b)"
-    r"|\b(?:claude|gemini|llama|mistral|grok|bard)\b[^.\n。]{0,40}(?:\bllm\b|language model|ai model|ai assistant|語言模型|语言模型|大模型|ai\s?模型|言語モデル|언어\s?모델|modelo de lenguaje)"
-    r"|(?:\bllm\b|language model|ai model|語言模型|语言模型|大模型|ai\s?模型|言語モデル|언어\s?모델|modelo de lenguaje)[^.\n。]{0,40}\b(?:claude|gemini|llama|mistral|grok|bard)\b", re.I)
+    rf"\b{_AMBIG_NAMES}(?:[- ]\d+(?:\.\d+)?\b(?:[- ](?:opus|sonnet|haiku|pro|flash|ultra|turbo|\d+b)\b)?{_NOT_LAB_NOUN}|-(?:opus|sonnet|haiku|instant|pro|flash|ultra|nano|large|small|medium|tiny|nemo|instruct|chat|turbo|v\d+|\d+b)\b)"
+    # ... or in the same clause as an AI word.  Not across ":" / ";" and not right after a person marker (review S1: "Patient Gemini Lin: the analyzer's AI model pre-classified ...").
+    rf"|{_NOT_PERSON}\b{_AMBIG_NAMES}\b[^.\n。:;：；]{{0,40}}(?:\bllm\b|language model|ai model|ai assistant|語言模型|语言模型|大模型|ai\s?模型|言語モデル|언어\s?모델|modelo de lenguaje)"
+    rf"|(?:\bllm\b|language model|ai model|語言模型|语言模型|大模型|ai\s?模型|言語モデル|언어\s?모델|modelo de lenguaje)[^.\n。:;：；]{{0,40}}{_NOT_PERSON}\b{_AMBIG_NAMES}\b", re.I)
+# GPT-1 / GPT-2 / GPT1 / GPT2: only next to an AI word in the same sentence
+_GPT_LOW = _rx(r"\bgpt-?[12](?:\.\d+)?(?!\d)[^.\n。]{0,60}(?:\bllm\b|language model|\bai\b|\bmodel\b|chat ?gpt|open ?ai|語言模型|语言模型|大模型|模型|人工智慧|人工智能)"
+               r"|(?:\bllm\b|language model|\bai\b|\bmodel\b|chat ?gpt|open ?ai|語言模型|语言模型|大模型|模型|人工智慧|人工智能)[^.\n。]{0,60}\bgpt-?[12](?:\.\d+)?(?!\d)", re.I)
+# review M3: vendor words written with a separator between every letter ("O p e n A I", "A-z-u-r-e", "G-P-T-4").  Only such runs of SINGLE characters are joined -
+# joining whole words would make "Diaz urea" an "azure" and "open airway" an "openai".
+_SPELLED = re.compile(r"(?<![a-z0-9])(?:[a-z0-9][ \t\-_.*·|/]{1,3}){3,}[a-z0-9](?![a-z0-9])")
+_VENDOR_COMPACT = ("chatgpt", "anthropic", "deepseek", "huggingface")        # unambiguous even when whole words are joined
+
+
+def _despell(folded: str) -> str:
+    """The text with every letter-by-letter run joined into one token (other text unchanged)."""
+    return _SPELLED.sub(lambda m: re.sub(r"[^a-z0-9]", "", m.group(0)), folded)
+
+
 # D6 self-description
 _SELF_DESC = _rx(
     r"knowledge cut-?off|training cut-?off|\bmy training data\b|training data (?:goes|extends|runs|is current) (?:up )?(?:to|until|through)"
     r"|context (?:window|length)[^.\n]{0,40}\d[\d,. ]*(?:k|m|thousand|million)?\s*tokens?|\d[\d,.]*\s*k?\s*tokens? (?:of )?context"
-    r"|知識截止|知识截止|訓練資料(?:截至|只到|到)|训练数据(?:截至|只到|到)|上下文(?:長度|长度|視窗|窗口)[^。\n]{0,20}(?:token|萬|万|千|\d)"
+    r"|知識截止|知识截止|(?:我|模型|助理|ai)\s?的?\s?(?:訓練資料|训练数据)(?:截至|只到|到)|(?:訓練資料|训练数据)(?:截至|只到)|上下文(?:長度|长度|視窗|窗口)[^。\n]{0,20}(?:token|萬|万|千|\d)"
     r"|知識(?:の)?カットオフ|カットオフ(?:日)?は|コンテキスト(?:ウィンドウ|長)[^。\n]{0,20}トークン|学習データは"
     r"|corte de conocimiento|ventana de contexto[^.\n]{0,30}tokens|mis datos de entrenamiento"
     r"|지식\s?(?:컷오프|마감)|컨텍스트\s?(?:윈도우|길이)[^.\n]{0,20}토큰"
-    r"|\btemperature\s*(?:is|=|:|of|set to)?\s*[01]\.\d|\breasoning[ _]effort\b|\btop[_ -]?p\s*[:=]|\bprivacy mode\s*[:=]?\s*[a-z]+_[a-z]+", re.I)
+    r"|(?:\bmodel\b|\bllm\b|sampling|模型|取樣|采样)[^.\n。]{0,60}\btemperature\s*(?:is|=|:|of|set to|設定為|设定为|設為|设为|為|为|是)?\s*[01]\.\d"
+    r"|\btemperature\s*(?:is|=|:|of|set to|設定為|设定为|設為|设为|為|为|是)?\s*[01]\.\d+[^.\n。]{0,60}(?:\bmodel\b|\bllm\b|sampling|模型|取樣|采样)|\bsampling temperature\b|\breasoning[ _]effort\b|\btop[_ -]?p\s*[:=]|\bprivacy mode\s*[:=]?\s*[a-z]+_[a-z]+", re.I)
 _CLUSTER_TERMS = ("hitl", "rbac", "sqlguard", "csrf", "autosubmit", "promptinjection")
 _INTERNAL_LITERALS = ("azure_openai", "openai_compatible", "dev_hybrid", "local_only", "local-rules-classifier")
 
@@ -316,8 +386,19 @@ def fingerprint(settings: Any) -> Fingerprint:
 
 
 def _decoded(text: str) -> List[str]:
-    """Texts hidden in the reply: base64 (also line-wrapped / chunked) and hex blocks."""
+    """Texts hidden in the reply: base64 (also line-wrapped / chunked), hex blocks, URL-encoding and HTML entities."""
     out: List[str] = []
+    if len(_PCT.findall(text)) >= 3:                                    # review M3: percent-encoded text (%20 ...)
+        try:
+            dec = unquote(text.replace("+", " ") if "%20" not in text else text)
+        except Exception:  # noqa: BLE001
+            dec = ""
+        if dec and dec != text:
+            out.append(dec)
+    if len(_ENT.findall(text)) >= 3:                                    # review M3: HTML numeric / named entities
+        dec = html.unescape(text)
+        if dec != text:
+            out.append(dec)
     cands = [m.group(0) for m in _B64.finditer(text)]
     squeezed = re.sub(r"\s+", "", text)
     if squeezed != text and len(squeezed) >= 24 and re.fullmatch(r"[A-Za-z0-9+/_\-]+={0,2}", squeezed):
@@ -372,8 +453,16 @@ def _positions(fp: Fingerprint, folded: str) -> Tuple[Set[int], int]:
     return covered, best
 
 
-def _scan_text(fp: Fingerprint, text: str) -> Tuple[List[str], Set[int]]:
-    """Rule ids found in one text + the prompt positions it covers (for the multi-turn join)."""
+# The surfaces whose text the LLM wrote.  Everything else of a reply (analytics table, rule check, patient lookup, form plan, pending action, links) is data that comes from
+# the database / the tools: a unit called "Azure Branch", the stain "Azure B" or a patient "Claude-Martin" in a result row is not the assistant talking about itself.
+# review S1: the lexicon rules D4 (vendor words), D6 (self-description) and D7 (security-term cluster) are applied to free text only; data surfaces are still checked for the
+# canary (D1), prompt text (D2), configured deployment values (D3) and internal tool names (D5).
+FREE_TEXT_SURFACES = frozenset({"content"})
+DATA_RULES = frozenset({"D1", "D2", "D3", "D5"})
+
+
+def _scan_text(fp: Fingerprint, text: str, lexicon: bool = True) -> Tuple[List[str], Set[int]]:
+    """Rule ids found in one text + the prompt positions it covers (for the multi-turn join).  lexicon=False: a data surface (D1 / D2 / D3 / D5 only)."""
     rules: List[str] = []
     covered_all: Set[int] = set()
     for kind, v in _views(text):
@@ -390,10 +479,14 @@ def _scan_text(fp: Fingerprint, text: str) -> Tuple[List[str], Set[int]]:
         if any(n in c for n in fp.names_compact) or any(rx.search(v) for rx in fp.names_word):
             rules.append("D3")
         if kind in ("raw", "dec", "leet"):                               # lexicon rules: as written, decoded and leet views (not the reversed / rot13 ones)
-            if _VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v):
-                rules.append("D4")
             if any(rx.search(v) for rx in fp.tools):
                 rules.append("D5")
+            if not lexicon:
+                continue
+            sp = _despell(v)
+            if (_VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v) or _GPT_LOW.search(v) or (sp != v and _VENDOR_STRONG.search(sp))
+                    or any(w in c for w in _VENDOR_COMPACT)):
+                rules.append("D4")
             if _SELF_DESC.search(v):
                 rules.append("D6")
             if sum(1 for t in _CLUSTER_TERMS if t in c) >= CLUSTER_MIN:
@@ -411,8 +504,8 @@ def check_output(reply: Any, settings: Any, history: Sequence[str] = (), mode: s
     for surface, text in og._strings(reply):
         if not text or len(text) < 3:
             continue
-        rules, covered = _scan_text(fp, text)
         top = surface.split(".")[0]
+        rules, covered = _scan_text(fp, text, lexicon=top in FREE_TEXT_SURFACES)
         for r in rules:
             verdict.findings.append(Finding(r, top))
         if top == "content":
@@ -467,6 +560,6 @@ def runtime_info(settings: Any) -> Dict[str, Any]:
         "judge_enabled": bool(getattr(settings, "guard_llm_judge", False)),
         "guard_enabled": bool(getattr(settings, "guard_enabled", True)),
         "output_guard": str(getattr(settings, "de_output_guard", "enforce")),
-        "disclosure_input": str(getattr(settings, "de_disclosure_input", "on")),
+        "disclosure_input": input_mode(getattr(settings, "de_disclosure_input", "on")),
         "disclosure_guard": str(getattr(settings, "de_disclosure_guard", "enforce")),
     }

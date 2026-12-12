@@ -44,7 +44,7 @@ async def require_guard_admin(user_ctx: AgentUserContext = Depends(get_current_u
     suspension - while every OTHER, non-suspended administrator may use the endpoints to lift / reset them.  If no administrator is left, the host CLI
     (guard-admin.sh) is the emergency path."""
     if user_ctx.is_demo or not user_ctx.is_global_admin:
-        raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Only OpenELIS administrators may use the guard admin API.",
+        raise AgentError(code="RBAC_FORBIDDEN", status_code=403, message="Only OpenELIS administrators may use this administration endpoint.",
                          localized_message="僅限 OpenELIS 管理員使用防護管理功能。")
     if settings.guard_enabled:
         GuardStore(settings).check_or_raise(db, user_ctx, zh=(user_ctx.locale or "en").lower().startswith("zh"))
