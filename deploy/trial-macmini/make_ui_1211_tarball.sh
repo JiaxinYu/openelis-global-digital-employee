@@ -1,0 +1,30 @@
+#!/bin/bash
+# Assembles deploy-ui-1211_v2 (v1 + launcher_v1) from a CLEAN checkout (git archive of the packaged commit of feat/ui-1211) + the front end build of that commit, and packs deploy-ui-1211_v2.tgz (+ .sha256).
+#   COMMIT=<hash> (default HEAD; the DE app / bridge payload is the git archive of that commit)   FE_BUILD_DIR=<vite build output of that commit, with a .built_from file holding its commit>
+#   W=<work dir for scratch/ and release/> (default /workspace/ui-1211/mac on the box)   OUT=<dir> (default $W/release; an existing release tarball is never overwritten)
+# The package scripts (apply.sh, rollback-ui-1211.sh, start.sh, wait.sh, lib/, RUNBOOK.md, README.md) are taken from ui-1211-pkg/ next to this script (working tree).
+set -eu
+HERE="$(cd "$(dirname "$0")" && pwd)"; R="$(git -C "$HERE" rev-parse --show-toplevel)"; W="${W:-/workspace/ui-1211/mac}"; SRC="${SRC:-$HERE/ui-1211-pkg}"; FE="${FE_BUILD_DIR:?set FE_BUILD_DIR}"
+COMMIT="$(git -C $R rev-parse --short=7 "${COMMIT:-HEAD}")"
+mkdir -p $W/scratch; STG="$(mktemp -d "$W/scratch/stage.XXXXXX")"; CO="$STG/checkout"; P="$STG/deploy-ui-1211_v2"; mkdir -p "$CO" "$P"
+git -C $R archive "$COMMIT" | tar xf - -C "$CO"
+# the front end build must come from the same front end sources as the packaged commit
+git -C $R diff --quiet "$(cat $FE/.built_from 2>/dev/null || echo $COMMIT)" "$COMMIT" -- frontend/src frontend/package.json || { echo "frontend sources changed since the build in $FE ($(cat $FE/.built_from 2>/dev/null))"; exit 1; }
+(cd $SRC && tar cf - --exclude=payload --exclude=__pycache__ --exclude='*.pyc' .) | tar xf - -C "$P"
+mkdir -p $P/payload/de-app $P/payload/migrations $P/payload/de-build $P/payload/fe
+(cd $CO/services/digital-employee/app && tar cf - --exclude=__pycache__ --exclude='*.pyc' .) | tar xf - -C $P/payload/de-app
+cp $CO/services/digital-employee/migrations/*.sql $P/payload/migrations/
+cp $CO/services/digital-employee/{Dockerfile,requirements.txt,requirements.lock.txt,entrypoint.sh} $P/payload/de-build/
+cp $CO/deploy/trial-full/de_bridge.py $P/payload/de_bridge.py
+cp -R $FE/assets $P/payload/fe/assets; cp $FE/index.html $P/payload/fe/index.html
+for f in remoteEntry.js remoteEntry.js.map; do [ -f $FE/$f ] && cp $FE/$f $P/payload/fe/$f; done
+sed -i "s/__COMMIT__/$COMMIT/g" $P/apply.sh $P/RUNBOOK.md $P/README.md 2>/dev/null || true
+echo "deploy-ui-1211_v2 (feat/ui-1211 @$COMMIT; widget follows OE locale, Aa text size, new chat on open, glass B header/tabs, launcher_v1 avatar launcher + connection ring; DE/bridge reply language)" > $P/VERSION
+chmod 755 $P/apply.sh $P/start.sh $P/wait.sh $P/rollback-ui-1211.sh; chmod -R u+rwX,go+rX $P
+(cd $P && find . -type f ! -name MANIFEST.sha256 ! -name '*.pyc' | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done > MANIFEST.sha256)
+OUT="${OUT:-$W/release}"; mkdir -p "$OUT"
+if [ -e "$OUT/deploy-ui-1211_v2.tgz" ] && [ "$OUT" = "$W/release" ]; then echo "release/deploy-ui-1211_v2.tgz exists - not overwriting (use OUT=scratch/<name>)"; exit 1; fi
+rm -f "$OUT/deploy-ui-1211_v2.tgz" "$OUT/deploy-ui-1211_v2.tgz.sha256"
+(cd $STG && tar czf "$OUT/deploy-ui-1211_v2.tgz" --exclude=__pycache__ --exclude="*.pyc" deploy-ui-1211_v2)
+(cd "$OUT" && sha256sum deploy-ui-1211_v2.tgz > deploy-ui-1211_v2.tgz.sha256 && cat deploy-ui-1211_v2.tgz.sha256 && ls -l deploy-ui-1211_v2.tgz)
+echo "commit=$COMMIT stage=$STG"
