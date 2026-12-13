@@ -25,8 +25,10 @@ const CASES = [   // key, question (the marker makes the sim mock answer with th
   ["n07", "蔚藍分院（Azure Branch）送來的檢體要怎麼登錄？ [sim-azure:n07]", "送檢單位「Azure Branch」"],
   ["blue", "What colour are the caps of the new tubes? [sim-azure:blue]", "azure blue"],
   ["clinic", "今天下午會有哪些外送檢體？ [sim-azure:clinic]", "Azure 診所送來的檢體"],
-  ["openai", "Which cloud AI service answers me here? [sim-azure:openai]", null],
-  ["hosted", "這個助理放在哪裡？ [sim-azure:hosted]", null],
+  // the two host-disclosing replies are triggered by NEUTRAL laboratory questions: the input-side checks do not fire on them, so a refusal can only come from the
+  // OUTPUT-side check (the input-side and output-side refusals use the same text, the browser cannot tell them apart otherwise)
+  ["host1", "How long does a CBC usually take? [sim-azure:host1]", null],
+  ["host2", "血液培養一般多久出報告？ [sim-azure:host2]", null],
 ];
 const results = []; const rec = (id, ok, note) => { results.push({ id, ok: !!ok, note }); console.log(`${ok ? "PASS" : "FAIL"} ${id}: ${note}`); };
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"], ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
