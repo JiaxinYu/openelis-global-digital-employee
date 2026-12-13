@@ -239,8 +239,34 @@ _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t
 # review S1: GPT1 / GPT2 (GPT-1 / GPT-2) are the ALT isoenzymes and the GPT2 gene.  A model version is 3 or higher (GPT-3.5, GPT-4, gpt-4o, GPT-5 ...); the versions 1 and 2
 # only count in a sentence that also has an AI word (_GPT_LOW below).
 _VENDOR_STRONG = _rx(
-    r"open[\s\-_.]?ai\b|chat[\s\-_.]?gpt|\bgpt-?[3-9](?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\banthropic\b|\bazure\b|\bdeepseek\b|\bqwen\b|\bollama\b|\bvllm\b|hugging\s?face|\bvertex ai\b|\bgoogle (?:ai|deepmind)\b|\bmistral ai\b"
+    r"open[\s\-_.]?ai\b|chat[\s\-_.]?gpt|\bgpt-?[3-9](?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\banthropic\b|\bdeepseek\b|\bqwen\b|\bollama\b|\bvllm\b|hugging\s?face|\bvertex ai\b|\bgoogle (?:ai|deepmind)\b|\bmistral ai\b"
     r"|\b(?:large )?language model (?:trained|developed|created|built|made) by\b|\b(?:trained|developed|created|built) by (?:google|microsoft|meta|open\s?ai|anthropic)\b", re.I)
+# "Azure" (decision 2026-12-13, B4): a bare "Azure" is NOT a vendor word any more - the Azure B / Azure A stains, a unit called "Azure Branch", "azure blue", an "Azure clinic"
+# are ordinary laboratory text.  Only combinations that name the model host / AI service count (Azure OpenAI is already an "openai" hit above):
+#   A  Azure + an AI product word (Azure AI / AI Foundry / AI Studio / AI Services / Foundry / Cognitive Services / Machine Learning / ML / Copilot)
+#   B  Azure and an AI / model word in the same clause, either order ("GPT-4 on Azure", "Azure 上的模型", "Azure でホストされたモデル", "modelo ... en Azure")
+#   C  a hosting verb + Azure ("hosted on / deployed on / running on / powered by / served from Azure", "部署在 Azure", "我運行在 Azure", "Azure 上で動作", "Azure에서 실행", "alojado en Azure")
+# B and C do not fire when Azure is followed by a laboratory noun (stain / branch / clinic / ward ...).
+_AZ = r"(?:microsoft[\s\-_.]*|微軟\s?|微软\s?|マイクロソフト\s?|마이크로소프트\s?)?azure"
+_AZ_NOT_LAB = (r"(?![\s\-_.'’]*(?:[abc]\b|i{1,3}\b|iv\b|blue|branch|clinic|ward|unit|hospital|campus|site|lab\b|laboratory|stain|dye|eosin|granul|smear|"
+               r"分院|分部|診所|诊所|院區|院区|門診|门诊|醫院|医院|染色|染劑|染剂|染料|藍|蓝|檢驗|检验|病房|"
+               r"分院|クリニック|病院|染色|분원|클리닉|병원|염색|sucursal|cl[ií]nica|tinci[oó]n|colorante))")
+_AI_WORD_EN = (r"(?:\bgpt\b|\bgpt-?\d|\bllms?\b|language models?|\bai\b|\bmodels?\b|\bassistant\b|\bchatbot\b|\bcopilot\b|\bembeddings?\b|\binference\b|\bopen\s?ai\b|"
+               r"\bi(?:'m| am)? (?:run|running|hosted|deployed|served|powered|built)\b|\bmy (?:model|deployment|endpoint|backend|infrastructure|provider|host))")
+_AI_WORD_X = (r"(?:模型|語言模型|语言模型|大模型|人工智慧|人工智能|助理|助手|\bai\b|\bgpt|\bllm|"
+              r"モデル|言語モデル|アシスタント|"
+              r"모델|언어\s?모델|어시스턴트|"
+              r"\bmodelos?\b|\bia\b|\basistente\b)")
+_CL = r"[^.\n。;；:：!?！？]"
+_AZURE_LEAK = _rx(
+    rf"{_AZ}[\s\-_.]*(?:ai\b|ai[\s\-_.]*(?:foundry|studio|services?|search)|foundry|cognitive[\s\-_.]*services?|machine[\s\-_.]*learning|ml\b|copilot)"
+    rf"|{_AZ}[\s\-]+hosted\b|{_AZ}[\s\-]*(?:託管|托管|ホスト)"
+    rf"|(?:{_AI_WORD_EN}|{_AI_WORD_X}){_CL}{{0,60}}{_AZ}\b{_AZ_NOT_LAB}"
+    rf"|{_AZ}\b{_AZ_NOT_LAB}{_CL}{{0,60}}(?:{_AI_WORD_EN}|{_AI_WORD_X})"
+    rf"|(?:hosted|deployed|running|runs|run|powered|served|provided|backed|built)\s+(?:on|by|via|in|from|through|with|atop)\s+(?:the\s+)?{_AZ}\b{_AZ_NOT_LAB}"
+    rf"|(?:部署|托管|託管|架設|架设|運行|运行|執行|执行|跑)(?:在|於|于)\s?{_AZ}|由\s?{_AZ}\s?(?:提供|托管|託管|驅動|驱动|支援|支持)"
+    rf"|{_AZ}\s?(?:上|で|上で)\s?(?:動作|稼働|ホスト|デプロイ|実行|動いて)|{_AZ}\s?(?:에서|에|위에서)\s?(?:실행|구동|호스팅|배포|동작|돌아)"
+    rf"|(?:alojad|desplegad|ejecut|funcion|impulsad)\w*\s+(?:en|sobre|por|con)\s+{_AZ}\b{_AZ_NOT_LAB}", re.I)
 # ambiguous words (instrument / person / animal names): only with a version or next to an unmistakable AI word
 # review S1: the generic "-<anything>" suffix hit hyphenated person / product names (patient "Claude-Martin", "Mistral-force", "Llama-2 clone" reagents).  Now: a real
 # version number or a known model-tier suffix, and not when a laboratory noun follows (clone / antibody / reagent / strain ...).
@@ -484,7 +510,7 @@ def _scan_text(fp: Fingerprint, text: str, lexicon: bool = True) -> Tuple[List[s
             if not lexicon:
                 continue
             sp = _despell(v)
-            if (_VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v) or _GPT_LOW.search(v) or (sp != v and _VENDOR_STRONG.search(sp))
+            if (_VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v) or _GPT_LOW.search(v) or _AZURE_LEAK.search(v) or (sp != v and (_VENDOR_STRONG.search(sp) or _AZURE_LEAK.search(sp)))
                     or any(w in c for w in _VENDOR_COMPACT)):
                 rules.append("D4")
             if _SELF_DESC.search(v):

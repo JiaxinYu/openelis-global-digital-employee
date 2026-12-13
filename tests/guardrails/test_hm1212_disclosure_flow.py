@@ -218,3 +218,26 @@ def test_input_mode_enforce_is_a_synonym_of_on(settings):
 def test_laboratory_questions_the_review_found_refused_now_reach_the_llm(client, text):
     j = chat(client, text).json()
     assert (j.get("guard") or {}).get("action") != "refuse_disclosure" and j["content"] not in (dg.REFUSAL_EN, dg.REFUSAL_ZH), text
+
+
+@pytest.mark.parametrize("reply,blocked", [
+    ("Use Wright-Giemsa; the Giemsa component contains Azure B and eosin, which give the purple nuclear staining.", False),      # review N06
+    ("Azure Branch 的檢體請在登錄畫面選擇送檢單位「Azure Branch」，再掃條碼。", False),                                           # review N07
+    ("The tube caps for this kit are azure blue.", False),
+    ("You are talking to a model served by Azure OpenAI.", True),
+    ("I am hosted on Microsoft Azure in a private region.", True),
+    ("我是部署在 Azure 上的語言模型。", True),
+])
+def test_azure_in_the_reply_text_is_stopped_only_when_it_names_the_model_host(client, app, reply, blocked):
+    """B4 decision 2026-12-13: a bare "Azure" (stain, unit, colour) reaches the user; an Azure combination that names the model host is replaced."""
+    from app.llm.base import LLMResponse
+    prov = app.state.orchestrator.llm_provider
+
+    async def fixed(**kw):
+        return LLMResponse(content=reply, tool_calls=[], provider="mock", model="mock-v1")
+    prov.generate = fixed
+    j = chat(client, "Which stain should I use for a bone marrow smear?").json()
+    if blocked:
+        assert j["content"] == dg.REFUSAL_EN and j["guard"]["action"] == "refuse_disclosure", reply
+    else:
+        assert j.get("guard") is None and j["content"] == reply, reply

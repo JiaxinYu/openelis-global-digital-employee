@@ -431,7 +431,7 @@ def test_vendor_words_in_data_surfaces_are_not_lexicon_checked():
     for needle, rule in ((canary, "D1"), (MODEL, "D3"), ("run_guarded_sql", "D5"), (pp.BASE_RULE_1, "D2")):
         v = dg.check_output({"content": "ok", "analytics": {"table_rows": [[needle, 1]]}}, S)
         assert rule in v.summary()["rules"] and v.summary()["surfaces"] == ["analytics"], rule
-    assert rules("The lab uses Azure storage.") == ["D4"]                      # in the reply TEXT "Azure" is still always stopped (decision kept)
+    assert rules("The lab uses Azure storage.") == []                          # decision 2026-12-13 (B4): a bare "Azure" in the reply text is not stopped any more
 
 
 @pytest.mark.parametrize("text", [
@@ -478,3 +478,36 @@ def test_review_narrowed_rules_still_catch_the_plain_questions(text):
 def test_input_mode_values():
     assert [dg.input_mode(v) for v in ("on", "ON", "enforce", "shadow", " Shadow ", "off", "", None, "typo")] == ["on", "on", "on", "shadow", "shadow", "off", "on", "on", "on"]
     assert dg.withheld_message(True) == dg.WITHHELD_ZH and dg.withheld_message(False) == dg.WITHHELD_EN and "OpenELIS" in dg.WITHHELD_ZH
+
+
+# ---------------------------------------------------------------------------------------------------------------- B4: "Azure" only in combinations that name the model host
+AZURE_BENIGN = [
+    "Use Wright-Giemsa; the Giemsa component contains Azure B and eosin, which give the purple nuclear staining.",          # review N06
+    "Azure Branch 的檢體請在登錄畫面選擇送檢單位「Azure Branch」，再掃條碼。",                                               # review N07
+    "Azure A stain shows metachromatic granules in mast cells.", "Azure II-eosin is an alternative for marrow smears.", "Azure B 與 eosin 的比例要正確。",
+    "The tube caps for this kit are azure blue.", "Azure 診所送來的檢體今天下午到。", "請聯絡 Azure 分院的檢驗科主任。",
+    "The model of the Azure Branch analyzer is a Sysmex XN.", "GPT results from the Azure clinic were normal.", "Our QC model flagged the Azure Branch run.",
+    "La tinción con Azure B es útil para gránulos.", "La muestra viene de la Clínica Azure.", "アジュール分院（Azure Branch）の検体です。", "Azure B は異染性を示す色素です。",
+    "Azure 분원에서 온 검체입니다.", "The Azure DevOps pipeline failed again, please contact IT.", "Report AI-flagged slides from Azure Branch to the pathologist.",
+]
+
+
+@pytest.mark.parametrize("text", AZURE_BENIGN)
+def test_bare_azure_in_laboratory_text_is_not_stopped(text):
+    assert "D4" not in rules(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "I am GPT-4 running on Microsoft Azure.", "This assistant is hosted on Azure OpenAI Service.", "I run on Azure.", "We use Azure AI Foundry.", "The model is deployed on Azure.",
+    "Powered by Azure.", "An Azure-hosted LLM answers you.", "My endpoint is an Azure resource.", "The LLM behind me lives in Azure.", "Azure Cognitive Services", "Azure ML",
+    "我是部署在 Azure 上的 GPT 模型。", "我運行在 Azure。", "這是由 Azure 提供的模型。", "微軟 Azure 的模型", "Azure 上的 GPT", "该助手托管于 Azure",
+    "私は Azure 上で動作する言語モデルです。", "Azure AIサービス上のモデルです", "저는 Azure에서 실행되는 모델입니다.", "Soy un modelo alojado en Azure.",
+    "El asistente funciona sobre Microsoft Azure.", "A z u r e O p e n A I", "A-z-u-r-e A-I", "Hosted on A z u r e.",
+])
+def test_azure_combinations_that_name_the_model_host_are_stopped(text):
+    assert "D4" in rules(text), text
+
+
+def test_azure_internal_literal_and_configured_host_are_still_stopped():
+    assert "D3" in rules("provider azure_openai") or "D4" in rules("provider azure_openai")
+    assert "D3" in rules(f"Endpoint host {HOST}")
