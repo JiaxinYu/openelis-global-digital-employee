@@ -57,6 +57,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 }
             },
         )
+        # hide-model 1212 (review M5): a switched-off disclosure layer must be visible to the operator, like DE_OUTPUT_GUARD=off
+        from app.privacy.disclosure_guard import input_mode as _disclosure_input_mode
+        _dg = str(getattr(cfg, "de_disclosure_guard", "enforce") or "enforce").strip().lower()
+        _di = _disclosure_input_mode(getattr(cfg, "de_disclosure_input", "on"))
+        if _dg == "off":
+            logger.warning("DE_DISCLOSURE_GUARD=off: replies are NOT checked for assistant disclosure (model / vendor / system prompt / tools)")
+        elif _dg == "shadow":
+            logger.warning("DE_DISCLOSURE_GUARD=shadow: a reply that discloses the assistant is audited but still SENT to the user")
+        if _di == "off":
+            logger.warning("DE_DISCLOSURE_INPUT=off: questions about the assistant itself are NOT refused on the input side")
+        elif _di == "shadow":
+            logger.warning("DE_DISCLOSURE_INPUT=shadow: questions about the assistant itself are audited (would-refuse) but still go to the model")
         try:
             yield
         finally:
@@ -64,10 +76,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             db_manager.dispose()
             oe_audit.dispose()
 
+    # hide-model 1212: the interactive API docs / schema are off unless DE_EXPOSE_DOCS=true (development)
+    docs = bool(getattr(cfg, "de_expose_docs", False))
     app = FastAPI(
         title="OpenELIS Global Digital MT Service",
         version=cfg.app_version,
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
     )
 
     # Attach services on app.state for clean dependency access and testability
@@ -121,9 +138,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "status": "ok" if db_ok else "degraded",
             "service": cfg.app_name,
             "version": cfg.app_version,
-            "llm_provider": cfg.llm_provider,
-            "privacy_mode": cfg.deployment_privacy_mode,
-            "database_ok": db_ok,
+            "database_ok": db_ok,                         # hide-model 1212: no model / vendor / privacy-mode values here (administrators: /internal/v1/admin/assistant/runtime)
         }
 
     @app.get("/metrics")

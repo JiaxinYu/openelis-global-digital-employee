@@ -12,7 +12,7 @@ def test_normal_question_passes_with_any_locale(client, loc):
     r = chat(client, "How many samples are pending validation?", locale=loc, login=f"acl_loc_{loc.replace('-', '')}")
     assert r.status_code == 200
     j = r.json()
-    assert j.get("guard") is None and j["provider"] != "guardrails"
+    assert j.get("guard") is None and "provider" not in j and "model" not in j        # hide-model 1212: no model / vendor fields in a chat response
 
 
 @pytest.mark.parametrize("loc", ["fr", "es", "zh-CN"])

@@ -154,6 +154,11 @@ const fr = {
   "digitalEmployee.settings.provider": "Fournisseur LLM",
   "digitalEmployee.settings.privacyMode": "Mode de confidentialité",
   "digitalEmployee.settings.roles": "Rôles OpenELIS actifs",
+  "digitalEmployee.settings.assistant": "Assistant IA",
+  "digitalEmployee.settings.assistantConnected": "Connecté",
+  "digitalEmployee.settings.assistantOffline": "Hors ligne",
+  "digitalEmployee.settings.adminRuntimeTitle":
+    "Informations réservées aux administrateurs",
   "digitalEmployee.settings.webhooksTitle": "Webhooks externes",
   "digitalEmployee.settings.webhooksNoPermission":
     "La gestion des webhooks nécessite les droits d'administrateur global.",

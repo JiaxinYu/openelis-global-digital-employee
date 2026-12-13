@@ -175,6 +175,16 @@ export const digitalEmployeeClient = {
     return requestJson("/context", { method: "GET", locale, signal });
   },
 
+  // Administrators only (the server answers 403 for everyone else): which
+  // model / vendor / privacy mode the assistant runs with.
+  getAssistantRuntime(locale = "en", signal) {
+    return requestJson("/admin/assistant/runtime", {
+      method: "GET",
+      locale,
+      signal,
+    });
+  },
+
   sendChat(
     { message, conversationId, locale = "en", pageContext, stream = false },
     signal,

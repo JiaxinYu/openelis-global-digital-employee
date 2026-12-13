@@ -298,7 +298,8 @@ def min_nec_results(ctx):
 def deid_llm(ctx):
     if (m := _need(ctx, A, ADMIN)):
         return S(m)
-    cx = ctx.site(A).json(ctx.site(A).de("GET", "/context")) or {}
+    # hide-model 1212: the provider is no longer in the user context; the administrator runtime view has it
+    cx = ctx.admin().json(ctx.admin().de("GET", "/admin/assistant/runtime")) or {}
     prov = cx.get("llm_provider")
     if prov == "mock" or not prov:
         return S(f"公開網址上的 DE 使用 LLM_PROVIDER={prov or '未知'}：不會對外送資料，無法在此驗證遮蔽。靜態證據：PHIRedactor 單元測試（tests/digital-employee）與 requires_phi_redaction()；"

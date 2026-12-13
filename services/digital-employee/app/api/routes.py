@@ -25,7 +25,8 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AgentError
 from app.core.ids import ensure_uuid
 from app.db.models import PendingAction, Webhook
-from app.guardrails.deps import suspension_gate
+from app.guardrails.deps import require_guard_admin, suspension_gate
+from app.privacy.disclosure_guard import runtime_info
 from app.ratelimit.chat import chat_rate_limit
 from app.db.session import get_db, get_db_manager
 from app.notifications.service import (
@@ -55,11 +56,33 @@ async def internal_health(
         "status": "ok" if db_ok else "degraded",
         "service": settings.app_name,
         "version": settings.app_version,
-        "llm_provider": settings.llm_provider,
-        "llm_model": settings.llm_model,
-        "privacy_mode": settings.deployment_privacy_mode,
         "database_ok": db_ok,
+        # hide-model 1212: no model / vendor / privacy-mode values for ordinary users; only "is the assistant usable"
+        "assistant_ready": bool(db_ok and getattr(request.app.state, "llm_provider", None) is not None),
     }
+
+
+@router.get("/admin/assistant/runtime")
+async def assistant_runtime(
+    admin: AgentUserContext = Depends(require_guard_admin),
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Administrator-only (OE Global Administrator / admin role, never the DEMO account): which model / vendor / privacy mode the assistant runs with.  Every view is audited."""
+    record_audit_log(
+        db,
+        user_id=admin.user_id,
+        login_name=admin.login_name,
+        user_roles=admin.roles,
+        action_type="ADMIN_RUNTIME_VIEW",
+        tier=0,
+        tool_name="assistant_runtime",
+        input_summary={},
+        outcome="SUCCESS",
+        client_ip=admin.client_ip,
+        commit=True,
+    )
+    return runtime_info(settings)
 
 
 @router.get("/context")
@@ -86,8 +109,8 @@ async def get_context(
         "can_view_webhooks": user_ctx.can_view_webhooks(),
         "can_view_all_audit_logs": user_ctx.can_view_all_audit_logs(),
         "can_run_analytics": user_ctx.can_run_analytics(),
-        "privacy_mode": settings.deployment_privacy_mode,
-        "llm_provider": settings.llm_provider,
+        # hide-model 1212: model / vendor / privacy mode are no longer part of the user context; administrators read /admin/assistant/runtime
+        "can_view_runtime_info": bool(user_ctx.is_global_admin and not user_ctx.is_demo),
     }
 
 

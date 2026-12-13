@@ -77,7 +77,7 @@ class TestLLMProvidersAndPrivacy:
                 )
                 assert r1.status_code == 200
                 b1 = r1.json()
-                assert b1["provider"] == "openai_compatible"
+                assert "provider" not in b1 and "model" not in b1          # hide-model 1212: the model / vendor is not returned to the browser
                 assert b1["analytics"]["metrics"]["total_samples"] == 50
                 conv_id = b1["conversation_id"]
 

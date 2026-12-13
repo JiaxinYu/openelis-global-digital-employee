@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import AgentUserContext
 from app.core.privacy import scrub_sensitive_data
 from app.db.models import AuditLog, new_uuid, utcnow
+from app.privacy.disclosure_guard import public_tool_name
 
 
 def record_audit_log(
@@ -94,18 +95,29 @@ def query_audit_logs(
     if not user_ctx.can_view_all_audit_logs():
         for entry in out:                                   # T33-BR5-2-09: the SELF view hides internal audit fields (key id / keyed reference hash)
             entry["input_summary"] = mask_internal_audit_fields(entry.get("input_summary"))
+            if str(entry.get("action_type") or "").startswith(DISCLOSURE_ACTION_PREFIX):
+                # review M2: which rule / which layer / which mode stopped a reply is a hint for the next attempt ("my guess of the deployment name was right").
+                # The SELF view of these rows keeps the action, the time and the outcome only; administrators still see the rule ids.
+                entry["input_summary"] = {}
+                entry["error_code"] = None
+            entry["tool_name"] = public_tool_name(entry.get("tool_name"))     # hide-model 1212: internal tool / function names are not shown to non-administrators
     return out
 
 
 # internal audit-correlation fields: only the Global Administrator view shows them (T33-BR5-2-09)
 INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16"})
+# hide-model 1212: the model / vendor recorded with each CHAT entry is administrator-only as well.  These keys are REMOVED from the SELF view (not masked):
+# a user-facing response must not even carry a field that says "there is a model name here".
+ADMIN_ONLY_AUDIT_FIELDS = frozenset({"llm_provider", "llm_model"})
 MASKED = "[hidden]"
+DISCLOSURE_ACTION_PREFIX = "DISCLOSURE_"
 
 
 def mask_internal_audit_fields(obj: Any) -> Any:
-    """Copy of *obj* (nested dict / list) with every INTERNAL_AUDIT_FIELDS value replaced by a fixed marker (None stays None so the shape is unchanged)."""
+    """Copy of *obj* (nested dict / list) with every INTERNAL_AUDIT_FIELDS value replaced by a fixed marker (None stays None so the shape is unchanged)
+    and every ADMIN_ONLY_AUDIT_FIELDS key dropped."""
     if isinstance(obj, dict):
-        return {k: (MASKED if k in INTERNAL_AUDIT_FIELDS and v is not None else mask_internal_audit_fields(v)) for k, v in obj.items()}
+        return {k: (MASKED if k in INTERNAL_AUDIT_FIELDS and v is not None else mask_internal_audit_fields(v)) for k, v in obj.items() if k not in ADMIN_ONLY_AUDIT_FIELDS}
     if isinstance(obj, list):
         return [mask_internal_audit_fields(v) for v in obj]
     return obj
