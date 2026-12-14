@@ -143,7 +143,11 @@ def test_self_audit_view_hides_tool_names_and_model_but_admin_sees_them(client):
     _no_runtime(json.dumps(own))
     assert "run_analytics_template" not in json.dumps(own)
     full = client.get("/internal/v1/audit-logs", params={"action_type": "CHAT"}, headers=admin_headers()).json()
-    assert full["scope"] == "GLOBAL" and full["audit_logs"][0]["input_summary"]["llm_provider"] == "mock" and full["audit_logs"][0]["tool_name"] == "run_analytics_template"
+    # medgemma-switch 1214 v2 (owner decision after the trial-site finding "administrator audit view names azure / gemma / local_openai"): the administrator
+    # audit view no longer shows the real provider / model either - the keys stay (same JSON shape) with the neutral value "assistant".  Administrators read the
+    # real runtime through /internal/v1/admin/assistant/runtime (test_runtime_view_is_administrator_only_and_audited).  Internal tool names stay visible to them.
+    assert full["scope"] == "GLOBAL" and full["audit_logs"][0]["input_summary"]["llm_provider"] == "assistant" and full["audit_logs"][0]["input_summary"]["llm_model"] == "assistant"
+    assert full["audit_logs"][0]["tool_name"] == "run_analytics_template"
 
 
 # ------------------------------------------------------------------------------------------------------------------ review fixes (S1 / M1 / M2)
