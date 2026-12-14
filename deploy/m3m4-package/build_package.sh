@@ -20,10 +20,11 @@ cp "$A/compose/compose.m3m4.yml" "$A/compose/compose.m3m4.box.yml" "$PAY/"
 cp "$A/sql/m4_00_roles_db.sql.tpl" "$A/sql/m4_10_schema.sql" "$PAY/sql/"
 cp "$REPO/deploy/m3m4-package/verify_mac.py" "$PAY/verify_mac.py"
 cp "$REPO/deploy/m3m4-package/deploy_all.sh" "$REPO/deploy/m3m4-package/rollback_m3m4.sh.tpl" "$REPO/deploy/m3m4-package/README_zh.md" "$P/"
+cp "$REPO/deploy/trial-full/rotate_db_backups_v1.sh" "$P/"          # retention v2 1214: run (non-fatally) by deploy_all.sh after a successful deploy
 find "$P" -name '__pycache__' -prune -exec rm -rf {} + ; find "$P" -name '*.pyc' -delete
-chmod +x "$P/deploy_all.sh" "$PAY/acl/scripts/"*.sh "$PAY/acl/scripts/"*.py "$PAY/verify_mac.py" 2>/dev/null || true
+chmod +x "$P/deploy_all.sh" "$P/rotate_db_backups_v1.sh" "$PAY/acl/scripts/"*.sh "$PAY/acl/scripts/"*.py "$PAY/verify_mac.py" 2>/dev/null || true
 echo "$NAME-$VER (git $SHA, built $(date -u +%Y-%m-%dT%H:%M:%SZ))" > "$P/VERSION"
-( cd "$P" && find deploy_all.sh rollback_m3m4.sh.tpl README_zh.md payload -type f | sort | xargs sha256sum > MANIFEST.sha256 )
+( cd "$P" && find deploy_all.sh rollback_m3m4.sh.tpl README_zh.md rotate_db_backups_v1.sh payload -type f | sort | xargs sha256sum > MANIFEST.sha256 )
 mkdir -p "$OUT_DIR"
 tar czf "$OUT" -C "$STAGE" "$NAME"; chmod 644 "$OUT"
 ln -sfn "$(basename "$OUT")" "$OUT_DIR/$NAME.tgz"

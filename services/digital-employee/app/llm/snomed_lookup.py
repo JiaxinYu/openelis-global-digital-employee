@@ -17,6 +17,7 @@ Missing / unreadable DB -> status unavailable (never a stack trace to the user).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -538,9 +539,22 @@ def render(outcome: SnomedOutcome, zh: bool) -> Tuple[str, str]:
                 block.append(f"   - {r.get('sctid', '')} {t}")
         lines.append("\n".join(block))
     rel_label = outcome.release or ("版本未標示" if zh else "release not labelled")
-    lines.append(f"SNOMED CT {rel_label}。以上術語引自本系統安裝的術語版本（僅為引用資料），並非針對特定病人的醫療建議。" if zh else
-                 f"SNOMED CT {rel_label}. Terms are quoted from the terminology release installed on this system; they are reference data, not advice for a specific patient.")
+    lines.append(f"SNOMED CT {rel_label}。{CARD_FOOTER_ZH}" if zh else f"SNOMED CT {rel_label}. {CARD_FOOTER_EN}")
     return lead, "\n\n".join(lines)
+
+
+CARD_FOOTER_EN = "Terms are quoted from the terminology release installed on this system; they are reference data, not advice for a specific patient."
+CARD_FOOTER_ZH = "以上術語引自本系統安裝的術語版本（僅為引用資料），並非針對特定病人的醫療建議。"
+
+
+def card_hash(card: str) -> str:
+    """16 hex of SHA-256 over the card text (UTF-8): identifies the stored span, never reveals it."""
+    return hashlib.sha256(card.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def card_location(start: int, card: str) -> Dict[str, Any]:
+    """retention v2 1214: the keys stored in structured_payload.terminology for the retention purge (offsets are Python str indices of the content)."""
+    return {"card_start": int(start), "card_chars": len(card), "card_sha256": card_hash(card)}
 
 
 # ====================================================================================================================== 5. output-side code check

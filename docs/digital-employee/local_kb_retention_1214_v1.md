@@ -149,6 +149,12 @@ docker exec openelisglobal-digital-employee python -m app.maintenance.kb_retenti
 
 ## SNOMED CT
 
+> **Superseded (2026-12-14, owner decision):** SNOMED CT description text is now
+> purged after `SNOMED_CONTENT_RETENTION_DAYS` (default 30) — see
+> [`local_kb_retention_1214_v2.md`](local_kb_retention_1214_v2.md). DB backup
+> retention: [`db_backup_retention_1214_v1.md`](db_backup_retention_1214_v1.md).
+> The text below is the v1 recommendation, kept for the record.
+
 Recommendation: **not purged by default** (SNOMED descriptions are distributed
 to the member country for use in its systems; it is not the CLSI licence). An
 optional `SNOMED_CONTENT_RETENTION_DAYS` was **not implemented**: the

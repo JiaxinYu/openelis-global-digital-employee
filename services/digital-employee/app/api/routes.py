@@ -665,3 +665,10 @@ async def get_audit_logs(
         "audit_logs": logs,
         "scope": "GLOBAL" if user_ctx.can_view_all_audit_logs() else "SELF",
     }
+
+
+# retention v2 1214: GET /internal/v1/admin/retention + PUT /internal/v1/admin/retention/db-backup (administrators only).  Included here (same prefix and
+# suspension gate) so that app/main.py - a byte-exact patcher output (tests/login-audit) - does not change.
+from app.api.retention_routes import router as _retention_router  # noqa: E402
+
+router.include_router(_retention_router)

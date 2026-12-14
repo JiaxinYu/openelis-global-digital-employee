@@ -624,6 +624,10 @@ class AgentOrchestrator:
         if lit_card:
             final_content = f"{final_content}\n\n{lit_card}"                  # lit-search 1214: the card joins the reply only after both output checks passed
         if snomed_card:                                                        # local-knowledge 1214: same rule for the terminology / guideline cards
+            if isinstance(terminology, dict):
+                # retention v2 1214: where the card sits in the stored content (python str offsets) + a short hash of the card, so the SNOMED retention
+                # purge replaces exactly this span (and can tell when the content no longer matches).  Cards appended later (guideline) do not move it.
+                terminology.update(snomed_lookup.card_location(len(final_content) + 2, snomed_card))
             final_content = f"{final_content}\n\n{snomed_card}"
         if kb_card:
             if isinstance(guideline, dict):

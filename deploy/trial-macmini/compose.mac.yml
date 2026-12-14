@@ -145,9 +145,18 @@ services:
       - AZURE_OPENAI_AUTH_HEADER=${AZURE_OPENAI_AUTH_HEADER:-api-key}
       - AZURE_OPENAI_API=${AZURE_OPENAI_API:-responses}
       - DEPLOYMENT_PRIVACY_MODE=dev_hybrid
+      # retention v2 1214: the service must see the same values as the host rotation script (docs/digital-employee/db_backup_retention_1214_v1.md)
+      - LOCAL_KB_CONTENT_RETENTION_DAYS=${LOCAL_KB_CONTENT_RETENTION_DAYS:-7}
+      - SNOMED_CONTENT_RETENTION_DAYS=${SNOMED_CONTENT_RETENTION_DAYS:-30}
+      - DB_BACKUP_RETENTION_DAYS=${DB_BACKUP_RETENTION_DAYS:-7}
     secrets:
       - source: llm_api_key
         target: llm_api_key
+    logging:                                              # retention v2 1214: container logs are rotated (they carry no answer / document text)
+      driver: json-file
+      options:
+        max-size: "${DE_LOG_MAX_SIZE:-10m}"
+        max-file: "${DE_LOG_MAX_FILE:-3}"
 
   de-bridge:
     image: astai/digital-employee:arm64
