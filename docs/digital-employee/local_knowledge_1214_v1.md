@@ -92,9 +92,9 @@ budget 8 s). Store query cost on synthetic data: see
 - In later turns the guideline card is **not** re-sent to the model
   (`[quoted reference-document text omitted]` in history), so quoted rows do not
   go to Azure on follow-ups.
-- Limitation: the shown card is stored in the DE conversation database like
-  any answer. If that is not acceptable under the licence, retention of
-  conversations must be shortened — decision for the owner (未確認).
+- The shown card is stored in the DE conversation database like any answer,
+  but only for `LOCAL_KB_CONTENT_RETENTION_DAYS` (default 7, owner decision
+  2026-12-14); see "Retention (7 days)" below.
 - With `LLM_PROVIDER=azure_openai` the model sees the tool result of the
   current turn; keep the KB flag off with Azure if rows must not reach Azure at
   all.
@@ -117,7 +117,8 @@ national licence): the RF2 release folder, e.g.
 into the DE container.
 
 Also: which embedding / rerank models oMLX serves (names for `--embed-model`,
-`--rerank-model`), and a decision on conversation retention (above).
+`--rerank-model`). (Conversation retention: decided 2026-12-14, 7 days — see
+"Retention (7 days)".)
 
 ## Ingest (on the Mac)
 
@@ -179,6 +180,28 @@ LOCAL_KB_SUPERSEDED=
 LOCAL_KB_EMBED_URL=
 LOCAL_KB_EMBED_MODEL=
 LOCAL_KB_RERANK_MODEL=
+```
+
+## Retention (7 days)
+
+Owner decision (家鑫, 2026-12-14): conversation content that quotes licensed
+local-guideline text is kept **7 days** only. After that the DE replaces the
+quoted card with a placeholder (zh-TW + English) and keeps only the lead line
+and the citation metadata (document, edition, year, table, pages), so later
+turns of the same conversation and the citation check keep working. The purge
+runs in its own thread every `LOCAL_KB_PURGE_INTERVAL_MINUTES` (default 60),
+also when `LOCAL_KB_ENABLED=false` or `ENABLE_SCHEDULER=false`; audit tables
+are never changed (one counts-only `LOCAL_KB_RETENTION_PURGE` row is appended
+per run that purged something). Manual run:
+`python -m app.maintenance.kb_retention --dry-run`. SNOMED CT cards are not
+purged (recommendation). Details, what is kept, and the residual risks
+(backups, WAL, replicas, logs outside the service, browser tabs):
+[local_kb_retention_1214_v1.md](local_kb_retention_1214_v1.md).
+
+```
+LOCAL_KB_CONTENT_RETENTION_DAYS=7      # 1-3650, whole days
+LOCAL_KB_PURGE_INTERVAL_MINUTES=60     # >= 5
+LOCAL_KB_PURGE_ENABLED=true            # false = content is NOT purged (logged as a warning at start-up)
 ```
 
 ## Rollback

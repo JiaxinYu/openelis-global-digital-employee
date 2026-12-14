@@ -15,6 +15,7 @@ Never logged / audited / returned: the raw model query, the user's text, the gat
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -54,6 +55,20 @@ def set_transport_for_tests(transport: Any) -> None:
 
 
 # ====================================================================================================================== outcome
+_AUDIT_TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{0,48}$")
+
+
+def _audit_token(v: Any) -> Any:
+    """kb-retention 1214: status words / counters the KB answered with go to the audit row only when they ARE short tokens ("no_match", 3,
+    "unavailable:timeout").  Anything else (free text from a remote KB) is stored as "other" + a 12-hex SHA-256 prefix: never document text in an audit row."""
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    s = str(v)
+    if _AUDIT_TOKEN.match(s):
+        return s
+    return "other:" + hashlib.sha256(s.encode("utf-8", "replace")).hexdigest()[:12]
+
+
 @dataclass
 class KbOutcome:
     status: str                                   # ok | empty | unavailable | rejected | disabled
@@ -70,10 +85,10 @@ class KbOutcome:
 
     def audit_summary(self) -> Dict[str, Any]:
         """Sanitised query, counts, statuses, edition ids.  Never the raw model query, the user's text, the key or document text."""
-        return {"query": self.query, **(self.check.summary() if self.check else {}), "mode": self.mode, "status": self.status, "reason": self.reason,
+        return {"query": self.query, **(self.check.summary() if self.check else {}), "mode": self.mode, "status": self.status, "reason": _audit_token(self.reason),
                 "result_count": len(self.items), "superseded": self.superseded,
                 "editions": [f"{e.get('doc_id')}:{e.get('edition')}:{e.get('status')}" for e in self.editions_used][:6],
-                "retrieval": {k: v for k, v in (self.retrieval or {}).items() if k in ("lexical", "structured", "vector", "rerank")},
+                "retrieval": {k: _audit_token(v) for k, v in (self.retrieval or {}).items() if k in ("lexical", "structured", "vector", "rerank")},
                 "latency_ms": self.latency_ms, "injection_dropped": self.injection_dropped}
 
     def public_items(self) -> List[Dict[str, Any]]:

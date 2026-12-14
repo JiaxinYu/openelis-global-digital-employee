@@ -24,6 +24,7 @@ from app.core.privacy import validate_bridge_secret_on_startup, validate_privacy
 from app.db.session import init_db_manager
 from app.hitl.manager import HITLManager
 from app.llm.factory import create_llm_provider
+from app.maintenance.kb_retention import RetentionPurger
 from app.scheduler.service import SchedulerService
 
 logger = logging.getLogger(__name__)
@@ -44,12 +45,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     hitl = HITLManager(cfg, scheduler)
     llm_provider = create_llm_provider(cfg)
     orchestrator = AgentOrchestrator(cfg, llm_provider, analytics, hitl)
+    # kb-retention 1214: own thread, independent of ENABLE_SCHEDULER / LOCAL_KB_ENABLED (LOCAL_KB_PURGE_ENABLED=false is the only off switch)
+    kb_purger = RetentionPurger(cfg, db_manager.create_session, db_manager.agent_engine)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if settings is None:        # production path (module-level `app`, settings from the environment); callers that pass explicit Settings (tests) are not checked
             validate_bridge_secret_on_startup(cfg)
         scheduler.start()
+        kb_purger.start()
         logger.info(
             "Digital MT service started",
             extra={
@@ -75,6 +79,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         try:
             yield
         finally:
+            kb_purger.stop()
             scheduler.shutdown()
             db_manager.dispose()
             oe_audit.dispose()
@@ -97,6 +102,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.state.export_store = export_store
     app.state.analytics = analytics
     app.state.scheduler = scheduler
+    app.state.kb_purger = kb_purger
     app.state.hitl = hitl
     app.state.llm_provider = llm_provider
     app.state.orchestrator = orchestrator

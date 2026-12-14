@@ -40,6 +40,16 @@ releases v3.0/v2.7/v2.6
   from memory. Every lookup is audited, and invented concept codes or guideline
   citations are removed from replies. Rollback is turning the flags off. See
   `docs/digital-employee/local_knowledge_1214_v1.md`.
+- Digital MT assistant: text quoted from licensed local guidelines is kept in
+  conversations for 7 days only (`LOCAL_KB_CONTENT_RETENTION_DAYS`, default 7).
+  After that the answer keeps its first line and the sources (document,
+  edition, table, pages) with a note that the quoted text was removed; asking
+  again looks it up again. The clean-up runs automatically every hour (also
+  when the guideline lookup is switched off) and can be run by hand
+  (`python -m app.maintenance.kb_retention --dry-run`). Audit records are never
+  changed; each clean-up adds one audit entry with counts only. Backups and
+  logs outside the service keep old copies until their own rotation. See
+  `docs/digital-employee/local_kb_retention_1214_v1.md`.
 
 ## v3.3
 
