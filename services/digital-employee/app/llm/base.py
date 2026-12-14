@@ -161,3 +161,7 @@ class LLMProvider(ABC):
         allowed_templates: Optional[List[str]] = None,
     ) -> LLMResponse:
         raise NotImplementedError
+
+    async def ready(self) -> bool:
+        """Is the model endpoint usable right now (GET /internal/v1/health -> assistant_ready)?  Providers without a cheap probe report True."""
+        return True

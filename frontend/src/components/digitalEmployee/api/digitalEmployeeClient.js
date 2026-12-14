@@ -13,6 +13,12 @@ export function getBridgeBaseUrl() {
   return `${serverBase}${BRIDGE_SUBPATH}`;
 }
 
+// GET /health answers 200 also when the model server behind the service is unreachable: assistant_ready === false then means "offline".
+// A missing field (older service) counts as ready.
+export function isAssistantReady(health) {
+  return !(health && health.assistant_ready === false);
+}
+
 export class DigitalEmployeeApiError extends Error {
   constructor({
     status = 0,
@@ -129,11 +135,13 @@ async function requestJson(
           : response.status >= 502
             ? "AGENT_UNAVAILABLE"
             : "HTTP_ERROR");
+    // LLM_BUSY (503): the assistant is answering someone else - shown as a chat message, the service itself is not offline
     const isOffline =
-      response.status === 502 ||
-      response.status === 503 ||
-      response.status === 504 ||
-      code === "AGENT_UNAVAILABLE";
+      code !== "LLM_BUSY" &&
+      (response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504 ||
+        code === "AGENT_UNAVAILABLE");
     throw new DigitalEmployeeApiError({
       status: response.status,
       code,

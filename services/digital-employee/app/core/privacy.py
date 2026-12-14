@@ -107,9 +107,41 @@ def is_local_or_private_url(url: str, extra_local_hosts: Iterable[str] = ()) -> 
     return False
 
 
+# medgemma-switch 1214: the tailnet (Tailscale) address range, RFC 6598 shared address space.  Counted as local ONLY for LLM_PROVIDER=local_openai
+# (our own server reached over the tailnet); what openai_compatible treats as local is deliberately unchanged.
+_TAILNET_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
+def is_tailnet_ip_literal(host: str) -> bool:
+    """True iff ``host`` is an IPv4 literal (or IPv4-mapped IPv6 literal) inside 100.64.0.0/10.  Host names are never resolved."""
+    try:
+        ip_obj = ipaddress.ip_address((host or "").strip().strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _TAILNET_NETWORK
+
+
+def is_local_or_tailnet_url(url: str, extra_local_hosts: Iterable[str] = ()) -> bool:
+    """``is_local_or_private_url`` plus a tailnet IP literal (100.64.0.0/10).  Decided from the URL text only (never DNS)."""
+    if is_local_or_private_url(url, extra_local_hosts=extra_local_hosts):
+        return True
+    try:
+        parsed = urlparse((url or "").strip())
+        hostname = (parsed.hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(hostname) and is_tailnet_ip_literal(hostname)
+
+
 def is_local_llm_endpoint(settings: Settings) -> bool:
-    """Apply ``is_local_or_private_url`` to the configured LLM base URL (honours LOCAL_LLM_HOSTS)."""
+    """Apply ``is_local_or_private_url`` to the configured LLM base URL (honours LOCAL_LLM_HOSTS).
+
+    LLM_PROVIDER=local_openai: the endpoint is LOCAL_LLM_BASE_URL and a tailnet IP literal also counts (``is_local_or_tailnet_url``)."""
     extra = parse_local_llm_hosts(getattr(settings, "local_llm_hosts", ""))
+    if getattr(settings, "llm_provider", "") == "local_openai":
+        return is_local_or_tailnet_url(str(getattr(settings, "local_llm_base_url", "") or ""), extra_local_hosts=extra)
     if extra:
         return is_local_or_private_url(settings.llm_base_url, extra_local_hosts=extra)
     return is_local_or_private_url(settings.llm_base_url)
@@ -137,6 +169,19 @@ def validate_privacy_mode_on_startup(settings: Settings) -> None:
             )
         return
 
+    if settings.llm_provider == "local_openai":
+        if getattr(settings, "local_llm_fallback_to_azure", False):
+            raise RuntimeError(
+                "FAIL-CLOSED PRIVACY VIOLATION: LOCAL_LLM_FALLBACK_TO_AZURE=true would send prompts to a cloud provider; "
+                "it is forbidden when DEPLOYMENT_PRIVACY_MODE='local_only'."
+            )
+        if not getattr(settings, "local_llm_base_url", "") or not is_local_llm_endpoint(settings):
+            raise RuntimeError(
+                "FAIL-CLOSED PRIVACY VIOLATION: LOCAL_LLM_BASE_URL is not clearly localhost, a private-network / tailnet (100.64.0.0/10) IP "
+                "or an allow-listed local host (LOCAL_LLM_HOSTS) in DEPLOYMENT_PRIVACY_MODE='local_only'."
+            )
+        return
+
     raise RuntimeError(
         f"FAIL-CLOSED PRIVACY VIOLATION: Unsupported LLM_PROVIDER='{settings.llm_provider}' in local_only mode."
     )
@@ -150,6 +195,11 @@ def requires_phi_redaction(settings: Settings) -> bool:
         return True
     if settings.llm_provider == "openai_compatible":
         return not is_local_llm_endpoint(settings)
+    if settings.llm_provider == "local_openai":
+        # LOCAL_LLM_PHI_REDACTION=on (default): the same redaction as Azure.  auto: skipped only for a loopback / private / tailnet / allow-listed endpoint.
+        if str(getattr(settings, "local_llm_phi_redaction", "on") or "on").lower() == "auto":
+            return not is_local_llm_endpoint(settings)
+        return True
     return True
 
 

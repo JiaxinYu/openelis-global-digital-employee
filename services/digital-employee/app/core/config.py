@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     )
 
     # LLM settings
-    llm_provider: Literal["mock", "openai_compatible", "azure_openai", "gemini", "anthropic"] = Field(
+    llm_provider: Literal["mock", "openai_compatible", "azure_openai", "gemini", "anthropic", "local_openai"] = Field(
         default="mock",
         alias="LLM_PROVIDER",
     )
@@ -153,6 +153,29 @@ class Settings(BaseSettings):
     # (e.g. "llm-gw.hospital.example,.lan.example"). Built-in: localhost, loopback/private IP literals,
     # ollama, vllm, local-llm, *.local, *.internal. DNS answers are never used to decide.
     local_llm_hosts: str = Field(default="", alias="LOCAL_LLM_HOSTS")
+
+    # medgemma-switch 1214: LLM_PROVIDER=local_openai -> our own OpenAI-compatible server (oMLX on a Mac mini).  Own variable names, so the Azure
+    # LLM_* configuration above stays untouched and a rollback is one variable (LLM_PROVIDER=azure_openai).  See docs/digital-employee/local_llm_provider_1214_v1.md.
+    local_llm_base_url: str = Field(default="", alias="LOCAL_LLM_BASE_URL")                     # e.g. http://<tailnet-ip>:<port>/v1
+    local_llm_model: str = Field(default="medgemma-2-26B-A4B-it-4bit", alias="LOCAL_LLM_MODEL")
+    local_llm_api_key_file: str = Field(default="", alias="LOCAL_LLM_API_KEY_FILE")             # preferred over LOCAL_LLM_API_KEY (never logged)
+    local_llm_api_key: str = Field(default="", alias="LOCAL_LLM_API_KEY")
+    local_llm_timeout_seconds: float = Field(default=75.0, alias="LOCAL_LLM_TIMEOUT_SECONDS")    # read budget per call; keep well under 100 s (Cloudflare) / 120 s (bridge)
+    local_llm_connect_timeout_seconds: float = Field(default=5.0, alias="LOCAL_LLM_CONNECT_TIMEOUT_SECONDS")
+    local_llm_max_tokens: int = Field(default=768, alias="LOCAL_LLM_MAX_TOKENS")
+    local_llm_temperature: float = Field(default=0.1, alias="LOCAL_LLM_TEMPERATURE")
+    local_llm_tools: Literal["auto", "native", "prompt"] = Field(default="auto", alias="LOCAL_LLM_TOOLS")
+    local_llm_max_concurrency: int = Field(default=1, alias="LOCAL_LLM_MAX_CONCURRENCY")         # per process
+    local_llm_queue_wait_seconds: float = Field(default=20.0, alias="LOCAL_LLM_QUEUE_WAIT_SECONDS")
+    local_llm_max_queue: int = Field(default=3, alias="LOCAL_LLM_MAX_QUEUE")                     # callers allowed to wait; one more -> LLM_BUSY
+    local_llm_fallback_to_azure: bool = Field(default=False, alias="LOCAL_LLM_FALLBACK_TO_AZURE")
+    local_llm_phi_redaction: Literal["on", "auto"] = Field(default="on", alias="LOCAL_LLM_PHI_REDACTION")
+    local_llm_ready_cache_seconds: float = Field(default=15.0, alias="LOCAL_LLM_READY_CACHE_SECONDS")
+
+    @field_validator("local_llm_tools", "local_llm_phi_redaction", mode="before")
+    @classmethod
+    def _v_local_lower(cls, v):
+        return str(v).strip().lower() if v is not None else v
 
     # Clinical Privacy Mode: dev_hybrid | local_only
     deployment_privacy_mode: Literal["dev_hybrid", "local_only"] = Field(

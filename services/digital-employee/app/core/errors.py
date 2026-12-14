@@ -50,6 +50,10 @@ ERROR_CATALOG: Dict[str, Dict[str, str]] = {
         "en": "The language model provider is currently unavailable.",
         "zh-TW": "語言模型服務目前暫時無法使用。",
     },
+    "LLM_BUSY": {
+        "en": "The assistant is busy with another request. Please wait a few seconds and try again.",
+        "zh-TW": "目前有其他人正在使用助理，請稍候幾秒再試一次。",
+    },
     "VALIDATION_ERROR": {
         "en": "The request parameters are invalid.",
         "zh-TW": "請求參數格式不正確。",

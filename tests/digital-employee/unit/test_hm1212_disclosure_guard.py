@@ -311,7 +311,7 @@ def test_normal_reply_passes_and_response_and_history_have_no_model_fields(db):
     hist = o.list_conversations(db, AgentUserContext(user_id="7", login_name="syn_user", roles=["Results"]))
     assert MODEL not in json.dumps(hist) and "azure_openai" not in json.dumps(hist)
     chat_rows = _audit(db, "CHAT")
-    assert chat_rows[0].input_summary["llm_provider"] == "azure_openai" and chat_rows[0].input_summary["llm_model"] == MODEL      # kept for the administrator audit view
+    assert chat_rows[0].input_summary["llm_provider"] == "azure_openai" and chat_rows[0].input_summary["llm_model"] == MODEL      # the STORED row keeps them (1214 v2: every audit view shows "assistant" instead)
     assert not _audit(db, "DISCLOSURE_OUTPUT_BLOCK")
 
 
