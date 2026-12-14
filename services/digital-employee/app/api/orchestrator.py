@@ -676,7 +676,7 @@ class AgentOrchestrator:
                 "conversation_id": conv.id,
                 "locale": eff_locale,
                 "redacted_phi_count": llm_resp.redacted_phi_count,
-                "llm_provider": llm_resp.provider,                 # dropped from the non-administrator audit view (ADMIN_ONLY_AUDIT_FIELDS in app/audit/service.py)
+                "llm_provider": llm_resp.provider,                 # stored as is; every audit VIEW hides it (SELF: dropped, administrator: "assistant" - app/audit/service.py)
                 "llm_model": llm_resp.model,
             },
             confirmation_action_id=pending_action["action_id"] if pending_action else None,

@@ -646,7 +646,9 @@ async def get_audit_logs(
     offset: int = Query(default=0, ge=0),
     user_ctx: AgentUserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> Dict[str, Any]:
+    # medgemma-switch 1214 v2: every view (SELF and GLOBAL) is sanitized - no provider / model / host names (app/audit/service.py sanitize_audit_entry)
     logs = query_audit_logs(
         db,
         user_ctx,
@@ -657,6 +659,7 @@ async def get_audit_logs(
         to_ts=to_ts,
         limit=limit,
         offset=offset,
+        settings=settings,
     )
     return {
         "audit_logs": logs,

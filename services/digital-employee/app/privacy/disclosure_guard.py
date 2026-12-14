@@ -321,6 +321,12 @@ _CLUSTER_TERMS = ("hitl", "rbac", "sqlguard", "csrf", "autosubmit", "promptinjec
 _INTERNAL_LITERALS = ("azure_openai", "openai_compatible", "local_openai", "dev_hybrid", "local_only", "local-rules-classifier")
 
 
+def _is_distinctive_name(name: str) -> bool:
+    """A configured name (model id, host) that cannot be an ordinary word: it carries a digit / separator or is long - and has at least 4 letters / digits."""
+    c = og.compact(name)
+    return (bool(re.search(r"[\d_\-.]", og.fold(name))) or len(c) >= 10) and len(c) >= 4
+
+
 @dataclass
 class Finding:
     rule: str
@@ -418,11 +424,10 @@ class Fingerprint:
 
     def _add_name(self, name: str) -> None:
         """A configured name is only usable as a needle when it cannot be an ordinary word: it carries a digit / separator, or is long."""
+        if not _is_distinctive_name(name):
+            return
         n = og.fold(name)
         c = og.compact(name)
-        distinctive = bool(re.search(r"[\d_\-.]", n)) or len(c) >= 10
-        if not distinctive or len(c) < 4:
-            return
         if len(c) >= 6:
             if c not in self.names_compact:
                 self.names_compact.append(c)
@@ -651,3 +656,76 @@ def runtime_info(settings: Any) -> Dict[str, Any]:
             "phi_redaction": str(getattr(settings, "local_llm_phi_redaction", "on")),
         }
     return info
+
+
+# ====================================================================================================================== audit read path (medgemma-switch 1214 v2)
+# The audit rows store what really happened (llm_provider / llm_model of a CHAT row, a provider error text, ...) and the append-only chain is never rewritten.
+# Every audit VIEW (SELF and administrator) is passed through scrub_audit_value() on the way out: a token that names the model host / vendor / model id, the tailnet
+# address or the gateway / oMLX port is replaced by a neutral label; the rest of the text stays as it is.  The real runtime stays available to administrators
+# through runtime_info() (/internal/v1/admin/assistant/runtime) only.
+AUDIT_NEUTRAL = "assistant"
+_AUDIT_TOKEN_CH = r"[A-Za-z0-9_.\-]"                                       # a hit is widened to its whole token: "azure_openai", "gpt-6-luna", "medgemma-2-26B-A4B-it-4bit"
+# the D4 / D3 vocabulary of this module, in the "always a runtime name" form an audit field needs (a bare "azure" / "gemma" / "mlx" counts here: audit fields are
+# codes and summaries written by the service, not laboratory free text) - provider literals of _INTERNAL_LITERALS + the unambiguous compact vendor words.
+_AUDIT_WORDS = tuple(dict.fromkeys(("azure", "openai", "gemma", "omlx", "mlx") + tuple(x for x in _INTERNAL_LITERALS if "openai" in x) + _VENDOR_COMPACT))
+_AUDIT_GPT = r"gpt(?:-|[_.]?\d)"                                         # gpt-4o / gpt-6-luna / gpt4; a bare "GPT" (the liver enzyme) is not a model name
+_TAILNET_IP = r"100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"  # 100.64.0.0/10 (Tailscale / CGNAT)
+_AUDIT_PORTS = ("11711", "11712")                                       # oMLX / the authenticated gateway on the 32GB Mac
+_AUDIT_RX_CACHE: Dict[Tuple[str, ...], Tuple["re.Pattern[str]", "re.Pattern[str]", "re.Pattern[str]"]] = {}
+
+
+def _audit_patterns(settings: Any) -> Tuple["re.Pattern[str]", "re.Pattern[str]", "re.Pattern[str]"]:
+    key = tuple(str(getattr(settings, a, "") or "") for a in ("llm_model", "guard_llm_judge_model", "llm_base_url", "local_llm_model", "local_llm_base_url"))
+    hit = _AUDIT_RX_CACHE.get(key)
+    if hit is not None:
+        return hit
+    names = sorted({n for n in Fingerprint._configured_names(settings) if _is_distinctive_name(n)}, key=len, reverse=True)
+    alts = [re.escape(n) for n in names] + [re.escape(w) for w in _AUDIT_WORDS] + [_AUDIT_GPT]
+    words = re.compile(rf"{_AUDIT_TOKEN_CH}*(?:{'|'.join(alts)}){_AUDIT_TOKEN_CH}*", re.I)
+    ips, ports = [_TAILNET_IP], list(_AUDIT_PORTS)
+    for attr in ("llm_base_url", "local_llm_base_url"):
+        try:
+            u = urlparse(str(getattr(settings, attr, "") or ""))
+            host, port = (u.hostname or ""), u.port
+        except ValueError:
+            continue
+        if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host) and not host.startswith("127."):
+            ips.append(re.escape(host))
+        if port and port not in (80, 443) and str(port) not in ports:
+            ports.append(str(port))
+    addr = re.compile(rf"(?<![\d.])(?:{'|'.join(ips)})(?::\d{{1,5}})?(?!\d)")
+    port_rx = re.compile(rf"(?<!\d)(?:{'|'.join(ports)})(?!\d)")
+    if len(_AUDIT_RX_CACHE) > 16:
+        _AUDIT_RX_CACHE.clear()
+    _AUDIT_RX_CACHE[key] = (words, addr, port_rx)
+    return words, addr, port_rx
+
+
+def _neutral_token(m: "re.Match[str]") -> str:
+    tok = m.group(0)
+    core = tok.strip(".-")
+    if not core:
+        return tok
+    lead = tok[: len(tok) - len(tok.lstrip(".-"))]
+    return lead + AUDIT_NEUTRAL + tok[len(lead) + len(core):]                # sentence punctuation around the token is kept
+
+
+def scrub_audit_text(text: str, settings: Any = None) -> str:
+    """*text* with every model / vendor / provider / host / tailnet-address / gateway-port token replaced by AUDIT_NEUTRAL (other text unchanged)."""
+    if not text:
+        return text
+    words, addr, port_rx = _audit_patterns(settings)
+    out = addr.sub(AUDIT_NEUTRAL, text)
+    out = words.sub(_neutral_token, out)
+    return port_rx.sub(AUDIT_NEUTRAL, out)
+
+
+def scrub_audit_value(obj: Any, settings: Any = None) -> Any:
+    """A NEW copy of *obj* (str / nested dict / list / tuple) with scrub_audit_text() applied to every string (dict keys included).  Never mutates *obj*."""
+    if isinstance(obj, str):
+        return scrub_audit_text(obj, settings)
+    if isinstance(obj, dict):
+        return {(scrub_audit_text(k, settings) if isinstance(k, str) else k): scrub_audit_value(v, settings) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [scrub_audit_value(v, settings) for v in obj]
+    return obj
