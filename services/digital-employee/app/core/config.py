@@ -189,6 +189,27 @@ class Settings(BaseSettings):
     lit_search_rate_per_second: float = Field(default=3.0, alias="LIT_SEARCH_RATE_PER_SECOND")       # capped at 3 without / 10 with an NCBI key
     lit_search_https_proxy: str = Field(default="", alias="LIT_SEARCH_HTTPS_PROXY")                  # optional egress proxy (same idea as LLM_HTTPS_PROXY)
 
+    # local-knowledge 1214: SNOMED CT lookup (read-only SQLite built by tools/snomed/ingest_rf2_v1.py) and the local guideline knowledge base.  Both off by
+    # default (tool not advertised, a model-produced call is refused).  See docs/digital-employee/local_knowledge_1214_v1.md.
+    snomed_lookup_enabled: bool = Field(default=False, alias="SNOMED_LOOKUP_ENABLED")
+    snomed_db_path: str = Field(default="", alias="SNOMED_DB_PATH")                                  # e.g. /data/snomed/snomed_tw_20260901_v1.sqlite (read-only mount)
+    local_kb_enabled: bool = Field(default=False, alias="LOCAL_KB_ENABLED")
+    local_kb_mode: Literal["remote", "local"] = Field(default="remote", alias="LOCAL_KB_MODE")        # remote = KB service behind the gateway on the 32GB Mac
+    local_kb_url: str = Field(default="", alias="LOCAL_KB_URL")                                      # e.g. http://100.80.13.64:11712 (gateway base, no path)
+    local_kb_key_file: str = Field(default="", alias="LOCAL_KB_KEY_FILE")                            # "" -> LOCAL_LLM_API_KEY_FILE (same gateway key); never logged
+    local_kb_db_path: str = Field(default="", alias="LOCAL_KB_DB_PATH")                              # mode=local only (dev / tests)
+    local_kb_top_k: int = Field(default=4, alias="LOCAL_KB_TOP_K")                                   # hard max 8 in code
+    local_kb_timeout_seconds: float = Field(default=20.0, alias="LOCAL_KB_TIMEOUT_SECONDS")
+    local_kb_superseded: str = Field(default="", alias="LOCAL_KB_SUPERSEDED")                        # "DOC-ID:edition,..." forced superseded (adds the warning)
+    local_kb_embed_url: str = Field(default="", alias="LOCAL_KB_EMBED_URL")                          # mode=local only: OpenAI-compatible base URL for /v1/embeddings
+    local_kb_embed_model: str = Field(default="", alias="LOCAL_KB_EMBED_MODEL")
+    local_kb_rerank_model: str = Field(default="", alias="LOCAL_KB_RERANK_MODEL")                    # "" = no rerank call
+
+    @field_validator("local_kb_mode", mode="before")
+    @classmethod
+    def _v_kb_mode_lower(cls, v):
+        return str(v).strip().lower() if v is not None else v
+
     # Clinical Privacy Mode: dev_hybrid | local_only
     deployment_privacy_mode: Literal["dev_hybrid", "local_only"] = Field(
         default="dev_hybrid",

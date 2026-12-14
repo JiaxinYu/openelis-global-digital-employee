@@ -153,6 +153,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
         system_prompt = self._build_system_prompt(locale, page_context, allowed_templates)
         system_prompt += "\n" + prompt_policy.AZURE_RULE_6 + prompt_policy.AZURE_RULE_6_TZ.format(tz=self.settings.default_timezone)
         system_prompt += prompt_policy.lit_rule(self.settings)                  # lit-search 1214: rule 7 only when LIT_SEARCH_ENABLED
+        system_prompt += prompt_policy.local_knowledge_rules(self.settings)     # local-knowledge 1214: rules 8 / 9 only with their flags
         system_prompt = prompt_policy.harden(system_prompt, self.settings)      # layer (b): confidentiality clause + canary
         outbound: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}, *messages]
         redacted_count = 0

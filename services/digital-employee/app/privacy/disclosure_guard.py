@@ -601,6 +601,8 @@ _PUBLIC_TOOL = {
     "propose_schedule": "schedule", "propose_webhook": "webhook", "propose_form_fill": "form", "FormActionBridge": "form", "webhook_test": "webhook",
     "guardrails": "safety", "disclosure_guard": "safety", "chat": "chat", "export_csv": "export", "export_pdf": "export",
     "search_literature": "literature",                                  # lit-search 1214 (app.llm.base.LIT_SEARCH_TOOL_NAME)
+    "lookup_snomed": "terminology",                                     # local-knowledge 1214 (app.llm.base.SNOMED_TOOL_NAME)
+    "search_local_guidelines": "guideline",                             # local-knowledge 1214 (app.llm.base.LOCAL_KB_TOOL_NAME)
 }
 
 

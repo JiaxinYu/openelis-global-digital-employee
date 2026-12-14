@@ -363,6 +363,7 @@ class LocalOpenAIProvider(LLMProvider):
         sp = OpenAICompatibleProvider._build_system_prompt(locale, page_context, allowed_templates)
         sp += "\n" + prompt_policy.AZURE_RULE_6 + prompt_policy.AZURE_RULE_6_TZ.format(tz=getattr(self.settings, "default_timezone", "UTC"))
         sp += prompt_policy.lit_rule(self.settings)                              # lit-search 1214: rule 7 only when LIT_SEARCH_ENABLED
+        sp += prompt_policy.local_knowledge_rules(self.settings)                 # local-knowledge 1214: rules 8 / 9 only with their flags
         if prompt_tools:
             sp += "\n" + prompt_policy.tool_protocol_block(self.settings)
         return prompt_policy.harden(sp, self.settings)

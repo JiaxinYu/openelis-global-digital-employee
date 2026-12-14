@@ -36,7 +36,8 @@ class OpenAICompatibleProvider(LLMProvider):
         page_context: Optional[Dict[str, Any]] = None,
         allowed_templates: Optional[List[str]] = None,
     ) -> LLMResponse:
-        system_prompt = prompt_policy.harden(self._build_system_prompt(locale, page_context, allowed_templates) + prompt_policy.lit_rule(self.settings), self.settings)
+        system_prompt = prompt_policy.harden(self._build_system_prompt(locale, page_context, allowed_templates) + prompt_policy.lit_rule(self.settings)
+                                             + prompt_policy.local_knowledge_rules(self.settings), self.settings)        # local-knowledge 1214
         outbound_messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             *messages,
