@@ -23,6 +23,12 @@ releases v3.0/v2.7/v2.6
   native support, and the hide-model guard extended to the new model and host;
   rollback is `LLM_PROVIDER=azure_openai`. See
   `docs/digital-employee/local_llm_provider_1214_v1.md`.
+- Digital MT assistant: optional literature / guideline lookup (PubMed and
+  Europe PMC, off by default: `LIT_SEARCH_ENABLED=true`). Answers list only the
+  articles the sources returned (PMID link, title, journal, publication date),
+  the search words are stripped of personal data before they leave, every
+  lookup is audited, and invented PMIDs / DOIs are removed from replies. See
+  `docs/digital-employee/lit_search_1214_v1.md`.
 
 ## v3.3
 

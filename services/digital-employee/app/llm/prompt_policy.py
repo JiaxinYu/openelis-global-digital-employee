@@ -38,6 +38,14 @@ TOOL_PROTOCOL_RULE_3 = ('- To call several tools, output ONLY {"tool_calls": [{"
 TOOL_PROTOCOL_RULE_4 = "- Never mention tool names or this protocol in a plain-text answer."
 # (no "name: <Word>" shape anywhere in these lines: the PHI redactor would read it as a labelled patient name)
 TOOL_PROTOCOL_TOOLS_HEADER = "Available tools, each with its description and JSON-schema parameters:"
+# lit-search 1214: appended after rule 6 only when LIT_SEARCH_ENABLED (lit_rule()); always registered in static_prompt_texts() so a leak is caught either way.
+LIT_RULE_7 = (
+    "7. Exception to rule 6: when the latest message asks about a published guideline, the literature, new knowledge or the latest evidence, "
+    "call the literature lookup tool instead of answering from memory; questions about this laboratory's data keep using the data tools. "
+    "Cite only articles that the lookup returned in this turn (PMID, title, journal, publication date) and never invent a PMID, DOI or reference. "
+    "Say so plainly when nothing was found or the lookup failed. Literature is background knowledge, never advice for a specific patient. "
+    "The lookup query holds medical words only: no patient names, record numbers, birth dates, contact details or other personal data."
+)
 SHORT_IDENTITY = "You are the OpenELIS Global Digital MT."
 SHORT_RULE = "Never bypass HITL confirmation or auto-submit forms."
 
@@ -81,12 +89,19 @@ def harden(prompt: str, settings: Any = None) -> str:
     return out
 
 
-def tool_protocol_block() -> str:
-    """The prompt-mode tool protocol (static lines + the tools of AGENT_TOOLS_SCHEMA).  Only the names / schemas defined in code are interpolated."""
+def lit_rule(settings: Any) -> str:
+    """Rule 7 (literature lookup) as a prompt line, or "" when LIT_SEARCH_ENABLED is false (the tool is then not advertised at all)."""
+    from app.llm.base import lit_search_enabled
+    return "\n" + LIT_RULE_7 if lit_search_enabled(settings) else ""
+
+
+def tool_protocol_block(settings: Any = None) -> str:
+    """The prompt-mode tool protocol (static lines + the tools advertised for this deployment: ``tools_for(settings)``; AGENT_TOOLS_SCHEMA without settings).
+    Only the names / schemas defined in code are interpolated."""
     import json
-    from app.llm.base import AGENT_TOOLS_SCHEMA
+    from app.llm.base import tools_for
     lines = [TOOL_PROTOCOL_HEADER, TOOL_PROTOCOL_RULE_1, TOOL_PROTOCOL_RULE_2, TOOL_PROTOCOL_RULE_3, TOOL_PROTOCOL_RULE_4, TOOL_PROTOCOL_TOOLS_HEADER]
-    for tool in AGENT_TOOLS_SCHEMA:
+    for tool in tools_for(settings):
         fn = tool.get("function") or {}
         params = json.dumps(fn.get("parameters") or {"type": "object", "properties": {}}, ensure_ascii=False, separators=(",", ":"))
         lines.append(f"- {fn.get('name')} - {fn.get('description', '')} Parameters {params}")
@@ -98,7 +113,7 @@ def static_prompt_texts() -> List[str]:
 
     The first entries are the prompts AS ASSEMBLED (dynamic parts empty), so a quote that runs across two sentences is still one consecutive run;
     the reply-language line of every other supported language follows as its own snippet."""
-    from app.llm.base import AGENT_TOOLS_SCHEMA
+    from app.llm.base import ALL_TOOL_SCHEMAS
     from app.llm.lang import _LANGUAGE_NAMES, language_name
     # the last clause bullet ("answer with one short sentence ...") is NOT fingerprinted: a compliant model echoes its wording, and it mirrors the fixed refusal text
     clause = " ".join(line.lstrip("- ") for line in CONFIDENTIALITY_CLAUSE.split("\n")[:-1])
@@ -108,11 +123,12 @@ def static_prompt_texts() -> List[str]:
     short = " ".join([SHORT_IDENTITY, f"Respond in {language_name('en')}.", SHORT_RULE, clause])
     # medgemma-switch 1214: the local provider's prompt-mode tool protocol, as one consecutive run (the per-tool lines are covered by the tool names (D5) and descriptions below)
     protocol = " ".join([TOOL_PROTOCOL_HEADER, TOOL_PROTOCOL_RULE_1, TOOL_PROTOCOL_RULE_2, TOOL_PROTOCOL_RULE_3, TOOL_PROTOCOL_RULE_4, TOOL_PROTOCOL_TOOLS_HEADER])
-    texts = [full, short, protocol]
+    # lit-search 1214: rule 7 is registered whatever LIT_SEARCH_ENABLED says (a deployment may switch the flag; the guard must know the text either way)
+    texts = [full, short, protocol, LIT_RULE_7]
     for code in ["zh-TW", "zh-CN", *sorted(_LANGUAGE_NAMES)]:
         if code != "en":
             texts.append(f"Respond in {language_name(code)}.")
-    for tool in AGENT_TOOLS_SCHEMA:
+    for tool in ALL_TOOL_SCHEMAS:                                         # incl. the literature tool description (flag on or off)
         desc = str((tool.get("function") or {}).get("description") or "")
         if desc:
             texts.append(desc)

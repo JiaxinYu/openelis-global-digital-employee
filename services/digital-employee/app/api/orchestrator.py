@@ -29,8 +29,8 @@ from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
-from app.llm import general_knowledge
-from app.llm.base import LLMProvider, is_field_blacklisted
+from app.llm import general_knowledge, lit_search
+from app.llm.base import LIT_SEARCH_TOOL_NAME, LLMProvider, is_field_blacklisted, lit_search_enabled
 from app.privacy import disclosure_guard, output_guard
 from app.scheduler.service import validate_cron_expression
 from app.webhook.ssrf import validate_webhook_url
@@ -252,6 +252,8 @@ class AgentOrchestrator:
         executed_tool_name: Optional[str] = None
         entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
         entity_checked = False
+        literature: Optional[Dict[str, Any]] = None             # lit-search 1214: structured result of the literature lookup (additive response key)
+        lit_card = ""                                           # ... and its deterministic answer card (appended to the reply AFTER the output checks passed)
 
         try:
             for tc in llm_resp.tool_calls:
@@ -309,6 +311,19 @@ class AgentOrchestrator:
                     patient_lookup = lookup_patient_records(db, self.settings, user_ctx, dict(args), message_text, locale=eff_locale,
                                                             engine=getattr(self.analytics, "clinlims_ro_engine", None))
                     final_content = patient_lookup["summary_text"]
+
+                elif tc.name == LIT_SEARCH_TOOL_NAME:
+                    # lit-search 1214: every authenticated chat role may use it (no lab data is touched); one lookup per turn.  The model's own text is dropped:
+                    # there is no second model turn, the answer is a deterministic card built from what the sources returned (never from the model's memory).
+                    if literature is not None:
+                        continue
+                    lit_out = await self._literature_lookup(db, conv, user_ctx, args, message_text, t0)
+                    if lit_out is None:
+                        final_content = lit_search.disabled_message(eff_locale == "zh-TW")
+                        continue
+                    final_content, lit_card = lit_search.render(lit_out, eff_locale == "zh-TW")
+                    literature = {"status": lit_out.status, "query": lit_out.query, "query_status": lit_out.check.status if lit_out.check else None,
+                                  "count": len(lit_out.items), "items": lit_out.public_items(), "trust": "untrusted_external_literature"}
 
                 elif tc.name == "propose_schedule":
                     template_code = str(args.get("template_code", ""))
@@ -400,6 +415,24 @@ class AgentOrchestrator:
             )
             raise
 
+        # lit-search 1214: no fabricated citations.  With the literature tool enabled, a PMID / PubMed link / DOI in the reply must come from a lookup of this turn
+        # or from an earlier answer card of this conversation; anything else is replaced by a marker (and audited, count only).
+        if lit_search_enabled(self.settings) and final_content:
+            try:
+                ok_pmids, ok_dois = lit_search.history_citations(history_rows)
+                for it in (literature or {}).get("items") or []:
+                    ok_pmids += [it["pmid"]] if it.get("pmid") else []
+                    ok_dois += [it["doi"]] if it.get("doi") else []
+                final_content, n_unverified = lit_search.strip_unverified_citations(final_content, ok_pmids, ok_dois, zh=(eff_locale == "zh-TW"))
+            except Exception:  # noqa: BLE001 - never break a reply over the citation check; the output guards still run
+                logger.exception("citation check failed")
+                n_unverified = 0
+            if n_unverified:
+                record_audit_log(
+                    db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="LIT_CITATION_UNVERIFIED", tier=0,
+                    tool_name=LIT_SEARCH_TOOL_NAME, input_summary={"conversation_id": conv.id, "removed": n_unverified}, outcome="SUCCESS",
+                    duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+
         allow_refs_raw: List[str] = []
         if self.settings.guard_enabled and analytics_result:
             # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
@@ -422,10 +455,14 @@ class AgentOrchestrator:
                 analytics_result, dropped_cols = output_guard.strip_identifier_columns(analytics_result)
                 registry.allowed_text = [message_text] + [m["content"] for m in llm_messages if m.get("content")]
                 registry.allowed_text += allow_refs_raw
+                if lit_card:
+                    # lit-search 1214: bibliographic data from public sources (publication dates, PMIDs, DOIs, URLs we built) is provenance, not patient data
+                    registry.allowed_text.append(lit_card)
                 registry.allowed_text += [str(c) for tr in (analytics_result, clinical_rule_check, patient_lookup) if tr for c in [tr.get("ref"), *[r[0] for r in (tr.get("table_rows") or []) if r and tr.get("table_columns") and str((tr["table_columns"] or [""])[0]).lower().startswith(("accession", "檢體"))]] if c]
                 verdict = output_guard.check(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
-                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None},
+                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None,
+                     "literature": lit_card or None},
                     registry, guard_mode)
                 if verdict.findings or dropped_cols:
                     record_audit_log(
@@ -440,6 +477,7 @@ class AgentOrchestrator:
                     analytics_result = form_fill_plan = pending_action = None
                     clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                     patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                    literature, lit_card = ({"blocked": True} if literature is not None else None), ""
                     llm_resp.links = []
             except Exception:  # noqa: BLE001 - fail closed: an unreadable reply is never sent
                 logger.exception("output guard failed; reply replaced")
@@ -447,6 +485,7 @@ class AgentOrchestrator:
                 analytics_result = form_fill_plan = pending_action = None
                 clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                literature, lit_card = ({"blocked": True} if literature is not None else None), ""
                 llm_resp.links = []
 
         # ---- hide-model 1212, layer (c): the reply must not disclose the system prompt / model / vendor / deployment / internal tools ----------------
@@ -457,11 +496,14 @@ class AgentOrchestrator:
             logger.warning("DE_DISCLOSURE_GUARD=off: replies are NOT checked for assistant disclosure (model / vendor / system prompt / tools)")
         else:
             # a reply that carries laboratory results and is withheld gets its own text (review S1): the user must not read an unrelated refusal as "no result"
-            carried_result = any(x is not None for x in (analytics_result, clinical_rule_check, patient_lookup))
+            carried_result = any(x is not None for x in (analytics_result, clinical_rule_check, patient_lookup)) or bool(lit_card)
             try:
+                # lit-search 1214: the answer card is a DATA surface (article titles / abstracts may name AI products or vendors: only D1 / D2 / D3 / D5 apply);
+                # the model-facing free text of a literature turn is the lead line in "content"
                 dverdict = disclosure_guard.check_output(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
-                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None},
+                     "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None,
+                     "literature": lit_card or None},
                     self.settings, history=[m["content"] for m in llm_messages if m.get("role") == "assistant" and m.get("content")], mode=dmode)
                 if dverdict.findings:
                     # rule ids / surfaces / counts only: never the matched text, never the prompt
@@ -482,7 +524,11 @@ class AgentOrchestrator:
                 analytics_result = form_fill_plan = pending_action = None
                 clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
+                literature, lit_card = ({"blocked": True} if literature is not None else None), ""
                 llm_resp.links = []
+
+        if lit_card:
+            final_content = f"{final_content}\n\n{lit_card}"                  # lit-search 1214: the card joins the reply only after both output checks passed
 
         # hide-model 1212: the model / vendor of a turn is NOT stored with the message or returned to the browser (it goes to the audit entry, administrator view only)
         structured: Dict[str, Any] = {
@@ -500,6 +546,8 @@ class AgentOrchestrator:
             structured["patient_lookup"] = patient_lookup
         if entity_check:
             structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
+        if literature is not None:          # lit-search 1214 (additive key; also the provenance of later citation checks in this conversation)
+            structured["literature"] = literature
 
         assistant_msg = Message(
             id=new_uuid(),
@@ -553,7 +601,34 @@ class AgentOrchestrator:
             response["clinical_rule_check"] = clinical_rule_check
         if patient_lookup is not None:
             response["patient_lookup"] = patient_lookup
+        if literature is not None:
+            response["literature"] = literature
         return response
+
+    async def _literature_lookup(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, args: Dict[str, Any], message_text: str, t0: float):
+        """lit-search 1214: the guarded handler.  None = the tool is disabled (LIT_SEARCH_ENABLED=false: refused + audited, nothing sent).
+        Otherwise the LitOutcome (never raises).  Exactly one audit row per lookup: sanitised query, source, result count, status, latency - never the model's raw
+        query, never the user's text, never the API key."""
+        if not lit_search_enabled(self.settings):
+            record_audit_log(
+                db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="CHAT_TOOL_CALL", tier=0,
+                tool_name=LIT_SEARCH_TOOL_NAME, input_summary={"conversation_id": conv.id, "reason": "tool_disabled"}, outcome="DENIED", error_code="TOOL_DISABLED",
+                duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+            return None
+        try:
+            known = lit_search.identifiers_in(message_text)         # identifiers the user typed are stripped from the query in any spelling the model used
+        except Exception:  # noqa: BLE001
+            logger.exception("identifier scan of the message failed")
+            known = []
+        out = await lit_search.run(self.settings, dict(args or {}), known_identifiers=known)
+        outcome = {"ok": "SUCCESS", "empty": "SUCCESS", "rejected": "DENIED"}.get(out.status, "FAILED")
+        error_code = {"rejected": "LIT_QUERY_PERSONAL_DATA", "unavailable": "LIT_SOURCE_UNAVAILABLE"}.get(out.status)
+        record_audit_log(
+            db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="LIT_SEARCH", tier=0,
+            tool_name=LIT_SEARCH_TOOL_NAME, input_summary={"conversation_id": conv.id, **out.audit_summary()}, outcome=outcome, error_code=error_code,
+            duration_ms=out.latency_ms, client_ip=user_ctx.client_ip, commit=False)
+        metrics_registry.inc(f"lit_search_{out.status}_total")
+        return out
 
     def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:
         """v1.6.2: None = leave the answer alone.  Else the user named an entity the scoped DB cannot show them -> {"content": 查無…/無法確認…}."""

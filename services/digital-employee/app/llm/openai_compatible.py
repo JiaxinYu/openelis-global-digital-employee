@@ -11,7 +11,7 @@ from app.llm.lang import language_name
 from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import PHIRedactor, requires_phi_redaction
-from app.llm.base import AGENT_TOOLS_SCHEMA, LLMProvider, LLMResponse, LLMToolCall
+from app.llm.base import AGENT_TOOLS_SCHEMA, LLMProvider, LLMResponse, LLMToolCall, tools_for  # noqa: F401 - AGENT_TOOLS_SCHEMA kept for importers
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class OpenAICompatibleProvider(LLMProvider):
         page_context: Optional[Dict[str, Any]] = None,
         allowed_templates: Optional[List[str]] = None,
     ) -> LLMResponse:
-        system_prompt = prompt_policy.harden(self._build_system_prompt(locale, page_context, allowed_templates), self.settings)
+        system_prompt = prompt_policy.harden(self._build_system_prompt(locale, page_context, allowed_templates) + prompt_policy.lit_rule(self.settings), self.settings)
         outbound_messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             *messages,
@@ -54,7 +54,7 @@ class OpenAICompatibleProvider(LLMProvider):
         body: Dict[str, Any] = {
             "model": self.model,
             "messages": outbound_messages,
-            "tools": AGENT_TOOLS_SCHEMA,
+            "tools": tools_for(self.settings),           # lit-search 1214: + the literature tool only when LIT_SEARCH_ENABLED
             "tool_choice": "auto",
             "temperature": 0.1,
         }
