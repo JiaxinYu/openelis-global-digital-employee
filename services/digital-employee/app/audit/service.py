@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -7,9 +8,10 @@ from sqlalchemy import Select, desc, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import AgentUserContext
+from app.core.config import get_settings
 from app.core.privacy import scrub_sensitive_data
 from app.db.models import AuditLog, new_uuid, utcnow
-from app.privacy.disclosure_guard import public_tool_name
+from app.privacy.disclosure_guard import AUDIT_NEUTRAL, public_tool_name, scrub_audit_text, scrub_audit_value
 
 
 def record_audit_log(
@@ -66,8 +68,10 @@ def query_audit_logs(
     to_ts: Optional[datetime] = None,
     limit: int = 100,
     offset: int = 0,
+    settings: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Query audit logs scoped strictly by OpenELIS RBAC (FR-007.3)."""
+    """Query audit logs scoped strictly by OpenELIS RBAC (FR-007.3).  Every returned entry is sanitized (sanitize_audit_entry); *settings* supplies the
+    configured model ids / endpoints for that (default: get_settings())."""
     stmt: Select[tuple[AuditLog]] = select(AuditLog)
 
     if user_ctx.can_view_all_audit_logs():
@@ -91,8 +95,9 @@ def query_audit_logs(
     stmt = stmt.order_by(desc(AuditLog.timestamp)).offset(safe_offset).limit(safe_limit)
 
     rows = db.execute(stmt).scalars().all()
-    out = [serialize_audit_log(r) for r in rows]
-    if not user_ctx.can_view_all_audit_logs():
+    out = [serialize_audit_log(r) for r in rows]          # copies: nothing below can reach the ORM rows (the stored rows / oe_audit chain never change)
+    admin = user_ctx.can_view_all_audit_logs()
+    if not admin:
         for entry in out:                                   # T33-BR5-2-09: the SELF view hides internal audit fields (key id / keyed reference hash)
             entry["input_summary"] = mask_internal_audit_fields(entry.get("input_summary"))
             if str(entry.get("action_type") or "").startswith(DISCLOSURE_ACTION_PREFIX):
@@ -101,13 +106,44 @@ def query_audit_logs(
                 entry["input_summary"] = {}
                 entry["error_code"] = None
             entry["tool_name"] = public_tool_name(entry.get("tool_name"))     # hide-model 1212: internal tool / function names are not shown to non-administrators
+    if settings is None:
+        try:
+            settings = get_settings()
+        except Exception:  # noqa: BLE001 - the static lexicon still applies without the configured names
+            settings = None
+    return [sanitize_audit_entry(e, admin=admin, settings=settings) for e in out]
+
+
+def sanitize_audit_entry(entry: Dict[str, Any], *, admin: bool, settings: Any = None) -> Dict[str, Any]:
+    """medgemma-switch 1214 v2 (owner decision): EVERY audit view - SELF and administrator - names no provider / model / host / tailnet address.
+    The administrator view keeps the llm_provider / llm_model keys (same JSON shape) with the neutral value AUDIT_NEUTRAL; the SELF view has already
+    dropped them (mask_internal_audit_fields).  tool_name / error_code / input_summary strings are scrubbed token by token (scrub_audit_value).
+    Read path only: returns a new dict, the stored row is never touched.  The real runtime: /internal/v1/admin/assistant/runtime (administrators)."""
+    out = dict(entry)
+    summary = out.get("input_summary")
+    if admin:
+        summary = neutralize_runtime_fields(summary)
+    out["input_summary"] = scrub_audit_value(summary, settings)
+    for k in ("tool_name", "error_code"):
+        if isinstance(out.get(k), str):
+            out[k] = scrub_audit_text(out[k], settings)
     return out
+
+
+def neutralize_runtime_fields(obj: Any) -> Any:
+    """Copy of *obj* (nested dict / list) with every ADMIN_ONLY_AUDIT_FIELDS value (None stays None) replaced by AUDIT_NEUTRAL - keys kept."""
+    if isinstance(obj, dict):
+        return {k: (AUDIT_NEUTRAL if k in ADMIN_ONLY_AUDIT_FIELDS and v is not None else neutralize_runtime_fields(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [neutralize_runtime_fields(v) for v in obj]
+    return obj
 
 
 # internal audit-correlation fields: only the Global Administrator view shows them (T33-BR5-2-09)
 INTERNAL_AUDIT_FIELDS = frozenset({"key_id", "ref_hmac_sha256_16", "ref_sha256_16"})
 # hide-model 1212: the model / vendor recorded with each CHAT entry is administrator-only as well.  These keys are REMOVED from the SELF view (not masked):
 # a user-facing response must not even carry a field that says "there is a model name here".
+# medgemma-switch 1214 v2: the administrator view keeps the keys but shows AUDIT_NEUTRAL as their value (sanitize_audit_entry).
 ADMIN_ONLY_AUDIT_FIELDS = frozenset({"llm_provider", "llm_model"})
 MASKED = "[hidden]"
 DISCLOSURE_ACTION_PREFIX = "DISCLOSURE_"
@@ -133,7 +169,7 @@ def serialize_audit_log(row: AuditLog) -> Dict[str, Any]:
         "action_type": row.action_type,
         "tier": row.tier,
         "tool_name": row.tool_name,
-        "input_summary": row.input_summary or {},
+        "input_summary": copy.deepcopy(row.input_summary) if row.input_summary else {},      # a copy: the view is never written back into the ORM row
         "confirmation_action_id": row.confirmation_action_id,
         "outcome": row.outcome,
         "error_code": row.error_code,
