@@ -8,7 +8,8 @@ native tool calling UNVERIFIED).  The provider therefore works with or without n
   LOCAL_LLM_TOOLS=auto    native first; an HTTP 400/422 (or a template error) about tools switches this process to prompt mode and the call is retried once
 
 In every mode a tool call is also read out of the reply text when no native ``tool_calls`` came back (bare JSON or JSON in a ```json fence, with trailing prose or
-``<think>`` blocks around it).  Only tool names of AGENT_TOOLS_SCHEMA with an object as arguments are accepted; anything else stays plain text.
+``<think>`` blocks around it).  Only tool names of AGENT_TOOLS_SCHEMA (+ the literature tool, refused by the orchestrator when LIT_SEARCH_ENABLED is off)
+with an object as arguments are accepted; anything else stays plain text.
 
 Same system prompt as the Azure provider (prompt_policy.harden + rule 6), same PHI redaction (LOCAL_LLM_PHI_REDACTION), same error style (AgentError LLM_UNAVAILABLE,
 no host / model / vendor in the message, the server log carries only the exception class or the HTTP status).  The API key is read once and never logged.
@@ -31,12 +32,15 @@ from app.core.errors import ERROR_CATALOG, AgentError
 from app.core.privacy import PHIRedactor, requires_phi_redaction
 from app.llm import prompt_policy
 from app.llm.azure_openai import normalize_tool_call
-from app.llm.base import AGENT_TOOLS_SCHEMA, LLMProvider, LLMResponse, LLMToolCall
+from app.llm.base import AGENT_TOOLS_SCHEMA, ALL_TOOL_SCHEMAS, LLMProvider, LLMResponse, LLMToolCall, tools_for
 from app.llm.openai_compatible import OpenAICompatibleProvider
 
 logger = logging.getLogger(__name__)
 
 TOOL_NAMES = frozenset(str((t.get("function") or {}).get("name") or "") for t in AGENT_TOOLS_SCHEMA) - {""}
+# lit-search 1214: a call to the literature tool is parsed whatever LIT_SEARCH_ENABLED says (the JSON never reaches the user as text);
+# the orchestrator refuses it when the flag is off.  The tool is only ADVERTISED (native tools / prompt protocol) when the flag is on.
+KNOWN_TOOL_NAMES = frozenset(str((t.get("function") or {}).get("name") or "") for t in ALL_TOOL_SCHEMAS) - {""}
 READY_TIMEOUT_SECONDS = 3.0
 
 
@@ -185,7 +189,7 @@ def _one_call(item: Any) -> Optional[LLMToolCall]:
     if isinstance(item.get("function"), dict):
         item = item["function"]
     name = item.get("name")
-    if not isinstance(name, str) or name not in TOOL_NAMES:
+    if not isinstance(name, str) or name not in KNOWN_TOOL_NAMES:
         return None
     raw = item["arguments"] if "arguments" in item else item.get("parameters")
     args = _args_object(raw)
@@ -358,8 +362,9 @@ class LocalOpenAIProvider(LLMProvider):
     def _system_prompt(self, locale: str, page_context: Optional[Dict[str, Any]], allowed_templates: Optional[List[str]], prompt_tools: bool) -> str:
         sp = OpenAICompatibleProvider._build_system_prompt(locale, page_context, allowed_templates)
         sp += "\n" + prompt_policy.AZURE_RULE_6 + prompt_policy.AZURE_RULE_6_TZ.format(tz=getattr(self.settings, "default_timezone", "UTC"))
+        sp += prompt_policy.lit_rule(self.settings)                              # lit-search 1214: rule 7 only when LIT_SEARCH_ENABLED
         if prompt_tools:
-            sp += "\n" + prompt_policy.tool_protocol_block()
+            sp += "\n" + prompt_policy.tool_protocol_block(self.settings)
         return prompt_policy.harden(sp, self.settings)
 
     def _effective_mode(self) -> str:
@@ -424,7 +429,7 @@ class LocalOpenAIProvider(LLMProvider):
             "stream": False,
         }
         if native:
-            body["tools"] = AGENT_TOOLS_SCHEMA
+            body["tools"] = tools_for(self.settings)
             body["tool_choice"] = "auto"
         data = await self._post_chat(body, native_tools=native)
         choices = data.get("choices") or []

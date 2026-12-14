@@ -177,6 +177,18 @@ class Settings(BaseSettings):
     def _v_local_lower(cls, v):
         return str(v).strip().lower() if v is not None else v
 
+    # lit-search 1214: literature / guideline search tool (PubMed E-utilities + Europe PMC).  Off by default: with the flag off the tool is not advertised to
+    # the model and a model-produced call is refused.  Egress hosts are hard-coded in app/llm/lit_search.py.  See docs/digital-employee/lit_search_1214_v1.md.
+    lit_search_enabled: bool = Field(default=False, alias="LIT_SEARCH_ENABLED")
+    lit_search_sources: str = Field(default="pubmed,europepmc", alias="LIT_SEARCH_SOURCES")          # order = preference; unknown names are ignored
+    lit_search_max_results: int = Field(default=5, alias="LIT_SEARCH_MAX_RESULTS")                   # hard max 8 in code
+    lit_search_timeout_seconds: float = Field(default=12.0, alias="LIT_SEARCH_TIMEOUT_SECONDS")      # whole search (all requests); connect 5 s each
+    lit_search_cache_ttl_seconds: float = Field(default=3600.0, alias="LIT_SEARCH_CACHE_TTL_SECONDS")
+    lit_search_ncbi_api_key_file: str = Field(default="", alias="LIT_SEARCH_NCBI_API_KEY_FILE")      # optional; sent only as the api_key parameter, never logged
+    lit_search_contact_email: str = Field(default="", alias="LIT_SEARCH_CONTACT_EMAIL")              # NCBI etiquette "email" parameter (optional)
+    lit_search_rate_per_second: float = Field(default=3.0, alias="LIT_SEARCH_RATE_PER_SECOND")       # capped at 3 without / 10 with an NCBI key
+    lit_search_https_proxy: str = Field(default="", alias="LIT_SEARCH_HTTPS_PROXY")                  # optional egress proxy (same idea as LLM_HTTPS_PROXY)
+
     # Clinical Privacy Mode: dev_hybrid | local_only
     deployment_privacy_mode: Literal["dev_hybrid", "local_only"] = Field(
         default="dev_hybrid",

@@ -436,8 +436,8 @@ class Fingerprint:
 
     @staticmethod
     def _tool_names() -> List[str]:
-        from app.llm.base import AGENT_TOOLS_SCHEMA
-        names = [str((t.get("function") or {}).get("name") or "") for t in AGENT_TOOLS_SCHEMA]
+        from app.llm.base import ALL_TOOL_SCHEMAS              # lit-search 1214: incl. the literature tool, whether LIT_SEARCH_ENABLED is on or off
+        names = [str((t.get("function") or {}).get("name") or "") for t in ALL_TOOL_SCHEMAS]
         try:
             from app.clinical.patient_lookup import TOOL_NAME as lookup_tool
             from app.clinical.rule_check_tool import TOOL_NAME as rule_tool
@@ -605,6 +605,7 @@ _PUBLIC_TOOL = {
     "run_analytics_template": "analytics", "run_guarded_sql": "analytics", "run_clinical_rule_check": "rule_review", "lookup_patient_records": "lookup",
     "propose_schedule": "schedule", "propose_webhook": "webhook", "propose_form_fill": "form", "FormActionBridge": "form", "webhook_test": "webhook",
     "guardrails": "safety", "disclosure_guard": "safety", "chat": "chat", "export_csv": "export", "export_pdf": "export",
+    "search_literature": "literature",                                  # lit-search 1214 (app.llm.base.LIT_SEARCH_TOOL_NAME)
 }
 
 

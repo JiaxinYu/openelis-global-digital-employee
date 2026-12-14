@@ -131,6 +131,47 @@ AGENT_TOOLS_SCHEMA: List[Dict[str, Any]] = [
 ]
 
 
+# lit-search 1214: the literature search tool.  NOT part of AGENT_TOOLS_SCHEMA (that list is what every deployment advertises); it is added by
+# tools_for(settings) only when LIT_SEARCH_ENABLED is true.  Its name is still an internal name for the disclosure guard whatever the flag says (ALL_TOOL_SCHEMAS).
+LIT_SEARCH_TOOL_NAME = "search_literature"
+# (wording kept away from common article-title phrases: the description is fingerprinted by the disclosure guard and the answer card carries article titles)
+LIT_SEARCH_TOOL_DESCRIPTION = (
+    "Look up published guidelines and research articles when the latest user message asks about a guideline, literature, new knowledge or the latest evidence. "
+    "Never use it for this laboratory's own data, results, reports or schedules. "
+    "Send general medical search terms only, preferably in English; never send patient names, identifiers, accession numbers, birth dates or contact details."
+)
+LIT_SEARCH_TOOL_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": LIT_SEARCH_TOOL_NAME,
+        "description": LIT_SEARCH_TOOL_DESCRIPTION,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "General medical search terms only (max 200 characters)."},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 8},
+                "from_year": {"type": "integer", "description": "Optional earliest publication year."},
+            },
+            "required": ["query"],
+        },
+    },
+}
+ALL_TOOL_SCHEMAS: List[Dict[str, Any]] = [*AGENT_TOOLS_SCHEMA, LIT_SEARCH_TOOL_SCHEMA]
+
+
+def lit_search_enabled(settings: Any) -> bool:
+    """Strictly a boolean True (fail closed: a mock / string / missing attribute means OFF)."""
+    return settings is not None and getattr(settings, "lit_search_enabled", False) is True
+
+
+def tools_for(settings: Any) -> List[Dict[str, Any]]:
+    """The function tools a provider advertises for this deployment (AGENT_TOOLS_SCHEMA + the literature search tool when LIT_SEARCH_ENABLED)."""
+    tools = list(AGENT_TOOLS_SCHEMA)
+    if lit_search_enabled(settings):
+        tools.append(LIT_SEARCH_TOOL_SCHEMA)
+    return tools
+
+
 @dataclass
 class LLMToolCall:
     name: str

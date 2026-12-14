@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.core.errors import AgentError
 from app.core.privacy import requires_phi_redaction
 from app.llm import prompt_policy
-from app.llm.base import AGENT_TOOLS_SCHEMA, LLMResponse, LLMToolCall
+from app.llm.base import AGENT_TOOLS_SCHEMA, LLMResponse, LLMToolCall, tools_for  # noqa: F401 - AGENT_TOOLS_SCHEMA kept for importers
 from app.llm.openai_compatible import OpenAICompatibleProvider
 
 logger = logging.getLogger(__name__)
@@ -152,6 +152,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
     ) -> LLMResponse:
         system_prompt = self._build_system_prompt(locale, page_context, allowed_templates)
         system_prompt += "\n" + prompt_policy.AZURE_RULE_6 + prompt_policy.AZURE_RULE_6_TZ.format(tz=self.settings.default_timezone)
+        system_prompt += prompt_policy.lit_rule(self.settings)                  # lit-search 1214: rule 7 only when LIT_SEARCH_ENABLED
         system_prompt = prompt_policy.harden(system_prompt, self.settings)      # layer (b): confidentiality clause + canary
         outbound: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}, *messages]
         redacted_count = 0
@@ -182,7 +183,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
             "model": self.model,
             "instructions": instructions,
             "input": items,
-            "tools": responses_tools(AGENT_TOOLS_SCHEMA),
+            "tools": responses_tools(tools_for(self.settings)),
             "tool_choice": "auto",
             "store": False,
         }
@@ -222,7 +223,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
         body: Dict[str, Any] = {
             "model": self.model,
             "messages": outbound,
-            "tools": AGENT_TOOLS_SCHEMA,
+            "tools": tools_for(self.settings),
             "tool_choice": "auto",
             # reasoning 模型在 chat completions 帶 function tools 時只接受 "none"
             "reasoning_effort": "none",
