@@ -46,6 +46,18 @@ LIT_RULE_7 = (
     "Say so plainly when nothing was found or the lookup failed. Literature is background knowledge, never advice for a specific patient. "
     "The lookup query holds medical words only: no patient names, record numbers, birth dates, contact details or other personal data."
 )
+# local-knowledge 1214: appended only when SNOMED_LOOKUP_ENABLED / LOCAL_KB_ENABLED (snomed_rule() / kb_rule()); always registered in static_prompt_texts().
+# (wording kept away from phrases found in terminology releases and guideline documents: the answer cards carry that text and are fingerprint-checked)
+SNOMED_RULE_8 = (
+    "8. When the latest message asks for a code or coded term of the clinical terminology, or how two coded concepts relate, call the terminology tool; "
+    "quote only identifiers and terms that the tool returned in this turn and never make up a numeric identifier. The tool request holds clinical words "
+    "or an identifier only, never personal data."
+)
+KB_RULE_9 = (
+    "9. When the latest message asks what a reference document kept in this deployment says (for example the cut-off values for a drug and organism pair), "
+    "call the reference document tool instead of answering from memory; repeat only values that the tool returned in this turn, always name the edition "
+    "it reports, and say plainly when it found nothing. The tool request holds general words only, never personal data."
+)
 SHORT_IDENTITY = "You are the OpenELIS Global Digital MT."
 SHORT_RULE = "Never bypass HITL confirmation or auto-submit forms."
 
@@ -95,6 +107,17 @@ def lit_rule(settings: Any) -> str:
     return "\n" + LIT_RULE_7 if lit_search_enabled(settings) else ""
 
 
+def local_knowledge_rules(settings: Any) -> str:
+    """local-knowledge 1214: rule 8 (terminology) / rule 9 (reference documents) as prompt lines, each only when its flag is on ("" otherwise)."""
+    from app.llm.base import local_kb_enabled, snomed_lookup_enabled
+    out = ""
+    if snomed_lookup_enabled(settings):
+        out += "\n" + SNOMED_RULE_8
+    if local_kb_enabled(settings):
+        out += "\n" + KB_RULE_9
+    return out
+
+
 def tool_protocol_block(settings: Any = None) -> str:
     """The prompt-mode tool protocol (static lines + the tools advertised for this deployment: ``tools_for(settings)``; AGENT_TOOLS_SCHEMA without settings).
     Only the names / schemas defined in code are interpolated."""
@@ -124,7 +147,7 @@ def static_prompt_texts() -> List[str]:
     # medgemma-switch 1214: the local provider's prompt-mode tool protocol, as one consecutive run (the per-tool lines are covered by the tool names (D5) and descriptions below)
     protocol = " ".join([TOOL_PROTOCOL_HEADER, TOOL_PROTOCOL_RULE_1, TOOL_PROTOCOL_RULE_2, TOOL_PROTOCOL_RULE_3, TOOL_PROTOCOL_RULE_4, TOOL_PROTOCOL_TOOLS_HEADER])
     # lit-search 1214: rule 7 is registered whatever LIT_SEARCH_ENABLED says (a deployment may switch the flag; the guard must know the text either way)
-    texts = [full, short, protocol, LIT_RULE_7]
+    texts = [full, short, protocol, LIT_RULE_7, SNOMED_RULE_8, KB_RULE_9]          # local-knowledge 1214: rules 8 / 9 whatever their flags say
     for code in ["zh-TW", "zh-CN", *sorted(_LANGUAGE_NAMES)]:
         if code != "en":
             texts.append(f"Respond in {language_name(code)}.")

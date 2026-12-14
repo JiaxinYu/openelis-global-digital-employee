@@ -156,7 +156,52 @@ LIT_SEARCH_TOOL_SCHEMA: Dict[str, Any] = {
         },
     },
 }
-ALL_TOOL_SCHEMAS: List[Dict[str, Any]] = [*AGENT_TOOLS_SCHEMA, LIT_SEARCH_TOOL_SCHEMA]
+# local-knowledge 1214: two more opt-in tools, same pattern as the literature tool (advertised only with their flag on; names / descriptions are always
+# fingerprinted by the disclosure guard through ALL_TOOL_SCHEMAS).  Docs: docs/digital-employee/local_knowledge_1214_v1.md.
+SNOMED_TOOL_NAME = "lookup_snomed"
+# (wording kept away from phrases that occur in terminology / guideline text: the description is fingerprinted and the answer cards carry that text)
+SNOMED_TOOL_DESCRIPTION = (
+    "Find a coded clinical concept in the locally installed terminology release, by words or by its numeric concept identifier, when the latest user message "
+    "asks for a code, a coded term or how two concepts relate. Send clinical words only (never patient details) or the numeric identifier."
+)
+SNOMED_TOOL_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": SNOMED_TOOL_NAME,
+        "description": SNOMED_TOOL_DESCRIPTION,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Clinical words in English or Traditional Chinese (max 200 characters)."},
+                "sctid": {"type": "string", "description": "Numeric concept identifier (6 to 18 digits)."},
+                "relation": {"type": "string", "enum": ["none", "parents", "children", "ancestors"]},
+            },
+        },
+    },
+}
+LOCAL_KB_TOOL_NAME = "search_local_guidelines"
+LOCAL_KB_TOOL_DESCRIPTION = (
+    "Search the reference documents stored inside this deployment when the latest user message asks what such a document states, for example the "
+    "cut-off values for a drug and organism pair. Never use it for this laboratory's own data or patients. Send short general words in English "
+    "(drug and organism names), never patient details."
+)
+LOCAL_KB_TOOL_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": LOCAL_KB_TOOL_NAME,
+        "description": LOCAL_KB_TOOL_DESCRIPTION,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "General search words only (max 200 characters)."},
+                "doc_id": {"type": "string", "description": "Optional document id."},
+                "edition": {"type": "string", "description": "Optional edition, only when the user names one."},
+            },
+            "required": ["query"],
+        },
+    },
+}
+ALL_TOOL_SCHEMAS: List[Dict[str, Any]] = [*AGENT_TOOLS_SCHEMA, LIT_SEARCH_TOOL_SCHEMA, SNOMED_TOOL_SCHEMA, LOCAL_KB_TOOL_SCHEMA]
 
 
 def lit_search_enabled(settings: Any) -> bool:
@@ -164,11 +209,25 @@ def lit_search_enabled(settings: Any) -> bool:
     return settings is not None and getattr(settings, "lit_search_enabled", False) is True
 
 
+def snomed_lookup_enabled(settings: Any) -> bool:
+    """local-knowledge 1214: SNOMED_LOOKUP_ENABLED, strictly a boolean True (fail closed)."""
+    return settings is not None and getattr(settings, "snomed_lookup_enabled", False) is True
+
+
+def local_kb_enabled(settings: Any) -> bool:
+    """local-knowledge 1214: LOCAL_KB_ENABLED, strictly a boolean True (fail closed)."""
+    return settings is not None and getattr(settings, "local_kb_enabled", False) is True
+
+
 def tools_for(settings: Any) -> List[Dict[str, Any]]:
-    """The function tools a provider advertises for this deployment (AGENT_TOOLS_SCHEMA + the literature search tool when LIT_SEARCH_ENABLED)."""
+    """The function tools a provider advertises for this deployment (AGENT_TOOLS_SCHEMA + each opt-in tool whose flag is on)."""
     tools = list(AGENT_TOOLS_SCHEMA)
     if lit_search_enabled(settings):
         tools.append(LIT_SEARCH_TOOL_SCHEMA)
+    if snomed_lookup_enabled(settings):
+        tools.append(SNOMED_TOOL_SCHEMA)
+    if local_kb_enabled(settings):
+        tools.append(LOCAL_KB_TOOL_SCHEMA)
     return tools
 
 

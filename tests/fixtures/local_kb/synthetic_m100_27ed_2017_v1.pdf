@@ -1,0 +1,217 @@
+%PDF-1.4
+%ту╧╙
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 /Widths [600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600 600] >>
+endobj
+2 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+3 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 6 >>
+endobj
+4 0 obj
+<< /Length 1185 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(Synthetic Guideline SG100: Performance Standards for Synthetic Susceptibility Testing \(FAKE\)) Tj T*
+() Tj T*
+(1 Introduction) Tj T*
+(This synthetic document exists only to exercise a document ingestion pipeline. None of its statements are) Tj T*
+(true laboratory guidance. The tables imitate the layout of an antimicrobial interpretive document: one) Tj T*
+(table per organism group, one row per agent, a disk content column, zone diameter categories and MIC) Tj T*
+(categories, and numbered comments. All agent names are invented and all numbers are fake.) Tj T*
+() Tj T*
+(2 Scope) Tj T*
+(Use the synthetic tables by locating the organism group, then the agent row. Categories S, I and R are) Tj T*
+(fake labels in this file. A dash means that no synthetic value is given. Comments are referenced by) Tj T*
+(number in parentheses and printed after the table, sometimes on the following page. Readers must never) Tj T*
+(apply these values to any real specimen.) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 1 of 6) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 1072 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(Table 2A. Zone Diameter and MIC Breakpoints for Synthetic Enterobacterales-like group) Tj T*
+() Tj T*
+(Test/Report   Antimicrobial          Disk         Zone Diameter Breakpoints, nearest whole mm      MIC Breakpoints, ug/mL) Tj T*
+(Group         Agent                  Content      S          I          R                          S          I          R          Comments) Tj T*
+(PENICILLINS) Tj T*
+(A             Fakecillin                 10 ug        >=17       14-16      <=13                       <=8        16         >=32       \(1\)) Tj T*
+(B             Pretendacillin-fakebactam  20/10 ug     >=21       18-20      <=17                       <=8/4      16/4       >=32/4) Tj T*
+(CEPHEMS) Tj T*
+(A             Mockazolin                 30 ug        >=23       20-22      <=19                       <=2        4          >=8        \(2\)) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 2 of 6) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 1438 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(Table 2A. Synthetic Enterobacterales-like group \(Continued\)) Tj T*
+() Tj T*
+(Test/Report   Antimicrobial          Disk         Zone Diameter Breakpoints, nearest whole mm      MIC Breakpoints, ug/mL) Tj T*
+(Group         Agent                  Content      S          I          R                          S          I          R          Comments) Tj T*
+(B             Shamtriaxone               30 ug        >=23       20-22      <=19                       <=1        2          >=4) Tj T*
+(CARBAPENEMS) Tj T*
+(B             Testopenem                 10 ug        >=23       20-22      <=19                       <=1        2          >=4        \(3\)) Tj T*
+(AMINOGLYCOSIDES) Tj T*
+(A             Testomycin                 10 ug        >=15       13-14      <=12                       <=4        8          >=16       \(1\)) Tj T*
+() Tj T*
+(Table 2A Comments) Tj T*
+(\(1\) Synthetic comment one: for the synthetic group only; this text is invented for testing and is not guidance.) Tj T*
+(    It continues on a second line to test comment continuation.) Tj T*
+(\(2\) Synthetic comment two: fake surrogate-agent note for Mockazolin.) Tj T*
+(\(3\) Synthetic comment three: fake note about Testopenem screening.) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 3 of 6) Tj T*
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 1670 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(Table 2B-1. Zone Diameter and MIC Breakpoints for Synthetic Pseudomonas-like organism) Tj T*
+() Tj T*
+(Test/Report   Antimicrobial          Disk         Zone Diameter Breakpoints, nearest whole mm      MIC Breakpoints, ug/mL) Tj T*
+(Group         Agent                  Content      S          I          R                          S          I          R          Comments) Tj T*
+(PENICILLINS) Tj T*
+(A             Fakecillin                 100 ug       >=21       15-20      <=14                       <=16       32         >=64       \(11\)) Tj T*
+(CEPHEMS) Tj T*
+(A             Phantomime                 30 ug        >=18       15-17      <=14                       <=8        16         >=32) Tj T*
+(B             Decoyfepime                30 ug        >=25       19-24 SDD  <=18                       <=2        4-8 SDD    >=16) Tj T*
+(                                                                                                              \(12\)) Tj T*
+(POLYMYXINS) Tj T*
+(O             Imaginomyxin               -            -          -          -                          <=2        -          >=4        \(13\)) Tj T*
+() Tj T*
+(Table 2B-1 Comments) Tj T*
+(\(11\) Synthetic comment eleven: fake dosage note for Fakecillin in the Pseudomonas-like organism.) Tj T*
+(\(12\) Synthetic comment twelve: SDD here means a fake dose-dependent category.) Tj T*
+(\(13\) Synthetic comment thirteen: MIC only, no disk test for Imaginomyxin.) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 4 of 6) Tj T*
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 1429 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(3 Synthetic Quality Control) Tj T*
+(Synthetic quality control: the imaginary control strain SYN-QC-1 is said to give fake zone ranges with) Tj T*
+(Fakecillin. This paragraph only tests section-aware chunking of prose that is long enough to be split) Tj T*
+(into more than one chunk with a small overlap between chunks. It repeats some filler sentences about) Tj T*
+(invented procedures so that the chunker has enough text to work with. Invented procedure step one) Tj T*
+(describes a fake incubation of a fake plate. Invented procedure step two describes reading a fake zone) Tj T*
+(with a fake ruler. Invented procedure step three describes recording a fake result in a fake worksheet.) Tj T*
+(None of this is real.) Tj T*
+() Tj T*
+(3.1 Synthetic Storage of Control Strains) Tj T*
+(Synthetic quality control: the imaginary control strain SYN-QC-1 is said to give fake zone ranges with) Tj T*
+(Fakecillin. This paragraph only tests section-aware chunking of prose that is long enough to be split) Tj T*
+(into more than one chunk with a small overlap between chunks. It repeats some filler sentences about) Tj T*
+(invented procedures so that the chunker has enough text to work with. Invented procedure step) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 5 of 6) Tj T*
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 471 >>
+stream
+BT
+/F1 7 Tf
+9 TL
+36 752 Td
+(SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES) Tj T*
+(Synthetic Guideline SG100  Synthetic 27th ed. \(2017\)) Tj T*
+() Tj T*
+(Appendix S. Synthetic Glossary) Tj T*
+(Appendix S \(synthetic\). Glossary of invented terms: Fakecillin is not a drug; Testomycin is not a drug;) Tj T*
+(the Pseudomonas-like organism is not an organism. Edition note: this edition text is synthetic.) Tj T*
+() Tj T*
+(SYNTHETIC Ч FAKE VALUES Ч page 6 of 6) Tj T*
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Title (SYNTHETIC TEST GUIDELINE Ч NOT CLSI Ч FAKE VALUES - Synthetic 27th ed. \(2017\)) /Producer (make_synthetic_m100_v1 builtin) >>
+endobj
+xref
+0 17
+0000000000 65535 f 
+0000000015 00000 n 
+0000001044 00000 n 
+0000001093 00000 n 
+0000001183 00000 n 
+0000002420 00000 n 
+0000002546 00000 n 
+0000003670 00000 n 
+0000003796 00000 n 
+0000005286 00000 n 
+0000005412 00000 n 
+0000007135 00000 n 
+0000007263 00000 n 
+0000008745 00000 n 
+0000008873 00000 n 
+0000009396 00000 n 
+0000009524 00000 n 
+trailer
+<< /Size 17 /Root 2 0 R /Info 16 0 R >>
+startxref
+9678
+%%EOF

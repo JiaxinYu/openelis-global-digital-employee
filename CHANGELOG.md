@@ -29,6 +29,17 @@ releases v3.0/v2.7/v2.6
   the search words are stripped of personal data before they leave, every
   lookup is audited, and invented PMIDs / DOIs are removed from replies. See
   `docs/digital-employee/lit_search_1214_v1.md`.
+- Digital MT assistant: optional local knowledge, both off by default.
+  Terminology lookup (`SNOMED_LOOKUP_ENABLED=true`) searches a locally ingested
+  SNOMED CT release (RF2 snapshot → SQLite); guideline lookup
+  (`LOCAL_KB_ENABLED=true`) searches licensed reference documents indexed on
+  the local-model host and reached through its authenticated gateway, so the
+  documents never leave that machine. Answers show only what the lookup
+  returned, with an edition-aware citation and a warning for superseded
+  editions; when nothing is found the assistant says so instead of answering
+  from memory. Every lookup is audited, and invented concept codes or guideline
+  citations are removed from replies. Rollback is turning the flags off. See
+  `docs/digital-employee/local_knowledge_1214_v1.md`.
 
 ## v3.3
 

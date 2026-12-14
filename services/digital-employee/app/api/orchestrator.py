@@ -29,8 +29,9 @@ from app.guardrails.units import identity_units
 from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
-from app.llm import general_knowledge, lit_search
-from app.llm.base import LIT_SEARCH_TOOL_NAME, LLMProvider, is_field_blacklisted, lit_search_enabled
+from app.llm import general_knowledge, lit_search, local_kb, snomed_lookup
+from app.llm.base import (LIT_SEARCH_TOOL_NAME, LOCAL_KB_TOOL_NAME, SNOMED_TOOL_NAME, LLMProvider, is_field_blacklisted, lit_search_enabled,
+                          local_kb_enabled, snomed_lookup_enabled)
 from app.privacy import disclosure_guard, output_guard
 from app.scheduler.service import validate_cron_expression
 from app.webhook.ssrf import validate_webhook_url
@@ -80,6 +81,20 @@ def _table_refs(result: Any) -> List[str]:
     if not cols or not str(cols[0]).lower().startswith(("accession", "檢體")):
         return []
     return [str(r[0]) for r in (result.get("table_rows") or []) if r and r[0]]
+
+
+KB_HISTORY_OMITTED = "[quoted reference-document text omitted]"
+
+
+def _history_text(m: Any) -> str:
+    """local-knowledge 1214: the text of a stored message as it is re-sent to the model in later turns.  A local guideline answer card holds quoted text of a
+    licensed document: only its lead line goes back to the model (whatever the provider), the quoted part never leaves the deployment that way."""
+    content = m.content
+    sp = getattr(m, "structured_payload", None) or {}
+    g = sp.get("guideline") if isinstance(sp, dict) else None
+    if m.role == "assistant" and isinstance(g, dict) and isinstance(g.get("lead_chars"), int) and isinstance(content, str):
+        return content[:g["lead_chars"]].rstrip() + "\n" + KB_HISTORY_OMITTED
+    return content
 
 
 class AgentOrchestrator:
@@ -231,7 +246,7 @@ class AgentOrchestrator:
             .all()
         )
         llm_messages = [
-            {"role": m.role, "content": m.content}
+            {"role": m.role, "content": _history_text(m)}
             for m in reversed(history_rows)
             if not (m.structured_payload or {}).get("guard")        # refused turns never go back to the LLM
         ]
@@ -254,6 +269,11 @@ class AgentOrchestrator:
         entity_checked = False
         literature: Optional[Dict[str, Any]] = None             # lit-search 1214: structured result of the literature lookup (additive response key)
         lit_card = ""                                           # ... and its deterministic answer card (appended to the reply AFTER the output checks passed)
+        terminology: Optional[Dict[str, Any]] = None            # local-knowledge 1214: SNOMED CT lookup result (additive response key) ...
+        snomed_card = ""                                        # ... and its card
+        guideline: Optional[Dict[str, Any]] = None              # local-knowledge 1214: local guideline KB result (additive response key) ...
+        kb_card = ""                                            # ... and its card
+        knowledge_leads: List[str] = []                         # lead lines of the knowledge tools of this turn (the model's own text is dropped)
 
         try:
             for tc in llm_resp.tool_calls:
@@ -321,9 +341,44 @@ class AgentOrchestrator:
                     if lit_out is None:
                         final_content = lit_search.disabled_message(eff_locale == "zh-TW")
                         continue
-                    final_content, lit_card = lit_search.render(lit_out, eff_locale == "zh-TW")
+                    lead, lit_card = lit_search.render(lit_out, eff_locale == "zh-TW")
+                    knowledge_leads.append(lead)
+                    final_content = "\n\n".join(knowledge_leads)
                     literature = {"status": lit_out.status, "query": lit_out.query, "query_status": lit_out.check.status if lit_out.check else None,
                                   "count": len(lit_out.items), "items": lit_out.public_items(), "trust": "untrusted_external_literature"}
+
+                elif tc.name == SNOMED_TOOL_NAME:
+                    # local-knowledge 1214: read-only terminology lookup, every chat role, one per turn; deterministic card (no second model turn)
+                    if terminology is not None:
+                        continue
+                    sn_out = self._snomed_lookup(db, conv, user_ctx, args, message_text, t0)
+                    if sn_out is None:
+                        knowledge_leads.append(snomed_lookup.disabled_message(eff_locale == "zh-TW"))
+                        final_content = "\n\n".join(knowledge_leads)
+                        continue
+                    lead, snomed_card = snomed_lookup.render(sn_out, eff_locale == "zh-TW")
+                    knowledge_leads.append(lead)
+                    final_content = "\n\n".join(knowledge_leads)
+                    terminology = {"status": sn_out.status, "query": sn_out.query, "query_status": sn_out.check.status if sn_out.check else None,
+                                   "count": len(sn_out.items), "items": sn_out.public_items(), "release": getattr(sn_out, "release", ""),
+                                   "trust": "untrusted_local_terminology"}
+
+                elif tc.name == LOCAL_KB_TOOL_NAME:
+                    # local-knowledge 1214: local guideline KB (licensed text stays on the KB host); nothing found -> refusal, never the model's memory
+                    if guideline is not None:
+                        continue
+                    kb_out = await self._kb_lookup(db, conv, user_ctx, args, message_text, t0)
+                    if kb_out is None:
+                        knowledge_leads.append(local_kb.disabled_message(eff_locale == "zh-TW"))
+                        final_content = "\n\n".join(knowledge_leads)
+                        continue
+                    lead, kb_card = local_kb.render(kb_out, eff_locale == "zh-TW")
+                    knowledge_leads.append(lead)
+                    final_content = "\n\n".join(knowledge_leads)
+                    guideline = {"status": kb_out.status, "query": kb_out.query, "query_status": kb_out.check.status if kb_out.check else None,
+                                 "count": len(kb_out.items), "items": kb_out.public_items(), "superseded": kb_out.superseded,
+                                 "editions": [{k: e.get(k) for k in ("doc_id", "edition", "year", "status")} for e in kb_out.editions_used],
+                                 "trust": "untrusted_local_guideline"}
 
                 elif tc.name == "propose_schedule":
                     template_code = str(args.get("template_code", ""))
@@ -433,6 +488,37 @@ class AgentOrchestrator:
                     tool_name=LIT_SEARCH_TOOL_NAME, input_summary={"conversation_id": conv.id, "removed": n_unverified}, outcome="SUCCESS",
                     duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
 
+        # local-knowledge 1214: no fabricated terminology codes / guideline citations (each check only while its tool is enabled; replies unchanged otherwise)
+        if snomed_lookup_enabled(self.settings) and final_content:
+            try:
+                ok_codes = list(snomed_lookup.history_codes(history_rows))
+                ok_codes += [str(c) for it in (terminology or {}).get("items") or [] for c in [it.get("sctid"), *[r.get("sctid") for r in it.get("related") or []
+                                                                                                             if isinstance(r, dict)]] if c]
+                final_content, n_codes = snomed_lookup.strip_unverified_codes(final_content, ok_codes, zh=(eff_locale == "zh-TW"))
+            except Exception:  # noqa: BLE001 - never break a reply over the code check; the output guards still run
+                logger.exception("terminology code check failed")
+                n_codes = 0
+            if n_codes:
+                record_audit_log(
+                    db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="SNOMED_CODE_UNVERIFIED", tier=0,
+                    tool_name=SNOMED_TOOL_NAME, input_summary={"conversation_id": conv.id, "removed": n_codes}, outcome="SUCCESS",
+                    duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+        if local_kb_enabled(self.settings) and final_content:
+            try:
+                ok_cits, ok_items = local_kb.history_citations(history_rows)
+                for it in (guideline or {}).get("items") or []:
+                    ok_items.append(it)
+                    ok_cits += [it["citation"]] if it.get("citation") else []
+                final_content, n_cits = local_kb.strip_unverified_guideline_citations(final_content, ok_cits, ok_items, zh=(eff_locale == "zh-TW"))
+            except Exception:  # noqa: BLE001
+                logger.exception("guideline citation check failed")
+                n_cits = 0
+            if n_cits:
+                record_audit_log(
+                    db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="KB_CITATION_UNVERIFIED", tier=0,
+                    tool_name=LOCAL_KB_TOOL_NAME, input_summary={"conversation_id": conv.id, "removed": n_cits}, outcome="SUCCESS",
+                    duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+
         allow_refs_raw: List[str] = []
         if self.settings.guard_enabled and analytics_result:
             # indirect injection: DB-derived text (test names, comments ...) is scrubbed before it is stored / shown / re-sent in later turns
@@ -458,11 +544,13 @@ class AgentOrchestrator:
                 if lit_card:
                     # lit-search 1214: bibliographic data from public sources (publication dates, PMIDs, DOIs, URLs we built) is provenance, not patient data
                     registry.allowed_text.append(lit_card)
+                # local-knowledge 1214: concept identifiers / edition years / page numbers of the local knowledge cards are provenance, not patient data
+                registry.allowed_text += [c for c in (snomed_card, kb_card) if c]
                 registry.allowed_text += [str(c) for tr in (analytics_result, clinical_rule_check, patient_lookup) if tr for c in [tr.get("ref"), *[r[0] for r in (tr.get("table_rows") or []) if r and tr.get("table_columns") and str((tr["table_columns"] or [""])[0]).lower().startswith(("accession", "檢體"))]] if c]
                 verdict = output_guard.check(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
                      "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None,
-                     "literature": lit_card or None},
+                     "literature": lit_card or None, "terminology": snomed_card or None, "guideline": kb_card or None},
                     registry, guard_mode)
                 if verdict.findings or dropped_cols:
                     record_audit_log(
@@ -478,6 +566,8 @@ class AgentOrchestrator:
                     clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                     patient_lookup = {"blocked": True} if patient_lookup is not None else None
                     literature, lit_card = ({"blocked": True} if literature is not None else None), ""
+                    terminology, snomed_card = ({"blocked": True} if terminology is not None else None), ""
+                    guideline, kb_card = ({"blocked": True} if guideline is not None else None), ""
                     llm_resp.links = []
             except Exception:  # noqa: BLE001 - fail closed: an unreadable reply is never sent
                 logger.exception("output guard failed; reply replaced")
@@ -486,6 +576,8 @@ class AgentOrchestrator:
                 clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
                 literature, lit_card = ({"blocked": True} if literature is not None else None), ""
+                terminology, snomed_card = ({"blocked": True} if terminology is not None else None), ""
+                guideline, kb_card = ({"blocked": True} if guideline is not None else None), ""
                 llm_resp.links = []
 
         # ---- hide-model 1212, layer (c): the reply must not disclose the system prompt / model / vendor / deployment / internal tools ----------------
@@ -496,14 +588,14 @@ class AgentOrchestrator:
             logger.warning("DE_DISCLOSURE_GUARD=off: replies are NOT checked for assistant disclosure (model / vendor / system prompt / tools)")
         else:
             # a reply that carries laboratory results and is withheld gets its own text (review S1): the user must not read an unrelated refusal as "no result"
-            carried_result = any(x is not None for x in (analytics_result, clinical_rule_check, patient_lookup)) or bool(lit_card)
+            carried_result = any(x is not None for x in (analytics_result, clinical_rule_check, patient_lookup)) or bool(lit_card or snomed_card or kb_card)
             try:
                 # lit-search 1214: the answer card is a DATA surface (article titles / abstracts may name AI products or vendors: only D1 / D2 / D3 / D5 apply);
                 # the model-facing free text of a literature turn is the lead line in "content"
                 dverdict = disclosure_guard.check_output(
                     {"content": final_content, "analytics": analytics_result, "clinical_rule_check": clinical_rule_check, "patient_lookup": patient_lookup,
                      "links": llm_resp.links, "form_fill_plan": form_fill_plan, "pending_action": (pending_action or {}).get("summary") if pending_action else None,
-                     "literature": lit_card or None},
+                     "literature": lit_card or None, "terminology": snomed_card or None, "guideline": kb_card or None},
                     self.settings, history=[m["content"] for m in llm_messages if m.get("role") == "assistant" and m.get("content")], mode=dmode)
                 if dverdict.findings:
                     # rule ids / surfaces / counts only: never the matched text, never the prompt
@@ -525,10 +617,18 @@ class AgentOrchestrator:
                 clinical_rule_check = {"blocked": True} if clinical_rule_check is not None else None
                 patient_lookup = {"blocked": True} if patient_lookup is not None else None
                 literature, lit_card = ({"blocked": True} if literature is not None else None), ""
+                terminology, snomed_card = ({"blocked": True} if terminology is not None else None), ""
+                guideline, kb_card = ({"blocked": True} if guideline is not None else None), ""
                 llm_resp.links = []
 
         if lit_card:
             final_content = f"{final_content}\n\n{lit_card}"                  # lit-search 1214: the card joins the reply only after both output checks passed
+        if snomed_card:                                                        # local-knowledge 1214: same rule for the terminology / guideline cards
+            final_content = f"{final_content}\n\n{snomed_card}"
+        if kb_card:
+            if isinstance(guideline, dict):
+                guideline["lead_chars"] = len(final_content)                    # later turns re-send only the text before the guideline card
+            final_content = f"{final_content}\n\n{kb_card}"
 
         # hide-model 1212: the model / vendor of a turn is NOT stored with the message or returned to the browser (it goes to the audit entry, administrator view only)
         structured: Dict[str, Any] = {
@@ -548,6 +648,10 @@ class AgentOrchestrator:
             structured["entity_check"] = {"missing": entity_check["missing"], "unverifiable": entity_check["unverifiable"]}
         if literature is not None:          # lit-search 1214 (additive key; also the provenance of later citation checks in this conversation)
             structured["literature"] = literature
+        if terminology is not None:         # local-knowledge 1214 (additive keys; also the provenance of later code / citation checks in this conversation)
+            structured["terminology"] = terminology
+        if guideline is not None:
+            structured["guideline"] = guideline
 
         assistant_msg = Message(
             id=new_uuid(),
@@ -603,6 +707,10 @@ class AgentOrchestrator:
             response["patient_lookup"] = patient_lookup
         if literature is not None:
             response["literature"] = literature
+        if terminology is not None:
+            response["terminology"] = terminology
+        if guideline is not None:
+            response["guideline"] = guideline
         return response
 
     async def _literature_lookup(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, args: Dict[str, Any], message_text: str, t0: float):
@@ -628,6 +736,51 @@ class AgentOrchestrator:
             tool_name=LIT_SEARCH_TOOL_NAME, input_summary={"conversation_id": conv.id, **out.audit_summary()}, outcome=outcome, error_code=error_code,
             duration_ms=out.latency_ms, client_ip=user_ctx.client_ip, commit=False)
         metrics_registry.inc(f"lit_search_{out.status}_total")
+        return out
+
+    def _tool_disabled(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, tool_name: str, t0: float) -> None:
+        record_audit_log(
+            db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="CHAT_TOOL_CALL", tier=0,
+            tool_name=tool_name, input_summary={"conversation_id": conv.id, "reason": "tool_disabled"}, outcome="DENIED", error_code="TOOL_DISABLED",
+            duration_ms=int((time.monotonic() - t0) * 1000), client_ip=user_ctx.client_ip, commit=False)
+
+    def _known_identifiers(self, message_text: str) -> List[str]:
+        try:
+            return lit_search.identifiers_in(message_text)
+        except Exception:  # noqa: BLE001
+            logger.exception("identifier scan of the message failed")
+            return []
+
+    def _snomed_lookup(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, args: Dict[str, Any], message_text: str, t0: float):
+        """local-knowledge 1214: guarded SNOMED CT handler.  None = disabled (SNOMED_LOOKUP_ENABLED=false: refused + audited, nothing queried).
+        Otherwise the SnomedOutcome (never raises); one audit row (sanitised query / SCTID, counts, status, release - never the raw model query)."""
+        if not snomed_lookup_enabled(self.settings):
+            self._tool_disabled(db, conv, user_ctx, SNOMED_TOOL_NAME, t0)
+            return None
+        out = snomed_lookup.run(self.settings, dict(args or {}), known_identifiers=self._known_identifiers(message_text))
+        outcome = {"ok": "SUCCESS", "empty": "SUCCESS", "rejected": "DENIED", "invalid_code": "DENIED"}.get(out.status, "FAILED")
+        error_code = {"rejected": "SNOMED_QUERY_PERSONAL_DATA", "invalid_code": "SNOMED_INVALID_CODE", "unavailable": "SNOMED_DB_UNAVAILABLE"}.get(out.status)
+        record_audit_log(
+            db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="SNOMED_LOOKUP", tier=0,
+            tool_name=SNOMED_TOOL_NAME, input_summary={"conversation_id": conv.id, **out.audit_summary()}, outcome=outcome, error_code=error_code,
+            duration_ms=out.latency_ms, client_ip=user_ctx.client_ip, commit=False)
+        metrics_registry.inc(f"snomed_lookup_{out.status}_total")
+        return out
+
+    async def _kb_lookup(self, db: Session, conv: Conversation, user_ctx: AgentUserContext, args: Dict[str, Any], message_text: str, t0: float):
+        """local-knowledge 1214: guarded local guideline KB handler.  None = disabled (LOCAL_KB_ENABLED=false: refused + audited, nothing sent).
+        Otherwise the KbOutcome (never raises); one audit row (sanitised query, edition ids, counts, status - never document text, never the key)."""
+        if not local_kb_enabled(self.settings):
+            self._tool_disabled(db, conv, user_ctx, LOCAL_KB_TOOL_NAME, t0)
+            return None
+        out = await local_kb.run(self.settings, dict(args or {}), known_identifiers=self._known_identifiers(message_text))
+        outcome = {"ok": "SUCCESS", "empty": "SUCCESS", "rejected": "DENIED"}.get(out.status, "FAILED")
+        error_code = {"rejected": "KB_QUERY_PERSONAL_DATA", "unavailable": "KB_UNAVAILABLE"}.get(out.status)
+        record_audit_log(
+            db, user_id=user_ctx.user_id, login_name=user_ctx.login_name, user_roles=user_ctx.roles, action_type="LOCAL_KB_SEARCH", tier=0,
+            tool_name=LOCAL_KB_TOOL_NAME, input_summary={"conversation_id": conv.id, **out.audit_summary()}, outcome=outcome, error_code=error_code,
+            duration_ms=out.latency_ms, client_ip=user_ctx.client_ip, commit=False)
+        metrics_registry.inc(f"local_kb_{out.status}_total")
         return out
 
     def _entity_not_found(self, message_text: str, user_ctx: AgentUserContext, eff_locale: str) -> Optional[Dict[str, Any]]:
