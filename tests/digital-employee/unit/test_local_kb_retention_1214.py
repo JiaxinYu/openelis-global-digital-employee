@@ -305,9 +305,16 @@ def test_only_expired_guideline_rows_change(db):
     assert db.get(Conversation, c1).title == "synthetic"
 
 
-def test_snomed_retention_is_not_implemented_by_design():
-    """Recommendation (docs): SNOMED CT descriptions are not purged; the setting does not exist so nobody believes it is enforced."""
-    assert "snomed_content_retention_days" not in Settings.model_fields
+def test_snomed_retention_is_a_setting_since_v2_and_purge_expired_stays_guideline_only(db):
+    """v1 asserted that the SNOMED setting did NOT exist (recommendation: not purged).  retention v2 1214 (owner decision 2026-12-14) reversed that:
+    SNOMED CT text is purged after SNOMED_CONTENT_RETENTION_DAYS (default 30) by the separate SNOMED purge (test_snomed_retention_1214.py).
+    purge_expired (the v1 entry point) still never touches a terminology result."""
+    f = Settings.model_fields["snomed_content_retention_days"]
+    assert f.default == 30 and f.alias == "SNOMED_CONTENT_RETENTION_DAYS"
+    c = conv(db)
+    mid = add(db, c, "assistant", "Terminology card", {"terminology": TERMINOLOGY}, timedelta(days=400))
+    assert kr.purge_expired(db, S(), now=NOW).scanned == 0
+    assert row(db, mid).structured_payload == {"terminology": TERMINOLOGY}
 
 
 # ====================================================================================================================== (d) audit tables untouched

@@ -81,8 +81,17 @@ services:
       - WEBHOOK_RETRY_BACKOFF_SECONDS=${WEBHOOK_RETRY_BACKOFF_SECONDS:-5,30,120}
       - EXPORT_DIR=/var/lib/oe-de-exports
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      # retention v2 1214: the service must see the same values as the host rotation script (docs/digital-employee/db_backup_retention_1214_v1.md)
+      - LOCAL_KB_CONTENT_RETENTION_DAYS=${LOCAL_KB_CONTENT_RETENTION_DAYS:-7}
+      - SNOMED_CONTENT_RETENTION_DAYS=${SNOMED_CONTENT_RETENTION_DAYS:-30}
+      - DB_BACKUP_RETENTION_DAYS=${DB_BACKUP_RETENTION_DAYS:-7}
     volumes:
       - digital-employee-exports:/var/lib/oe-de-exports
+    logging:                                              # retention v2 1214: container logs are rotated (they carry no answer / document text)
+      driver: json-file
+      options:
+        max-size: "${DE_LOG_MAX_SIZE:-10m}"
+        max-file: "${DE_LOG_MAX_FILE:-3}"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s

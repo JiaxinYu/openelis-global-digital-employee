@@ -149,9 +149,18 @@ services:
       - AZURE_OPENAI_AUTH_HEADER=${AZURE_OPENAI_AUTH_HEADER:-api-key}
       - AZURE_OPENAI_API=${AZURE_OPENAI_API:-responses}
       - DEPLOYMENT_PRIVACY_MODE=dev_hybrid                   # 雲端 LLM 前一律做 PHI 去識別（synthetic data only）
+      # retention v2 1214: the service must see the same values as the host rotation script (docs/digital-employee/db_backup_retention_1214_v1.md)
+      - LOCAL_KB_CONTENT_RETENTION_DAYS=${LOCAL_KB_CONTENT_RETENTION_DAYS:-7}
+      - SNOMED_CONTENT_RETENTION_DAYS=${SNOMED_CONTENT_RETENTION_DAYS:-30}
+      - DB_BACKUP_RETENTION_DAYS=${DB_BACKUP_RETENTION_DAYS:-7}
     volumes:
       - ../../services/digital-employee/app:/app/app:ro   # 直接用 repo 的數位員工程式碼（相對路徑；不讀 .env 的 WT）
       - ./secrets/llm_api_key:/run/secrets/llm_api_key:ro
+    logging:                                              # retention v2 1214: container logs are rotated (they carry no answer / document text)
+      driver: json-file
+      options:
+        max-size: "${DE_LOG_MAX_SIZE:-10m}"
+        max-file: "${DE_LOG_MAX_FILE:-3}"
 
   # 數位員工 → 雲端 LLM 的出站 proxy：容器沒有對外 DNS/路由，改由 host 網路的這個服務只放行白名單主機的 CONNECT :443
   # （TLS 由 digital-employee-api 端對端驗證，本服務看不到內容）

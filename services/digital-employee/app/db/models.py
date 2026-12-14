@@ -208,6 +208,19 @@ class AuditLog(Base):
     client_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
 
+class RetentionOverride(Base):
+    """retention v2 1214: administrator override of a retention setting (migrations/008_retention_override.sql).  Only key 'db_backup_retention_days'
+    is writable (app/maintenance/backup_retention.py); one row per key, upserted.  Every change is ALSO an appended audit row (ADMIN_RETENTION_UPDATE)."""
+
+    __tablename__ = "retention_override"
+    __table_args__ = {"schema": "agent_meta"}
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class ChatRateEvent(Base):
     """RT-01: one row per ACCEPTED chat message (sliding-window rate limit, shared by all workers).  Holds user_id + epoch seconds only - never message text.
     Rows older than the window are deleted by the limiter itself (app role needs SELECT/INSERT/DELETE)."""

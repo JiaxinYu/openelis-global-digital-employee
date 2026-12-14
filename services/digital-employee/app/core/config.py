@@ -210,8 +210,17 @@ class Settings(BaseSettings):
     local_kb_content_retention_days: int = Field(default=7, ge=1, le=3650, alias="LOCAL_KB_CONTENT_RETENTION_DAYS")
     local_kb_purge_interval_minutes: int = Field(default=60, ge=5, le=10080, alias="LOCAL_KB_PURGE_INTERVAL_MINUTES")
     local_kb_purge_enabled: bool = Field(default=True, alias="LOCAL_KB_PURGE_ENABLED")
+    # retention v2 1214 (owner decision 2026-12-14): SNOMED CT description text quoted in stored answers is kept N days, then replaced by a placeholder;
+    # concept ids and non-text metadata stay (app/maintenance/kb_retention.py; docs/digital-employee/local_kb_retention_1214_v2.md).  Same purger
+    # thread / interval / LOCAL_KB_PURGE_ENABLED switch as the guideline purge.
+    snomed_content_retention_days: int = Field(default=30, ge=1, le=3650, alias="SNOMED_CONTENT_RETENTION_DAYS")
+    # retention v2 1214 (owner decision 2026-12-14): how long the host keeps the clinlims pg_dump files made by deploy_all.sh (rotation only, on the
+    # host: deploy/trial-full/rotate_db_backups_v1.sh).  The site administrator may override it (PUT /internal/v1/admin/retention/db-backup); the
+    # oe_audit dumps are NEVER rotated by it (6-year floor).  docs/digital-employee/db_backup_retention_1214_v1.md
+    db_backup_retention_days: int = Field(default=7, ge=1, le=365, alias="DB_BACKUP_RETENTION_DAYS")
 
-    @field_validator("local_kb_content_retention_days", "local_kb_purge_interval_minutes", mode="before")
+    @field_validator("local_kb_content_retention_days", "local_kb_purge_interval_minutes", "snomed_content_retention_days", "db_backup_retention_days",
+                     mode="before")
     @classmethod
     def _v_kb_retention_int(cls, v):
         # whole numbers only: "7" / 7 are fine; "abc", "7.5", 7.5, True are rejected (a typo must not silently become another retention period)

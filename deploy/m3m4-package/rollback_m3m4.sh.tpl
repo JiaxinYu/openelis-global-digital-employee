@@ -93,6 +93,9 @@ if [ "$RESTORE_DB" = 1 ]; then
 fi
 if [ "$RESTORE_DB" = 1 ] && [ -s "$BK/clinlims.dump" ]; then
   $PGRESTORE_CMD -d clinlims < "$BK/clinlims.dump" >/dev/null 2>"$BK/.restore.err"; say "clinlims restore finished (pg_restore warnings are normal; see $BK/.restore.err)"
+elif [ "$RESTORE_DB" = 1 ]; then
+  # retention v2 1214: the dump may have been removed by the DB backup rotation (DB_BACKUP_RETENTION_DAYS); the configuration rollback above still applied
+  say "NOT restored: $BK/clinlims.dump is missing (expired by the backup rotation?); the database was left as it is"; ERR=1
 fi
 c="$(curl -sk -m 20 -o /dev/null -w '%{http_code}' "$LOCAL_BASE/login")"; say "after rollback: GET /login = $c"
 [ "$c" = 200 ] || ERR=1

@@ -50,6 +50,23 @@ releases v3.0/v2.7/v2.6
   changed; each clean-up adds one audit entry with counts only. Backups and
   logs outside the service keep old copies until their own rotation. See
   `docs/digital-employee/local_kb_retention_1214_v1.md`.
+- Digital MT assistant: SNOMED CT terms, synonyms and definitions shown in
+  answers are kept in conversations for 30 days
+  (`SNOMED_CONTENT_RETENTION_DAYS`, default 30). After that the terminology part
+  of the answer is replaced by a note and the concept codes; asking again looks
+  the terms up again. The same hourly clean-up (one audit entry with counts per
+  run) handles both guideline and terminology text;
+  `python -m app.maintenance.kb_retention --only snomed --dry-run` shows what
+  would change. See `docs/digital-employee/local_kb_retention_1214_v2.md`.
+- Digital MT deployment: the site administrator now decides how long the
+  database backups made during deployment are kept (`DB_BACKUP_RETENTION_DAYS`,
+  default 7, 1–365; changeable by an administrator in the assistant's admin
+  API or with `python -m app.maintenance.backup_retention --set`, and every
+  change is audited). Older backups are removed by a rotation script that runs
+  after each successful deployment and can be scheduled. Audit database
+  backups are never removed by this setting. Container logs of the assistant
+  are now rotated (`DE_LOG_MAX_SIZE`, `DE_LOG_MAX_FILE`). See
+  `docs/digital-employee/db_backup_retention_1214_v1.md`.
 
 ## v3.3
 
