@@ -15,6 +15,15 @@ release-notes pages for v3.3
 releases v3.0/v2.7/v2.6
 (https://uwdigi.atlassian.net/wiki/spaces/OG/pages/645005332).
 
+## Unreleased
+
+- Digital MT assistant: optional self-hosted language model (`LLM_PROVIDER=local_openai`,
+  OpenAI-compatible server such as oMLX) next to the default Azure provider,
+  with a per-process queue (`LLM_BUSY`), tool calling that works with or without
+  native support, and the hide-model guard extended to the new model and host;
+  rollback is `LLM_PROVIDER=azure_openai`. See
+  `docs/digital-employee/local_llm_provider_1214_v1.md`.
+
 ## v3.3
 
 ## 3.3.0

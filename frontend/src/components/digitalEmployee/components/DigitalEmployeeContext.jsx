@@ -10,7 +10,9 @@ import React, {
 import { IntlContext } from "react-intl";
 import { useLocation } from "react-router-dom";
 import UserSessionDetailsContext from "../../../UserSessionDetailsContext";
-import digitalEmployeeClient from "../api/digitalEmployeeClient";
+import digitalEmployeeClient, {
+  isAssistantReady,
+} from "../api/digitalEmployeeClient";
 import {
   applyFormFillPlan,
   registerFormAdapter,
@@ -77,7 +79,11 @@ export function DigitalEmployeeProvider({ children }) {
   const [isWide, setIsWide] = useState(false);
   const [activeTab, setActiveTab] = useState("chat");
 
-  const [isOffline, setIsOffline] = useState(false);
+  // transport-level offline (502/503/504 / network error)
+  const [transportOffline, setIsOffline] = useState(false);
+  // GET /health answered but assistant_ready === false (the model server behind the service is unreachable)
+  const [assistantUnready, setAssistantUnready] = useState(false);
+  const isOffline = transportOffline || assistantUnready;
   // false until the first API call of this session has either succeeded or failed as "unreachable":
   // before that the launcher shows a neutral ring instead of claiming "connected".
   const [connectionKnown, setConnectionKnown] = useState(false);
@@ -148,6 +154,13 @@ export function DigitalEmployeeProvider({ children }) {
 
   const markOnline = useCallback(() => {
     setIsOffline(false);
+    setConnectionKnown(true);
+  }, []);
+
+  // a /health answer: online only when the assistant behind the service is ready (model server reachable)
+  const markHealth = useCallback((healthData) => {
+    setIsOffline(false);
+    setAssistantUnready(!isAssistantReady(healthData));
     setConnectionKnown(true);
   }, []);
 
@@ -312,13 +325,13 @@ export function DigitalEmployeeProvider({ children }) {
       ]);
       setHealth(healthData);
       setAgentContext(ctxData);
-      markOnline();
+      markHealth(healthData);
       return true;
     } catch (err) {
       handleApiError(err);
       return false;
     }
-  }, [isAuthenticated, handleApiError]);
+  }, [isAuthenticated, handleApiError, markHealth]);
 
   // Initial connection bootstrap & SSE + 30s polling subscription (FR-003.1)
   useEffect(() => {
@@ -421,8 +434,9 @@ export function DigitalEmployeeProvider({ children }) {
         if (!active) return;
         const wasOffline = isOfflineRef.current;
         setHealth(healthData);
-        markOnline();
-        if (wasOffline) {
+        markHealth(healthData);
+        if (!isAssistantReady(healthData)) isOfflineRef.current = true;
+        else if (wasOffline) {
           // back online: the badge may be stale
           refreshNotifications().catch(() => {});
         }
@@ -453,7 +467,7 @@ export function DigitalEmployeeProvider({ children }) {
       window.removeEventListener("online", probe);
       window.removeEventListener("offline", probe);
     };
-  }, [isAuthenticated, markOnline, handleApiError, refreshNotifications]);
+  }, [isAuthenticated, markHealth, handleApiError, refreshNotifications]);
 
   // "online" | "offline" | "unknown" (not signed in, or nothing has answered yet)
   const connectionState = !isAuthenticated
@@ -536,6 +550,7 @@ export function DigitalEmployeeProvider({ children }) {
           stream: false,
         });
         markOnline();
+        setAssistantUnready(false); // the assistant just answered
         if (resp?.guard?.suspended && resp.guard.suspended_until) {
           setGuardLockedUntil(resp.guard.suspended_until);
         }

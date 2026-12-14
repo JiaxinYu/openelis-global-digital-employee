@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any, Dict, Literal, Optional
 
@@ -38,6 +39,8 @@ from app.scheduler.service import validate_cron_expression
 from app.webhook.dispatcher import send_test_webhook, serialize_webhook
 from app.webhook.ssrf import validate_webhook_url
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/internal/v1", dependencies=[Depends(suspension_gate)])   # guardrails: suspended accounts get 403 GUARD_SUSPENDED
 
 
@@ -52,13 +55,23 @@ async def internal_health(
     settings: Settings = Depends(get_settings),
 ) -> Dict[str, Any]:
     db_ok = get_db_manager().check_health()
+    provider = getattr(request.app.state, "llm_provider", None)
+    llm_ok = False
+    if db_ok and provider is not None:
+        # medgemma-switch 1214: the provider's own (cached) probe - for local_openai an unreachable model server shows as "not ready"
+        try:
+            ready = getattr(provider, "ready", None)
+            llm_ok = bool(await ready()) if ready is not None else True
+        except Exception as exc:  # noqa: BLE001 - the health endpoint never fails because of the probe
+            logger.warning("assistant readiness probe failed (%s)", type(exc).__name__)
+            llm_ok = False
     return {
         "status": "ok" if db_ok else "degraded",
         "service": settings.app_name,
         "version": settings.app_version,
         "database_ok": db_ok,
         # hide-model 1212: no model / vendor / privacy-mode values for ordinary users; only "is the assistant usable"
-        "assistant_ready": bool(db_ok and getattr(request.app.state, "llm_provider", None) is not None),
+        "assistant_ready": bool(db_ok and llm_ok),
     }
 
 

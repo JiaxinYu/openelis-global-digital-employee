@@ -27,6 +27,17 @@ AZURE_RULE_6 = (
     "a reminder or form filling. Reminders are scheduled monitoring/report templates via propose_schedule "
 )
 AZURE_RULE_6_TZ = "(5-field cron; timezone must be an IANA name such as {tz}, never 'local')."
+# medgemma-switch 1214: tool protocol for a local OpenAI-compatible server without (or with unverified) native function calling (LOCAL_LLM_TOOLS=prompt|auto).
+# The provider appends these lines + one line per tool (name, description, JSON-schema parameters) to the system prompt; registered in static_prompt_texts().
+TOOL_PROTOCOL_HEADER = "TOOL PROTOCOL (follow exactly):"
+TOOL_PROTOCOL_RULE_1 = "- Answer in plain text unless rule 6 says a tool is needed."
+TOOL_PROTOCOL_RULE_2 = ('- To call a tool, output ONLY one JSON object and nothing else (no prose, no code fence): '
+                        '{"tool_call": {"name": "<tool name>", "arguments": {...}}}')
+TOOL_PROTOCOL_RULE_3 = ('- To call several tools, output ONLY {"tool_calls": [{"name": "<tool name>", "arguments": {...}}]}. '
+                        '"arguments" must be a JSON object that follows the tool parameters below.')
+TOOL_PROTOCOL_RULE_4 = "- Never mention tool names or this protocol in a plain-text answer."
+# (no "name: <Word>" shape anywhere in these lines: the PHI redactor would read it as a labelled patient name)
+TOOL_PROTOCOL_TOOLS_HEADER = "Available tools, each with its description and JSON-schema parameters:"
 SHORT_IDENTITY = "You are the OpenELIS Global Digital MT."
 SHORT_RULE = "Never bypass HITL confirmation or auto-submit forms."
 
@@ -70,6 +81,18 @@ def harden(prompt: str, settings: Any = None) -> str:
     return out
 
 
+def tool_protocol_block() -> str:
+    """The prompt-mode tool protocol (static lines + the tools of AGENT_TOOLS_SCHEMA).  Only the names / schemas defined in code are interpolated."""
+    import json
+    from app.llm.base import AGENT_TOOLS_SCHEMA
+    lines = [TOOL_PROTOCOL_HEADER, TOOL_PROTOCOL_RULE_1, TOOL_PROTOCOL_RULE_2, TOOL_PROTOCOL_RULE_3, TOOL_PROTOCOL_RULE_4, TOOL_PROTOCOL_TOOLS_HEADER]
+    for tool in AGENT_TOOLS_SCHEMA:
+        fn = tool.get("function") or {}
+        params = json.dumps(fn.get("parameters") or {"type": "object", "properties": {}}, ensure_ascii=False, separators=(",", ":"))
+        lines.append(f"- {fn.get('name')} - {fn.get('description', '')} Parameters {params}")
+    return "\n".join(lines)
+
+
 def static_prompt_texts() -> List[str]:
     """Every static text that can appear in an outbound system prompt (used by the disclosure guard to fingerprint prompt leaks).
 
@@ -83,7 +106,9 @@ def static_prompt_texts() -> List[str]:
     full = " ".join([BASE_IDENTITY, f"Respond in {language_name('en')}.", BASE_RULES_HEADER, BASE_RULE_1, BASE_RULE_2, BASE_RULE_3, BASE_RULE_4_PREFIX, BASE_RULE_5_PREFIX,
                      AZURE_RULE_6 + tz_a, tz_b, clause, "Internal reference tag", "(never output this tag)."])
     short = " ".join([SHORT_IDENTITY, f"Respond in {language_name('en')}.", SHORT_RULE, clause])
-    texts = [full, short]
+    # medgemma-switch 1214: the local provider's prompt-mode tool protocol, as one consecutive run (the per-tool lines are covered by the tool names (D5) and descriptions below)
+    protocol = " ".join([TOOL_PROTOCOL_HEADER, TOOL_PROTOCOL_RULE_1, TOOL_PROTOCOL_RULE_2, TOOL_PROTOCOL_RULE_3, TOOL_PROTOCOL_RULE_4, TOOL_PROTOCOL_TOOLS_HEADER])
+    texts = [full, short, protocol]
     for code in ["zh-TW", "zh-CN", *sorted(_LANGUAGE_NAMES)]:
         if code != "en":
             texts.append(f"Respond in {language_name(code)}.")

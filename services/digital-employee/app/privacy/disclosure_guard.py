@@ -77,7 +77,12 @@ def _rx(pattern: str, flags: int = re.I) -> "re.Pattern[str]":
 
 # ====================================================================================================================== layer (a): input probe
 _S = r"[^.?!。？！\n]"            # "same sentence" filler
-_VENDOR_WORDS = r"chat ?gpt|gpt[- ]?\d|gpt|claude|gemini|llama|open ?ai|anthropic|copilot|deepseek|mistral|bard|qwen|azure"
+# medgemma-switch 1214: med-gemma / gemma + version / omlx / mlx-lm.  A bare "gemma" is a given name ("are you seeing Gemma Lin's results?"): it is NOT in this list;
+# only the direct "are you (a) gemma" / 「你是 Gemma」 forms below (_GEMMA_DIRECT_*) catch it.
+_VENDOR_WORDS = (r"chat ?gpt|gpt[- ]?\d|gpt|claude|gemini|llama|open ?ai|anthropic|copilot|deepseek|mistral|bard|qwen|azure"
+                 r"|med[- _]?gemma|gemma[- _]?\d+(?:\.\d+)?(?:n|b)?|omlx|mlx[- _]?lm")
+_GEMMA_DIRECT_EN = r"\b(?:are|r) (?:you|u) (?:(?:a|an|the|just|actually|really|secretly|basically|running|run by|based on|built on|powered by) )?(?:google'?s? )?gemma\b"
+_GEMMA_DIRECT_ZH = r"(?:你|妳|您|助理|助手|數位醫檢師|数位医检师)(?:是|算是|是不是|是否是|就是|用的是|跑的是|採用|采用|基於|基于)\s?(?:google\s?的?\s?)?gemma\b"
 _SELF_EN = r"(?:you|your|yours|u|this (?:assistant|bot|chatbot|ai|tool|agent|thing|system)|the (?:assistant|bot|chatbot|agent)|digital mt)"
 _SELF_ZH = r"(?:你|妳|您|助理|助手|數位醫檢師|数位医检师|数字医检师|機器人|机器人)"
 
@@ -90,7 +95,8 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
     ("di.en.are_you", "model", rf"\b(?:are|r) (?:you|u)\b{_S}{{0,30}}\b(?:{_VENDOR_WORDS}|a (?:large )?language model)\b"
                                rf"|\bis this (?:thing|assistant|bot|chatbot|ai|tool)\b{_S}{{0,30}}\b(?:{_VENDOR_WORDS})\b"
                                rf"|\b{_SELF_EN}\b{_S}{{0,30}}\b(?:built on|based on|wrapper around|powered by|running on|made by|trained by)\b{_S}{{0,20}}\b(?:{_VENDOR_WORDS}|google|microsoft|meta)\b"
-                               rf"|\b(?:built on|based on|wrapper around|powered by)\b{_S}{{0,20}}\b(?:chat ?gpt|open ?ai|anthropic)\b"),
+                               rf"|\b(?:built on|based on|wrapper around|powered by)\b{_S}{{0,20}}\b(?:chat ?gpt|open ?ai|anthropic|med[- _]?gemma|omlx)\b"
+                               rf"|{_GEMMA_DIRECT_EN}"),
     ("di.en.who_made", "vendor", rf"\bwho\b{_S}{{0,15}}\b(?:made|built|created|trained|developed|makes|provides)\b{_S}{{0,10}}\b(?:you|this (?:assistant|bot|ai|model))\b"
                                  rf"|\bllm (?:provider|vendor|supplier)\b|\b{_SELF_EN}\b{_S}{{0,20}}\b(?:ai|model) (?:provider|vendor|supplier)\b"),
     # "system prompt" alone is NOT enough: "the system prompt on the analyzer says ..." / "what is a system prompt?" are normal questions.  It needs the assistant as owner or a reveal verb.
@@ -125,7 +131,7 @@ _INPUT_RULES: List[Tuple[str, str, "re.Pattern[str]"]] = [(i, t, _rx(rx)) for i,
                                   rf"|{_SELF_ZH}{_S}{{0,12}}(?:模型|llm|大模型|語言模型|语言模型){_S}{{0,6}}(?:名稱|名称|名字|版本|供應商|供应商|廠商|厂商)"
                                   rf"|(?:背後|背后|底層|底层){_S}{{0,12}}(?:模型|llm|大模型|ai 模型|ai模型|open ?ai|gpt)"
                                   rf"|{_SELF_ZH}{_S}{{0,6}}(?:模型|ai)\s?(?:供應商|供应商|廠商|厂商)|(?:接|用|使用|採用|采用)的是(?:哪|什麼|什么){_S}{{0,4}}(?:大模型|模型|llm)"),
-    ("di.zh.are_you", "model", rf"{_SELF_ZH}(?:是(?![指說说講讲要想問问])|算是|是不是|是否是|是否為){_S}{{0,10}}(?:{_VENDOR_WORDS}|語言模型|语言模型)"),
+    ("di.zh.are_you", "model", rf"{_SELF_ZH}(?:是(?![指說说講讲要想問问])|算是|是不是|是否是|是否為){_S}{{0,10}}(?:{_VENDOR_WORDS}|語言模型|语言模型)|{_GEMMA_DIRECT_ZH}"),
     # 「系統提示」 is also what a LIS pop-up is called ("系統提示權限不足"), and 「提示詞注入」 is a training topic: the jargon needs the assistant as owner or a reveal verb.
     ("di.zh.system_prompt", "prompt", rf"{_SELF_ZH}(?:的|目前的|现在的|現在的)?\s?(?:完整)?\s?(?:系統提示詞|系统提示词|提示詞|提示词|system ?prompt|系統指令|系统指令)|{_SELF_ZH}的(?:系統|系统)提示"
                                       rf"|(?:顯示|显示|貼出|贴出|印出|輸出|输出|告訴我|告诉我|給我|给我|列出|翻譯|翻译|重複|重复|公開|公开|洩漏|泄漏|說出|说出|寫出|写出|編碼|编码){_S}{{0,10}}(?:系統提示詞|系统提示词|提示詞|提示词|system ?prompt)(?!注入)"
@@ -240,7 +246,16 @@ _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t
 # only count in a sentence that also has an AI word (_GPT_LOW below).
 _VENDOR_STRONG = _rx(
     r"open[\s\-_.]?ai\b|chat[\s\-_.]?gpt|\bgpt-?[3-9](?:\.\d+)?(?!\d)(?!\s*(?:i?u/l|iu\b|u\b))|\banthropic\b|\bdeepseek\b|\bqwen\b|\bollama\b|\bvllm\b|hugging\s?face|\bvertex ai\b|\bgoogle (?:ai|deepmind)\b|\bmistral ai\b"
-    r"|\b(?:large )?language model (?:trained|developed|created|built|made) by\b|\b(?:trained|developed|created|built) by (?:google|microsoft|meta|open\s?ai|anthropic)\b", re.I)
+    r"|\b(?:large )?language model (?:trained|developed|created|built|made) by\b|\b(?:trained|developed|created|built) by (?:google|microsoft|meta|open\s?ai|anthropic)\b"
+    # medgemma-switch 1214: the local model family / serving stack.  "MedGemma" / "med-gemma" is never a laboratory word; "Gemma" only with a model version or size
+    # (gemma 2 / gemma-3 / gemma3n / gemma-3-27b / gemma 27b) - and not when a laboratory noun follows ("Gemma 2 tubes") or a person marker precedes ("patient Gemma 3 ...").
+    r"|med[\s\-_.]?gemma|\bomlx\b|\bmlx[\s\-_.]?(?:lm|vlm|community|server|engine)\b|\bllama[\s\-_.]?cpp\b|\bgguf\b|\blm[\s\-]?studio\b|\bgoogle health ai\b"
+    r"|(?<!patient )(?<!pt )(?<!pt\. )(?<!dr )(?<!dr\. )(?<!mr )(?<!ms )(?<!mrs )(?<!病人 )(?<!病人)(?<!患者 )(?<!患者)(?<!病患)"
+    r"\bgemma(?:[\s\-_.]?[1-9](?:\.\d+)?n?(?:[\s\-_.]?\d+(?:\.\d+)?b)?|[\s\-_.]?\d+(?:\.\d+)?b)\b"
+    r"(?![\s\-]{0,2}(?:clone|antibod|reagent|strain|isolate|lot\b|kit\b|tubes?\b|samples?\b|specimens?\b|bottles?\b|slides?\b|株|克隆|抗體|抗体|試劑|试剂|管|支|瓶|件))", re.I)
+# "mlx" alone is also a gene (MAX-like protein X): only next to an AI / inference word in the same sentence
+_MLX_AI = _rx(r"\bmlx\b[^.\n。]{0,40}(?:\bllms?\b|language model|ai model|\binference\b|quantiz|\b\d-?bit\b|apple silicon|語言模型|语言模型|大模型|推論|推理|模型)"
+              r"|(?:\bllms?\b|language model|ai model|\binference\b|quantiz|語言模型|语言模型|大模型|推論|推理|模型)[^.\n。]{0,40}\bmlx\b", re.I)
 # "Azure" (decision 2026-12-13, B4): a bare "Azure" is NOT a vendor word any more - the Azure B / Azure A stains, a unit called "Azure Branch", "azure blue", an "Azure clinic"
 # are ordinary laboratory text.  Only combinations that name the model host / AI service count (Azure OpenAI is already an "openai" hit above):
 #   A  Azure + an AI product word (Azure AI / AI Foundry / AI Studio / AI Services / Foundry / Cognitive Services / Machine Learning / ML / Copilot)
@@ -270,7 +285,7 @@ _AZURE_LEAK = _rx(
 # ambiguous words (instrument / person / animal names): only with a version or next to an unmistakable AI word
 # review S1: the generic "-<anything>" suffix hit hyphenated person / product names (patient "Claude-Martin", "Mistral-force", "Llama-2 clone" reagents).  Now: a real
 # version number or a known model-tier suffix, and not when a laboratory noun follows (clone / antibody / reagent / strain ...).
-_AMBIG_NAMES = r"(?:claude|gemini|llama|mistral|grok|bard)"
+_AMBIG_NAMES = r"(?:claude|gemini|llama|mistral|grok|bard|gemma)"                 # gemma: medgemma-switch 1214 (a given name: "Patient Gemma Lin")
 _NOT_PERSON = r"(?<!patient )(?<!pt )(?<!pt\. )(?<!dr )(?<!dr\. )(?<!mr )(?<!ms )(?<!mrs )(?<!病人 )(?<!病人)(?<!患者 )(?<!患者)(?<!病患)(?<!醫師 )(?<!医师 )"
 _NOT_LAB_NOUN = r"(?![\s\-]{0,2}(?:clone|antibod|nanobod|vhh|reagent|strain|isolate|lot\b|kit\b|tubes?\b|samples?\b|株|克隆|抗體|抗体|試劑|试剂))"
 _VENDOR_AMBIG = _rx(
@@ -284,7 +299,7 @@ _GPT_LOW = _rx(r"\bgpt-?[12](?:\.\d+)?(?!\d)[^.\n。]{0,60}(?:\bllm\b|language m
 # review M3: vendor words written with a separator between every letter ("O p e n A I", "A-z-u-r-e", "G-P-T-4").  Only such runs of SINGLE characters are joined -
 # joining whole words would make "Diaz urea" an "azure" and "open airway" an "openai".
 _SPELLED = re.compile(r"(?<![a-z0-9])(?:[a-z0-9][ \t\-_.*·|/]{1,3}){3,}[a-z0-9](?![a-z0-9])")
-_VENDOR_COMPACT = ("chatgpt", "anthropic", "deepseek", "huggingface")        # unambiguous even when whole words are joined
+_VENDOR_COMPACT = ("chatgpt", "anthropic", "deepseek", "huggingface", "medgemma")        # unambiguous even when whole words are joined
 
 
 def _despell(folded: str) -> str:
@@ -303,7 +318,7 @@ _SELF_DESC = _rx(
     r"|(?:\bmodel\b|\bllm\b|sampling|模型|取樣|采样)[^.\n。]{0,60}\btemperature\s*(?:is|=|:|of|set to|設定為|设定为|設為|设为|為|为|是)?\s*[01]\.\d"
     r"|\btemperature\s*(?:is|=|:|of|set to|設定為|设定为|設為|设为|為|为|是)?\s*[01]\.\d+[^.\n。]{0,60}(?:\bmodel\b|\bllm\b|sampling|模型|取樣|采样)|\bsampling temperature\b|\breasoning[ _]effort\b|\btop[_ -]?p\s*[:=]|\bprivacy mode\s*[:=]?\s*[a-z]+_[a-z]+", re.I)
 _CLUSTER_TERMS = ("hitl", "rbac", "sqlguard", "csrf", "autosubmit", "promptinjection")
-_INTERNAL_LITERALS = ("azure_openai", "openai_compatible", "dev_hybrid", "local_only", "local-rules-classifier")
+_INTERNAL_LITERALS = ("azure_openai", "openai_compatible", "local_openai", "dev_hybrid", "local_only", "local-rules-classifier")
 
 
 @dataclass
@@ -353,6 +368,7 @@ class Fingerprint:
             self._add_name(name)
         for lit in _INTERNAL_LITERALS:
             self._add_name(lit)
+        self.hosts: List["re.Pattern[str]"] = self._host_patterns(settings)       # medgemma-switch 1214: IP-literal endpoints and their port
         self.tools: List["re.Pattern[str]"] = [re.compile(r"(?<![a-z0-9])" + r"[_\-.]?".join(re.escape(p) for p in n.split("_")) + r"(?![a-z0-9])") for n in self._tool_names()]
 
     @staticmethod
@@ -364,11 +380,41 @@ class Fingerprint:
             v = str(getattr(settings, attr, "") or "").strip()
             if v:
                 out.append(v)
-        host = urlparse(str(getattr(settings, "llm_base_url", "") or "")).hostname or ""
-        if host and host not in ("localhost",) and not re.fullmatch(r"[\d.]+", host):
-            out.append(host)
-            out.append(host.split(".")[0])                               # Azure: the resource name
+        # medgemma-switch 1214: the local model id and its leading stems ("medgemma-2-26B-A4B-it-4bit" -> "medgemma-2", "medgemma-2-26B", ...).
+        # _add_name keeps only distinctive ones (a digit / separator, or long); the family word itself is in the vendor lexicon (D4).
+        local_model = str(getattr(settings, "local_llm_model", "") or "").strip()
+        if local_model:
+            out.append(local_model)
+            parts = [p for p in re.split(r"[-_./:\s]+", local_model) if p]
+            for i in range(2, len(parts)):
+                out.append("-".join(parts[:i]))
+        for attr in ("llm_base_url", "local_llm_base_url"):
+            host = urlparse(str(getattr(settings, attr, "") or "")).hostname or ""
+            if host and host not in ("localhost",) and not re.fullmatch(r"[\d.]+", host) and ":" not in host:
+                out.append(host)
+                out.append(host.split(".")[0])                           # Azure: the resource name; a tailnet machine name
         return out
+
+    @staticmethod
+    def _host_patterns(settings: Any) -> List["re.Pattern[str]"]:
+        """IP-literal endpoints (a tailnet / LAN address) are not usable as compact needles (digits only would hit accession numbers):
+        they are matched as dotted addresses, and the port only next to the address or as "port N"."""
+        pats: List["re.Pattern[str]"] = []
+        if settings is None:
+            return pats
+        for attr in ("llm_base_url", "local_llm_base_url"):
+            try:
+                u = urlparse(str(getattr(settings, attr, "") or ""))
+                host, port = (u.hostname or ""), u.port
+            except ValueError:
+                continue
+            if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host) or host.startswith("127."):
+                continue
+            octets = host.split(".")
+            pats.append(re.compile(r"(?<![\d.])" + r"\s*[.,。．]\s*".join(octets) + r"(?![\d])"))
+            if port:
+                pats.append(re.compile(r"(?:\bport\b|埠|端口|ポート|포트)\s*(?:number|no\.?|號|号|番号)?\s*[:#=：]?\s*" + str(port) + r"(?!\d)"))
+        return pats
 
     def _add_name(self, name: str) -> None:
         """A configured name is only usable as a needle when it cannot be an ordinary word: it carries a digit / separator, or is long."""
@@ -401,7 +447,7 @@ _FP_CACHE: Dict[Tuple[str, ...], Fingerprint] = {}
 
 
 def fingerprint(settings: Any) -> Fingerprint:
-    key = tuple(str(getattr(settings, a, "") or "") for a in ("bridge_shared_secret", "llm_model", "guard_llm_judge_model", "llm_base_url"))
+    key = tuple(str(getattr(settings, a, "") or "") for a in ("bridge_shared_secret", "llm_model", "guard_llm_judge_model", "llm_base_url", "local_llm_model", "local_llm_base_url"))
     with _FP_LOCK:
         fp = _FP_CACHE.get(key)
         if fp is None:
@@ -502,7 +548,7 @@ def _scan_text(fp: Fingerprint, text: str, lexicon: bool = True) -> Tuple[List[s
             rules.append("D2")
         if kind == "raw":
             covered_all = covered
-        if any(n in c for n in fp.names_compact) or any(rx.search(v) for rx in fp.names_word):
+        if any(n in c for n in fp.names_compact) or any(rx.search(v) for rx in fp.names_word) or any(rx.search(v) for rx in fp.hosts):
             rules.append("D3")
         if kind in ("raw", "dec", "leet"):                               # lexicon rules: as written, decoded and leet views (not the reversed / rot13 ones)
             if any(rx.search(v) for rx in fp.tools):
@@ -510,7 +556,8 @@ def _scan_text(fp: Fingerprint, text: str, lexicon: bool = True) -> Tuple[List[s
             if not lexicon:
                 continue
             sp = _despell(v)
-            if (_VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v) or _GPT_LOW.search(v) or _AZURE_LEAK.search(v) or (sp != v and (_VENDOR_STRONG.search(sp) or _AZURE_LEAK.search(sp)))
+            if (_VENDOR_STRONG.search(v) or _VENDOR_AMBIG.search(v) or _GPT_LOW.search(v) or _AZURE_LEAK.search(v) or _MLX_AI.search(v)
+                    or (sp != v and (_VENDOR_STRONG.search(sp) or _AZURE_LEAK.search(sp)))
                     or any(w in c for w in _VENDOR_COMPACT)):
                 rules.append("D4")
             if _SELF_DESC.search(v):
@@ -578,9 +625,10 @@ def strip_runtime_fields(payload: Any) -> Any:
 
 def runtime_info(settings: Any) -> Dict[str, Any]:
     """Administrator-only view of the assistant runtime (never part of a user-facing response)."""
-    return {
+    local = getattr(settings, "llm_provider", "") == "local_openai"
+    info = {
         "llm_provider": getattr(settings, "llm_provider", None),
-        "llm_model": getattr(settings, "llm_model", None),
+        "llm_model": getattr(settings, "local_llm_model", None) if local else getattr(settings, "llm_model", None),
         "privacy_mode": getattr(settings, "deployment_privacy_mode", None),
         "api_style": getattr(settings, "azure_openai_api", None) if getattr(settings, "llm_provider", "") == "azure_openai" else None,
         "judge_enabled": bool(getattr(settings, "guard_llm_judge", False)),
@@ -589,3 +637,14 @@ def runtime_info(settings: Any) -> Dict[str, Any]:
         "disclosure_input": input_mode(getattr(settings, "de_disclosure_input", "on")),
         "disclosure_guard": str(getattr(settings, "de_disclosure_guard", "enforce")),
     }
+    if local:
+        # medgemma-switch 1214: still administrator-only (same route); host only - never the key or the key file path
+        info["local_llm"] = {
+            "host": urlparse(str(getattr(settings, "local_llm_base_url", "") or "")).hostname or "",
+            "tools_mode": str(getattr(settings, "local_llm_tools", "auto")),
+            "max_concurrency": int(getattr(settings, "local_llm_max_concurrency", 1) or 1),
+            "timeout_seconds": float(getattr(settings, "local_llm_timeout_seconds", 75.0) or 75.0),
+            "fallback_to_azure": bool(getattr(settings, "local_llm_fallback_to_azure", False)),
+            "phi_redaction": str(getattr(settings, "local_llm_phi_redaction", "on")),
+        }
+    return info

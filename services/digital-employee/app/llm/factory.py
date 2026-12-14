@@ -20,4 +20,7 @@ def create_llm_provider(settings: Settings) -> LLMProvider:
         return GeminiProvider(settings)
     if settings.llm_provider == "anthropic":
         return AnthropicProvider(settings)
+    if settings.llm_provider == "local_openai":
+        from app.llm.local_openai import LocalOpenAIProvider
+        return LocalOpenAIProvider(settings)
     raise ValueError(f"Unsupported LLM_PROVIDER: {settings.llm_provider}")
