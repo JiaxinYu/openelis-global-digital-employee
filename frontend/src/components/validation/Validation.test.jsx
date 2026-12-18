@@ -146,6 +146,22 @@ describe("Validation — result value stays on one line", () => {
     expect(value.style.whiteSpace).toBe("nowrap");
     expect(value.querySelector('[data-testid^="flag-"]')).toBeNull();
   });
+
+  it("wraps long free-text microbiology results so they do not overlap adjacent columns", () => {
+    const text =
+      "Organism: Klebsiella pneumoniae; AST final: AMP R, CTX R, CIP R, MEM R";
+    renderValidation([
+      row(0, {
+        resultType: "T",
+        result: text,
+      }),
+    ]);
+
+    const value = screen.getByTestId("validation-result-value-0");
+    expect(value).toHaveTextContent(text);
+    expect(value.style.whiteSpace).toBe("normal");
+    expect(value.style.overflowWrap).toBe("anywhere");
+  });
 });
 
 describe("Validation — Check before release (OGC-1027)", () => {

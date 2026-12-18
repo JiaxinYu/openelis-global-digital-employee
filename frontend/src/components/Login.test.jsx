@@ -48,7 +48,7 @@ const renderLogin = () =>
   );
 
 const LOGO_ALT = "fullsize logo";
-const DEFAULT_LOGO_SRC = "images/astai-login-logo-v1.png";
+const DEFAULT_LOGO_SRC = "images/astai-login-logo-v2.png";
 
 describe("Login", () => {
   beforeEach(() => {

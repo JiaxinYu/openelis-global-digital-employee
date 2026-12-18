@@ -174,7 +174,7 @@ function Login(props) {
     const logoSrc = loginLogoUrl
       ? `${config.serverBaseUrl}${loginLogoUrl}?v=${logoVersion}`
       : brandingResolved
-        ? `images/astai-login-logo-v1.png`
+        ? `images/astai-login-logo-v2.png`
         : null;
 
     return (
@@ -190,7 +190,7 @@ function Login(props) {
                 height="56"
                 style={{ objectFit: "contain" }}
                 onError={(e) => {
-                  e.target.src = `images/astai-login-logo-v1.png`;
+                  e.target.src = `images/astai-login-logo-v2.png`;
                 }}
               />
             </picture>

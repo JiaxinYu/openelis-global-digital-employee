@@ -261,7 +261,8 @@ const Validation = (props) => {
       cell: (row, index, column, id) => {
         return renderCell(row, index, column, id);
       },
-      width: "8rem",
+      wrap: true,
+      width: "22rem",
     },
     {
       id: "uncertainty",
@@ -834,17 +835,38 @@ const Validation = (props) => {
             // OGC-1121: the row itself says whether the value is abnormal or
             // critical, not just the expanded review panel.
             const flag = flagFor(row, triageByRowId.get(row.id)?.signals);
+            const resultText = row.displayResult ?? row.result;
+            const shouldWrap =
+              row.resultType === "T" || String(resultText ?? "").length > 24;
             return (
               <div
                 className={accentClass(flag)}
-                style={{ padding: "2px", ...holdingStyle }}
+                style={{
+                  padding: "4px 2px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: "4px 6px",
+                  minWidth: 0,
+                  maxWidth: "100%",
+                  ...holdingStyle,
+                }}
                 data-testid={`validation-result-${row.id}`}
               >
                 <span
-                  style={{ whiteSpace: "nowrap" }}
+                  style={
+                    shouldWrap
+                      ? {
+                          whiteSpace: "normal",
+                          overflowWrap: "anywhere",
+                          wordBreak: "break-word",
+                          lineHeight: 1.4,
+                        }
+                      : { whiteSpace: "nowrap" }
+                  }
                   data-testid={`validation-result-value-${row.id}`}
                 >
-                  {row.displayResult ?? row.result}
+                  {resultText}
                 </span>
                 <FlagChip flag={flag === "NORMAL" ? undefined : flag} />
               </div>
