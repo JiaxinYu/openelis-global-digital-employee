@@ -12,6 +12,7 @@ RUN groupadd -r oeagent && useradd -r -g oeagent oeagent
 # Apply Debian security updates (fixed libc6/openssl/libzstd CVEs lag behind the published base tag)
 # and refresh the build tooling bundled with the base image (setuptools 70.x: CVE-2025-47273).
 RUN apt-get update && apt-get -y --no-install-recommends upgrade \
+    && apt-get install -y --no-install-recommends fonts-wqy-zenhei \
     && rm -rf /var/lib/apt/lists/*
 
 # requirements.lock.txt is generated from requirements.txt (see docs/security/DEPENDENCY_SCAN_1211.md):
