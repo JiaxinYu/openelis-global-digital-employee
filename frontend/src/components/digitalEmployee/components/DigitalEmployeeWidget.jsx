@@ -103,6 +103,31 @@ function severityTagType(severity) {
   return "blue";
 }
 
+function extractQuickReplies(content) {
+  if (!content || typeof content !== "string") return [];
+  const markerIdx = Math.max(
+    content.indexOf("建議下一步"),
+    content.indexOf("也可以直接告訴我"),
+    content.indexOf("也可以接著"),
+    content.indexOf("Suggested next steps"),
+    content.indexOf("Next you can"),
+  );
+  if (markerIdx < 0) return [];
+  const tail = content.slice(markerIdx);
+  const out = [];
+  const seen = new Set();
+  const re = /[「"]([^「」"\n]{4,48})[」"]/g;
+  let m;
+  while ((m = re.exec(tail)) !== null && out.length < 4) {
+    const cmd = m[1].trim();
+    if (cmd && !seen.has(cmd)) {
+      seen.add(cmd);
+      out.push(cmd);
+    }
+  }
+  return out;
+}
+
 function scheduleStatusTag(status, t) {
   const s = String(status || "").toUpperCase();
   if (s === "ACTIVE")
@@ -557,13 +582,24 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
       ? t("digitalEmployee.settings.assistantOffline")
       : t("digitalEmployee.settings.assistantConnected");
 
+  const preValidationPrompt =
+    (locale || "").toLowerCase().startsWith("zh")
+      ? "幫我整理待驗證檢體的優先分流與通報草稿"
+      : "Prepare pre-validation triage and notification drafts";
+
   const quickPrompts = [
+    ...(String(pageContext?.route || "").includes("validation")
+      ? [preValidationPrompt]
+      : []),
     t("digitalEmployee.chat.prompt.volume"),
     t("digitalEmployee.chat.prompt.tat"),
     t("digitalEmployee.chat.prompt.overdue"),
     t("digitalEmployee.chat.prompt.schedule"),
     t("digitalEmployee.chat.prompt.formFill"),
     t("digitalEmployee.chat.prompt.todo"),
+    ...(!String(pageContext?.route || "").includes("validation")
+      ? [preValidationPrompt]
+      : []),
   ];
 
   const launcherAlertClass =
@@ -899,7 +935,32 @@ export default function DigitalEmployeeWidget({ forceVisible = false }) {
                               {msg.content}
                             </div>
                           ) : (
-                            <SafeMarkdown content={msg.content} />
+                            <>
+                              <SafeMarkdown content={msg.content} />
+                              {(() => {
+                                const chips = extractQuickReplies(msg.content);
+                                if (!chips.length) return null;
+                                return (
+                                  <div
+                                    className="de-quick-prompts"
+                                    style={{ marginTop: "0.5rem" }}
+                                    data-testid="de-followup-chips"
+                                  >
+                                    {chips.map((cmd, cIdx) => (
+                                      <button
+                                        key={`fq-${cIdx}`}
+                                        type="button"
+                                        className="de-quick-prompt-chip"
+                                        disabled={isSending}
+                                        onClick={() => sendMessage(cmd)}
+                                      >
+                                        {cmd}
+                                      </button>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
+                            </>
                           )}
 
                           {msg.refusedAutoSubmit && (
