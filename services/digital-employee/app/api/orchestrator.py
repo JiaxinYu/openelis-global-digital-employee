@@ -30,6 +30,7 @@ from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
 from app.llm import general_knowledge, lit_search, local_kb, snomed_lookup
+from app.llm.intent_fallback import append_proactive_options, fallback_tool_route
 from app.llm.base import (LIT_SEARCH_TOOL_NAME, LOCAL_KB_TOOL_NAME, SNOMED_TOOL_NAME, LLMProvider, is_field_blacklisted, lit_search_enabled,
                           local_kb_enabled, snomed_lookup_enabled)
 from app.privacy import disclosure_guard, output_guard
@@ -258,6 +259,19 @@ class AgentOrchestrator:
             allowed_templates=user_ctx.allowed_templates(),
         )
 
+        # Deterministic tool-routing fallback when a non-mock LLM replies in prose on an explicit actionable command
+        if not llm_resp.tool_calls and getattr(self.llm_provider, "provider_name", "") != "mock":
+            fb = await fallback_tool_route(
+                message_text,
+                locale=eff_locale,
+                page_context=page_context,
+                allowed_templates=user_ctx.allowed_templates(),
+                user_lab_units=identity_units(user_ctx),
+                default_timezone=self.settings.default_timezone,
+            )
+            if fb is not None and fb.tool_calls:
+                llm_resp = fb
+
         final_content = llm_resp.content
         analytics_result: Optional[Dict[str, Any]] = None
         pending_action: Optional[Dict[str, Any]] = None
@@ -265,6 +279,8 @@ class AgentOrchestrator:
         clinical_rule_check: Optional[Dict[str, Any]] = None
         patient_lookup: Optional[Dict[str, Any]] = None
         executed_tool_name: Optional[str] = None
+        executed_template_code: Optional[str] = None
+        executed_form_route: Optional[str] = None
         entity_check: Optional[Dict[str, Any]] = None           # v1.6.2: set when a user-named entity does not exist (answer replaced by "not found")
         entity_checked = False
         literature: Optional[Dict[str, Any]] = None             # lit-search 1214: structured result of the literature lookup (additive response key)
@@ -297,6 +313,7 @@ class AgentOrchestrator:
                     analytics_result = self.analytics.run_template(
                         template_code, user_ctx, params=dict(args.get("params") or {})
                     )
+                    executed_template_code = template_code
                     final_content = analytics_result["summary_text"]
 
                 elif tc.name == "run_guarded_sql":
@@ -442,6 +459,7 @@ class AgentOrchestrator:
                         "auto_submit": False,  # Hard security invariant
                         "items": sanitized_items,
                     }
+                    executed_form_route = route
                     pending_action = self.hitl.create_pending_action(
                         db,
                         user_ctx=user_ctx,
@@ -469,6 +487,15 @@ class AgentOrchestrator:
                 commit=True,
             )
             raise
+
+        if entity_check is None and executed_tool_name in ("run_analytics_template", "propose_schedule", "propose_form_fill"):
+            final_content = append_proactive_options(
+                final_content,
+                tool_name=executed_tool_name,
+                template_code=executed_template_code,
+                route=executed_form_route,
+                is_zh=(eff_locale == "zh-TW"),
+            )
 
         # lit-search 1214: no fabricated citations.  With the literature tool enabled, a PMID / PubMed link / DOI in the reply must come from a lookup of this turn
         # or from an earlier answer card of this conversation; anything else is replaced by a marker (and audited, count only).
