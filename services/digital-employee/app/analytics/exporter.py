@@ -14,6 +14,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.core.auth import AgentUserContext
@@ -47,13 +48,33 @@ def render_csv_bytes(columns: List[str], rows: List[List[Any]]) -> bytes:
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
+_PDF_TTF_FONT = "WenQuanYiZenHei"
+_PDF_TTF_CANDIDATES = (
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+)
 _PDF_CJK_FONT = "MSung-Light"
 
 
 def _ensure_pdf_font() -> str:
-    """Register ReportLab's built-in Traditional Chinese CID font so CJK text never renders as tofu boxes."""
+    """Register an embedded CJK TrueType font so every PDF viewer renders Traditional Chinese glyphs."""
+    registered = pdfmetrics.getRegisteredFontNames()
+    if _PDF_TTF_FONT in registered:
+        return _PDF_TTF_FONT
+    for font_path in _PDF_TTF_CANDIDATES:
+        if Path(font_path).is_file():
+            try:
+                pdfmetrics.registerFont(TTFont(_PDF_TTF_FONT, font_path, subfontIndex=0))
+                addMapping(_PDF_TTF_FONT, 0, 0, _PDF_TTF_FONT)
+                addMapping(_PDF_TTF_FONT, 1, 0, _PDF_TTF_FONT)
+                addMapping(_PDF_TTF_FONT, 0, 1, _PDF_TTF_FONT)
+                addMapping(_PDF_TTF_FONT, 1, 1, _PDF_TTF_FONT)
+                return _PDF_TTF_FONT
+            except Exception:  # noqa: BLE001
+                continue
     try:
-        if _PDF_CJK_FONT not in pdfmetrics.getRegisteredFontNames():
+        if _PDF_CJK_FONT not in registered:
             pdfmetrics.registerFont(UnicodeCIDFont(_PDF_CJK_FONT))
             addMapping(_PDF_CJK_FONT, 0, 0, _PDF_CJK_FONT)
             addMapping(_PDF_CJK_FONT, 1, 0, _PDF_CJK_FONT)
