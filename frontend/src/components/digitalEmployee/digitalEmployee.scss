@@ -631,9 +631,27 @@ $de-offline-grey: #8e8e93;
 
 .de-msg-bubble {
   padding: 10px 12px;
-  font-size: calc(13px * var(--de-fs, 1));
-  line-height: 1.5;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "IBM Plex Sans", sans-serif;
+  font-size: calc(14px * var(--de-fs, 1));
+  line-height: 1.55;
   word-break: break-word;
+
+  p, li, ul, ol, h1, h2, h3, h4, strong, code {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
+}
+
+[data-testid="de-new-chat-btn"] {
+  font-size: calc(22px * var(--de-fs, 1)) !important;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #0f62fe;
+  background: #edf5ff;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .de-msg-user-text {
