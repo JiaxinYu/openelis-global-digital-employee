@@ -1,12 +1,18 @@
 <!-- astai-session-notice:begin -->
 <script>
-/* astai-session-notice v1: when the access gateway answers 401 {"reason":"session_superseded"} (the account signed in somewhere else) any page that
-   made the request (OpenELIS pages and the digital-employee widget share window.fetch / XMLHttpRequest) is sent to the login page, which shows the notice
-   in the current language (localStorage.locale zh* -> zh-TW, otherwise English).  Standalone: no bundle is touched, nothing is exported. */
+/* astai-session-notice v2.1: when the access gateway answers 401 {"reason":"session_superseded"} (the account signed in somewhere else) any page that made the
+   request is sent to the login page, which shows (a) the notice, (b) WHEN and from WHICH IP the other sign-in happened (GET /api/OpenELIS-Global/gw-session/superseded;
+   only the holder of the replaced session cookie gets an answer) and (c) a "Sign in again" button (POST .../gw-session/relogin expires the stale cookie, then /login
+   loads normally).  Language: localStorage.locale zh* -> zh-TW, otherwise English.  Standalone: no bundle is touched, nothing is exported. */
 (function () {
-  var REASON = "session_superseded", KEY = "astai_session_notice";
-  var MSG = { zh: "您的帳號已在其他地方登入", en: "Your account was signed in elsewhere" };
-  var redirecting = false, shown = false;
+  var REASON = "session_superseded", KEY = "astai_session_notice", KINFO = "astai_session_notice_info";
+  var BASE = "/api/OpenELIS-Global/gw-session";
+  var T = {
+    zh: { msg: "您的帳號已在其他地方登入", btn: "重新登入", at: "登入時間：", ip: "來源 IP：", busy: "處理中…" },
+    en: { msg: "Your account was signed in elsewhere", btn: "Sign in again", at: "Signed in at: ", ip: "From IP: ", busy: "Working…" }
+  };
+  var redirecting = false, shown = false, fetching = false, tried = false, info = null;
+  var ofetch = window.fetch;
   function lang() {
     try {
       var l = String(localStorage.getItem("locale") || document.documentElement.getAttribute("lang") || navigator.language || "").toLowerCase();
@@ -19,34 +25,77 @@
     return /[?&]reason=session_superseded(&|$)/.test(location.search || "");
   }
   function mark() { try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) {} }
-  function unmark() { try { sessionStorage.removeItem(KEY); } catch (e) {} }
+  function unmark() { try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(KINFO); } catch (e) {} }
+  function saveInfo(i) { info = i; try { sessionStorage.setItem(KINFO, JSON.stringify(i)); } catch (e) {} }
+  function loadInfo() { if (info) return info; try { var s = sessionStorage.getItem(KINFO); if (s) info = JSON.parse(s); } catch (e) {} return info; }
+  function fmtTime(sec) {
+    var d = new Date(sec * 1000);
+    try {
+      return new Intl.DateTimeFormat(lang() === "zh" ? "zh-TW" : "en-GB", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(d) + " (UTC+8)";
+    } catch (e) { return d.toISOString(); }
+  }
+  function fetchInfo() {
+    if (loadInfo() || fetching || tried || typeof ofetch !== "function") return Promise.resolve(info);
+    fetching = true; tried = true;
+    return ofetch.call(window, BASE + "/superseded", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { fetching = false; if (j && j.superseded) saveInfo({ at: j.at, ip: j.ip || "" }); return info; },
+            function () { fetching = false; return info; });
+  }
+  function relogin(btn) {
+    var t = T[lang()];
+    btn.disabled = true; btn.textContent = t.busy;
+    function go() { unmark(); redirecting = true; location.replace("/login"); }
+    if (typeof ofetch !== "function") return go();
+    ofetch.call(window, BASE + "/relogin", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "X-Astai-Relogin": "1" } }).then(go, go);
+  }
   function banner() {
     if (!document.body) return;
-    var el = document.getElementById("astai-session-notice");
+    var t = T[lang()], el = document.getElementById("astai-session-notice");
     if (!el) {
       el = document.createElement("div");
       el.id = "astai-session-notice"; el.setAttribute("role", "alert");
-      el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483000;padding:12px 16px;background:#fff1f1;color:#a2191f;border-bottom:2px solid #da1e28;font:14px/1.4 sans-serif;text-align:center";
+      el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483000;padding:10px 16px;background:#fff1f1;color:#a2191f;border-bottom:2px solid #da1e28;font:14px/1.5 sans-serif;text-align:center";
+      var m = document.createElement("div"); m.id = "astai-session-notice-msg"; m.style.fontWeight = "600";
+      var d = document.createElement("div"); d.id = "astai-session-notice-detail"; d.style.cssText = "font-size:13px;color:#6f1a1f;word-break:break-all";
+      var b = document.createElement("button"); b.id = "astai-session-notice-btn"; b.type = "button";
+      b.style.cssText = "margin-top:6px;padding:6px 18px;border:0;border-radius:2px;background:#da1e28;color:#fff;font:600 14px sans-serif;cursor:pointer";
+      b.addEventListener("click", function () { relogin(b); });
+      el.appendChild(m); el.appendChild(d); el.appendChild(b);
       document.body.appendChild(el);
     }
-    el.textContent = MSG[lang()];
+    var msgEl = document.getElementById("astai-session-notice-msg");
+    if (msgEl && msgEl.textContent !== t.msg) msgEl.textContent = t.msg;
+    var btn = document.getElementById("astai-session-notice-btn");
+    if (btn && !btn.disabled && btn.textContent !== t.btn) btn.textContent = t.btn;
+    var i = loadInfo(), det = document.getElementById("astai-session-notice-detail"), line = "";
+    if (i && i.at) line = t.at + fmtTime(i.at) + (i.ip ? "　" + t.ip + i.ip : "");
+    if (det && det.textContent !== line) det.textContent = line;
+    if (det) det.style.display = line ? "" : "none";
+    var mt = el.offsetHeight + "px";
+    if (document.body.style.marginTop !== mt) document.body.style.marginTop = mt;
     shown = true;
+    if (!i && !tried) fetchInfo().then(function (res) { if (shown && res) banner(); });
   }
   function tick() {
     var el = document.getElementById("astai-session-notice");
+    if (redirecting) return;
     if (onLogin() && flagged()) { banner(); }
-    else if (shown) { if (el && el.parentNode) el.parentNode.removeChild(el); shown = false; unmark(); }
+    else if (shown) { if (el && el.parentNode) el.parentNode.removeChild(el); try { document.body.style.marginTop = ""; } catch (e) {} shown = false; unmark(); }
   }
   function handle() {
     mark();
     if (onLogin()) { tick(); return; }
     if (redirecting) return;
     redirecting = true;
-    location.assign("/login?reason=" + REASON);
+    var go = function () { location.assign("/login?reason=" + REASON); };
+    var done = false, once = function () { if (!done) { done = true; go(); } };
+    setTimeout(once, 1500);
+    fetchInfo().then(once, once);
   }
   function check(status, text) { if (status === 401 && String(text || "").indexOf('"' + REASON + '"') >= 0) handle(); }
   try {
-    var ofetch = window.fetch;
     if (typeof ofetch === "function") {
       window.fetch = function () {
         return ofetch.apply(this, arguments).then(function (res) {

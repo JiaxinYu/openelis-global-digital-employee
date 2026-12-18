@@ -58,6 +58,10 @@ ADMIN_DELAY_MAX = max(ADMIN_DELAY_BASE, int(E("ACL_ADMIN_DELAY_MAX_S", "60")))
 SUP_TTL = max(1, int(E("ACL_SUPERSEDED_TTL_HOURS", "24"))) * 3600
 MAX_ENTRIES = 5000
 MSG_ZH, MSG_EN = "您的帳號已在其他地方登入", "Your account was signed in elsewhere"
+# [superseded-ui:begin const]
+SESSION_BASE = "/api/OpenELIS-Global/gw-session"
+SHOW_SUP_IP = _flag("ACL_SUPERSEDED_SHOW_IP", True)         # show the IP of the sign-in that replaced the session (only ever to the holder of the replaced session cookie)
+# [superseded-ui:end const]
 STATE_FILE = E("ACL_SESSION_STATE_FILE", "")
 ALERT_URL = E("ACL_ALERT_URL", "")
 _A = None                                   # the app module (bound lazily: app.oe / app.OE / app.hkey are looked up at call time, tests replace them)
@@ -457,6 +461,44 @@ def superseded_fields(d):
     if d.reason != "session_superseded":
         return {}
     return {"message": MSG_ZH + " / " + MSG_EN, "message_zh": MSG_ZH, "message_en": MSG_EN}
+
+
+# [superseded-ui:begin handler]
+_SES_HDR = [("Cache-Control", "no-store"), ("Pragma", "no-cache"), ("X-Content-Type-Options", "nosniff"), ("Content-Type", "application/json")]
+_EXPIRE_COOKIE = "JSESSIONID=; Path=/api/OpenELIS-Global; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax"
+
+
+def session_info(method, path, headers):
+    """Pages under /api/OpenELIS-Global/gw-session/ (nginx passes them straight to the sidecar).  Returns (status, headers, body bytes).  Never raises.
+    GET  /superseded : what replaced THIS browser's session ({"superseded":true,"at":<epoch s>,"ip":"..."}).  Keyed by the sha256 of the presented JSESSIONID, so only the
+                       holder of the replaced session cookie can read it; any other cookie (or none) gets {"superseded":false}.
+    POST /relogin    : expires the stale JSESSIONID cookie in the browser (only when that session really was replaced) so the login page can load again.  Needs the header
+                       X-Astai-Relogin: 1 (a cross-site form post cannot send it).  Changes nothing on the server."""
+    try:
+        p = path.split("?")[0].rstrip("/")
+        sub = p[len(SESSION_BASE):] if p.startswith(SESSION_BASE) else None
+        if sub not in ("/superseded", "/relogin"):
+            return 404, _SES_HDR, b'{"error":"not_found"}'
+        cookie = (headers or {}).get("Cookie", "")
+        e = check_superseded("/gw-session", cookie) if SINGLE_SESSION else None
+        if sub == "/superseded":
+            if method not in ("GET", "HEAD"):
+                return 405, _SES_HDR + [("Allow", "GET, HEAD")], b'{"error":"method_not_allowed"}'
+            if not e:
+                return 200, _SES_HDR, b'{"superseded":false}'
+            doc = {"superseded": True, "at": int(e.get("ts", 0)), "ip": (e.get("new_ip") or "") if SHOW_SUP_IP else "", "message_zh": MSG_ZH, "message_en": MSG_EN}
+            return 200, _SES_HDR, json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        if method != "POST":
+            return 405, _SES_HDR + [("Allow", "POST")], b'{"error":"method_not_allowed"}'
+        if (headers or {}).get("X-Astai-Relogin", "") != "1":
+            return 400, _SES_HDR, b'{"error":"bad_request"}'
+        if not e:
+            return 409, _SES_HDR, b'{"ok":false,"cleared":false}'
+        return 200, _SES_HDR + [("Set-Cookie", _EXPIRE_COOKIE)], b'{"ok":true,"cleared":true}'
+    except Exception as ex:      # noqa: BLE001
+        print("superseded-ui session_info failed:", type(ex).__name__, file=sys.stderr, flush=True)
+        return 500, _SES_HDR, b'{"error":"internal"}'
+# [superseded-ui:end handler]
 
 
 # ───────────── account lockout (OWC1-03) ─────────────

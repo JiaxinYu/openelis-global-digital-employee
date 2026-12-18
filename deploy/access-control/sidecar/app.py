@@ -828,6 +828,17 @@ class H(BaseHTTPRequestHandler):
             raw = self.rfile.read(n) if n else b""
             st, hd, out = mfa.handle(method, self.path, hdrs_from(self.headers), raw, self.client_address)
             return self._send(st, out, hd)
+        # [superseded-ui:begin route]
+        _sp = self.path.split("?")[0].rstrip("/")
+        if _sp == login_audit.SESSION_BASE or _sp.startswith(login_audit.SESSION_BASE + "/"):     # nginx location ^~ /api/OpenELIS-Global/gw-session
+            n = parse_content_length(self.headers)
+            if n is None or n > 1024:
+                self.close_connection = True
+                return self._send(400, b'{"error":"bad_request"}')
+            if n: self.rfile.read(n)
+            st, hd, out = login_audit.session_info(method, self.path, hdrs_from(self.headers))
+            return self._send(st, out, hd)
+        # [superseded-ui:end route]
         auth_mode = self.path.startswith("/_acl/auth")
         raw_uri = self.headers.get("X-Original-URI") if auth_mode else self.path
         method = (self.headers.get("X-Original-Method") or method) if auth_mode else method

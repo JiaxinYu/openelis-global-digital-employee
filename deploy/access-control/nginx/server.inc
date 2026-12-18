@@ -57,6 +57,21 @@ location ^~ /api/OpenELIS-Global/gw-mfa {
 }
 # [mfa:end location]
 
+# [superseded-ui:begin location]
+# Who replaced my session (time / IP) and "sign in again" (expires the stale cookie).  Served by the sidecar itself; same cookie-path reasoning as gw-mfa.
+location ^~ /api/OpenELIS-Global/gw-session {
+    set $acl_up http://access-gateway:8080;
+    proxy_pass $acl_up;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For "$proxy_add_x_forwarded_for";
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    client_max_body_size 1k;
+}
+# [superseded-ui:end location]
+
 # (c) FHIR: every path containing /fhir is closed at the edge (embedded HAPI servlet, /rest/fhir/*, anything else)
 location ~* /fhir {
     default_type application/json;

@@ -331,12 +331,12 @@ run K; [ "$(rcof K)" = 0 ] && ok "9: waited for the foreign lock, then applied; 
 grep -q 'login-audit pid=' /dev/null; mk_target K2; run K2; [ ! -e "$W/K2/.deploy.lock/owner" ] && ok "9: owner file removed with the lock" || bad "9: owner file left"
 
 echo "== 10. real frontend block in the real index.html (+ idempotent update of a stale block)"
-mk_target Z; cp_t Z; sed -i.bak 's|astai-session-notice v1|astai-session-notice v0|' /dev/null 2>/dev/null; run Z
+mk_target Z; cp_t Z; sed -i.bak 's|astai-session-notice v2.1|astai-session-notice v0|' /dev/null 2>/dev/null; run Z
 awk '/astai-session-notice:begin/{p=1} p&&/<\/head>/{print "BAD"} /astai-session-notice:end/{p=0}' "$W/Z/fe-dist/index.html" | grep -q BAD && bad "10: block contains </head>" || ok "10: block sits inside <head> before the </head> line"
 python3 - "$W/Z/fe-dist/index.html" <<'PY'
-import sys; p = sys.argv[1]; s = open(p).read(); s = s.replace("astai-session-notice v1", "astai-session-notice v0 (stale)", 1); open(p, "w").write(s)
+import sys; p = sys.argv[1]; s = open(p).read(); s = s.replace("astai-session-notice v2.1", "astai-session-notice v0 (stale)", 1); open(p, "w").write(s)
 PY
-run Z; [ "$(rcof Z)" = 0 ] && grep -q 'front-end notice block: stale' "$W/Z.log" && grep -q 'astai-session-notice v1' "$W/Z/fe-dist/index.html" && ! grep -q 'v0 (stale)' "$W/Z/fe-dist/index.html" && [ "$(grep -c -F '<!-- astai-session-notice:begin -->' "$W/Z/fe-dist/index.html")" = 1 ] && ok "10: a stale block is replaced in place (still exactly one)" || bad "10: stale block update"
+run Z; [ "$(rcof Z)" = 0 ] && grep -q 'front-end notice block: stale' "$W/Z.log" && grep -q 'astai-session-notice v2.1' "$W/Z/fe-dist/index.html" && ! grep -q 'v0 (stale)' "$W/Z/fe-dist/index.html" && [ "$(grep -c -F '<!-- astai-session-notice:begin -->' "$W/Z/fe-dist/index.html")" = 1 ] && ok "10: a stale block is replaced in place (still exactly one)" || bad "10: stale block update"
 
 echo "== 11. REAL guardrails packages (v1.6.1 tgz, v1.6.2 tgz incl. its own rollback-guardrails.sh) together with this package (mac profile, fake docker/curl, fake OE edge)"
 GR161="${GR161_TGZ:-/workspace/llm-judge/out/deploy-guardrails-v1.6.1.tgz}"; GR162="${GR162_TGZ:-/workspace/llm-judge/out/deploy-guardrails-v1.6.2.tgz}"
