@@ -383,8 +383,21 @@ def append_proactive_options(
         return base + opts
 
     if tool_name == "propose_form_fill":
+        if route and route.strip() == "/":
+            opts = (
+                "\n\n建議下一步（可直接點選或輸入）：\n"
+                "1. 整理待驗證檢體預審分流：「幫我整理待驗證檢體的優先分流與通報草稿」\n"
+                "2. 查看近 7 天檢體統計：「統計近 7 天檢體量」\n"
+                "3. 檢查目前逾期檢驗：「檢查逾期檢驗」"
+                if is_zh
+                else "\n\nSuggested next steps:\n"
+                "1. Pre-validation triage: \"Prepare pre-validation triage and notification drafts\"\n"
+                "2. Weekly volume: \"Show weekly lab volume\"\n"
+                "3. Overdue tests: \"Check overdue tests\""
+            )
+            return base + opts
         opts = (
-            "\n\n請檢視下方預填預覽表，確認無誤後點擊「確認填入（Apply to Form）」（絕不會自動送出）。您也可以接著：\n"
+            "\n\n請檢視下方預填預覽表，確認無誤後點擊「確認填入表單」（絕不會自動送出）。您也可以接著：\n"
             "1. 指定特定檢體編號或日期區間進行篩選\n"
             "2. 檢視目前待驗證或逾期案件：「查詢未完成檢體清單」"
             if is_zh

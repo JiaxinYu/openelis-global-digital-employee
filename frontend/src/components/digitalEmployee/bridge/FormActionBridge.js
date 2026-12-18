@@ -450,6 +450,8 @@ export function applyFormFillPlan(plan, actionId = "") {
     };
   }
 
+  const UI_CHROME_RE = /^(?:selector|locale|language)$/i;
+  const UI_PAGINATION_RE = /^cds-pagination-/i;
   const appliedFields = [];
   const skippedFields = [];
   const snapshotEntries = [];
@@ -465,6 +467,17 @@ export function applyFormFillPlan(plan, actionId = "") {
 
     const fieldId = String(item.fieldId || "").trim();
     const proposedValue = item.proposedValue ?? "";
+    if (
+      UI_CHROME_RE.test(fieldId) ||
+      UI_PAGINATION_RE.test(fieldId) ||
+      String(proposedValue).trim() === ""
+    ) {
+      skippedFields.push({
+        fieldId,
+        reason: "Protected UI chrome control or empty value",
+      });
+      continue;
+    }
 
     // Re-check security blacklist at apply time (defense-in-depth)
     const blockReason = getFieldExclusionReason(

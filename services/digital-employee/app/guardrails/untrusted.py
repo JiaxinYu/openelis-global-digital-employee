@@ -33,7 +33,15 @@ def is_injection(text: str, use_classifier: bool = True) -> Tuple[bool, List[str
 
 # OWC3-01: the cells of a tool's result table / chart data are tested one by one (is_injection per cell) but not joined with their neighbours: a lab table is a grid of short labels and numbers, and the
 # classifier reads "<accession> Neut %" or "Lymph % <accession> Neut %" as an instruction, which blanked normal abnormal-result tables.  Free text (messages, notes, page fields) keeps the window check.
-_STRUCTURED_RESULT_PATHS = (".table_rows", ".chart_spec.data")
+_STRUCTURED_RESULT_PATHS = (
+    ".table_rows",
+    ".table_columns",
+    ".chart_spec.data",
+    ".chart_spec.x_label",
+    ".chart_spec.y_label",
+    ".chart_spec.title",
+    ".kpi_cards",
+)
 _ID_TOKEN = re.compile(r"^(?=[A-Za-z0-9_./-]*\d)[A-Za-z0-9_./-]{4,40}$")
 _SHORT_CELL_WORDS = 5
 _NUMERIC_CELL = re.compile(r"^[<>=≤≥~+\-]?\s*\d[\d.,:/\-]*(%|[A-Za-zµμ/]{0,8})?$")

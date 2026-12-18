@@ -27,18 +27,20 @@ function truncateLabel(label, maxLen = 14) {
 }
 
 function BarSvgChart({ data, yLabel }) {
-  const width = 360;
-  const height = 190;
-  const padLeft = 42;
-  const padRight = 14;
-  const padTop = 18;
-  const padBottom = 46;
+  const rotateLabels =
+    data.length >= 4 || data.some((d) => String(d.label ?? "").length > 6);
+  const width = 440;
+  const height = rotateLabels ? 225 : 195;
+  const padLeft = 46;
+  const padRight = 22;
+  const padTop = 20;
+  const padBottom = rotateLabels ? 72 : 46;
   const chartW = width - padLeft - padRight;
   const chartH = height - padTop - padBottom;
   const maxVal = Math.max(...data.map((d) => Number(d.value) || 0), 1);
-  const gap = 8;
+  const gap = 12;
   const barW = Math.max(
-    10,
+    12,
     (chartW - gap * (data.length + 1)) / Math.max(data.length, 1),
   );
 
@@ -105,14 +107,26 @@ function BarSvgChart({ data, yLabel }) {
             >
               {formatNumber(val)}
             </text>
-            <text
-              x={x + barW / 2}
-              y={padTop + chartH + 14}
-              textAnchor="middle"
-              className="de-svg-axis-text"
-            >
-              {truncateLabel(d.label, data.length > 6 ? 7 : 11)}
-            </text>
+            {rotateLabels ? (
+              <text
+                x={x + barW / 2}
+                y={padTop + chartH + 12}
+                textAnchor="end"
+                transform={`rotate(-24 ${x + barW / 2} ${padTop + chartH + 12})`}
+                className="de-svg-axis-text"
+              >
+                {truncateLabel(d.label, data.length > 6 ? 9 : 14)}
+              </text>
+            ) : (
+              <text
+                x={x + barW / 2}
+                y={padTop + chartH + 14}
+                textAnchor="middle"
+                className="de-svg-axis-text"
+              >
+                {truncateLabel(d.label, 11)}
+              </text>
+            )}
           </g>
         );
       })}
