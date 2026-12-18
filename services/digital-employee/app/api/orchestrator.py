@@ -30,7 +30,7 @@ from app.guardrails.store import GuardStore
 from app.guardrails.untrusted import sanitize_untrusted
 from app.hitl.manager import HITLManager
 from app.llm import general_knowledge, lit_search, local_kb, snomed_lookup
-from app.llm.intent_fallback import append_proactive_options, fallback_tool_route
+from app.llm.intent_fallback import _PREVALIDATION_TRIAGE_RE, append_proactive_options, fallback_tool_route
 from app.llm.base import (LIT_SEARCH_TOOL_NAME, LOCAL_KB_TOOL_NAME, SNOMED_TOOL_NAME, LLMProvider, is_field_blacklisted, lit_search_enabled,
                           local_kb_enabled, snomed_lookup_enabled)
 from app.privacy import disclosure_guard, output_guard
@@ -259,18 +259,24 @@ class AgentOrchestrator:
             allowed_templates=user_ctx.allowed_templates(),
         )
 
-        # Deterministic tool-routing fallback when a non-mock LLM replies in prose on an explicit actionable command
-        if not llm_resp.tool_calls and getattr(self.llm_provider, "provider_name", "") != "mock":
-            fb = await fallback_tool_route(
-                message_text,
-                locale=eff_locale,
-                page_context=page_context,
-                allowed_templates=user_ctx.allowed_templates(),
-                user_lab_units=identity_units(user_ctx),
-                default_timezone=self.settings.default_timezone,
+        # Deterministic tool-routing fallback when a non-mock LLM replies in prose on an explicit actionable command,
+        # or misroutes a pre-validation triage request to propose_form_fill
+        if getattr(self.llm_provider, "provider_name", "") != "mock":
+            misrouted_triage = (
+                bool(_PREVALIDATION_TRIAGE_RE.search(message_text or ""))
+                and any(tc.name == "propose_form_fill" for tc in llm_resp.tool_calls)
             )
-            if fb is not None and fb.tool_calls:
-                llm_resp = fb
+            if not llm_resp.tool_calls or misrouted_triage:
+                fb = await fallback_tool_route(
+                    message_text,
+                    locale=eff_locale,
+                    page_context=page_context,
+                    allowed_templates=user_ctx.allowed_templates(),
+                    user_lab_units=identity_units(user_ctx),
+                    default_timezone=self.settings.default_timezone,
+                )
+                if fb is not None and fb.tool_calls:
+                    llm_resp = fb
 
         final_content = llm_resp.content
         analytics_result: Optional[Dict[str, Any]] = None
@@ -429,6 +435,12 @@ class AgentOrchestrator:
                         },
                         conversation_id=conv.id,
                     )
+                    if getattr(self.llm_provider, "provider_name", "") != "mock":
+                        final_content = (
+                            f"已為您草擬排程任務「{name}」（範本：`{template_code}`，週期：`{cron_expr}`，時區：`{tz}`）。"
+                            if eff_locale == "zh-TW"
+                            else f"Drafted scheduled task **{name}** (template `{template_code}`, cron `{cron_expr}`, timezone `{tz}`)."
+                        )
 
                 elif tc.name == "propose_webhook":
                     if not user_ctx.can_manage_webhooks():
@@ -489,6 +501,12 @@ class AgentOrchestrator:
                             payload=form_fill_plan,
                             conversation_id=conv.id,
                         )
+                        if getattr(self.llm_provider, "provider_name", "") != "mock":
+                            final_content = (
+                                f"已依目前頁面（`{route}`）產生 {ready_count} 個欄位的預填預覽（絕不會自動送出）。"
+                                if eff_locale == "zh-TW"
+                                else f"Prepared a fill preview with {ready_count} field(s) for `{route}` (will never auto-submit)."
+                            )
         except AgentError as exc:
             duration_ms = int((time.monotonic() - t0) * 1000)
             record_audit_log(
