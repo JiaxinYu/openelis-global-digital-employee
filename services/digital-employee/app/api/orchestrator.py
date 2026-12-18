@@ -310,8 +310,15 @@ class AgentOrchestrator:
                         # the aggregate result would not answer the named entity -> do not run it, do not show it
                         final_content, analytics_result = entity_check["content"], None
                         continue
+                    analytics_params = dict(args.get("params") or {})
+                    if template_code == "REPORT_TAT_SUMMARY" and not analytics_params.get("mode"):
+                        if any(k in message_text.lower() for k in ("staged", "by stage", "per-stage", "phase")) or "分段" in message_text or "階段" in message_text:
+                            analytics_params["mode"] = "staged"
+                    elif template_code == "REPORT_PENDING_VALIDATION" and not analytics_params.get("mode"):
+                        if any(k in message_text.lower() for k in ("triage", "pre-validation", "draft")) or any(k in message_text for k in ("分流", "預審", "草稿", "驗證前準備")):
+                            analytics_params["mode"] = "triage"
                     analytics_result = self.analytics.run_template(
-                        template_code, user_ctx, params=dict(args.get("params") or {})
+                        template_code, user_ctx, params=analytics_params
                     )
                     executed_template_code = template_code
                     final_content = analytics_result["summary_text"]
@@ -454,21 +461,34 @@ class AgentOrchestrator:
                             localized_message=f"目前角色權限不足，無法操作頁面 {route} 的表單。",
                         )
                     sanitized_items = self._sanitize_form_fill_items(list(args.get("items") or []))
-                    form_fill_plan = {
-                        "route": route,
-                        "auto_submit": False,  # Hard security invariant
-                        "items": sanitized_items,
-                    }
-                    executed_form_route = route
-                    pending_action = self.hitl.create_pending_action(
-                        db,
-                        user_ctx=user_ctx,
-                        tier=1,
-                        action_type="FORM_FILL",
-                        summary=f"Fill {sum(1 for i in sanitized_items if i.get('status') == 'READY')} form field(s) on {route} (No Auto-Submit)",
-                        payload=form_fill_plan,
-                        conversation_id=conv.id,
-                    )
+                    ready_count = sum(1 for i in sanitized_items if i.get("status") == "READY")
+                    if ready_count == 0:
+                        form_fill_plan = None
+                        pending_action = None
+                        executed_form_route = route
+                        final_content = (
+                            f"目前頁面（`{route}`）沒有可自動預填的臨床表單欄位（系統已自動略過語系切換與分頁元件）。"
+                            "請前往「驗證（`/validation`）」或檢驗登錄／結果輸入頁面後再點擊預填，或直接告訴我您要查詢的檢體編號。"
+                            if eff_locale == "zh-TW"
+                            else f"The current page (`{route}`) has no fillable clinical form fields (language and pagination controls are protected). "
+                            "Navigate to `/validation` or an entry/result page, or tell me a specific accession number to look up."
+                        )
+                    else:
+                        form_fill_plan = {
+                            "route": route,
+                            "auto_submit": False,  # Hard security invariant
+                            "items": sanitized_items,
+                        }
+                        executed_form_route = route
+                        pending_action = self.hitl.create_pending_action(
+                            db,
+                            user_ctx=user_ctx,
+                            tier=1,
+                            action_type="FORM_FILL",
+                            summary=f"Fill {ready_count} form field(s) on {route} (No Auto-Submit)",
+                            payload=form_fill_plan,
+                            conversation_id=conv.id,
+                        )
         except AgentError as exc:
             duration_ms = int((time.monotonic() - t0) * 1000)
             record_audit_log(
@@ -870,12 +890,20 @@ class AgentOrchestrator:
     def _sanitize_form_fill_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         cleaned: List[Dict[str, Any]] = []
         for item in items:
+            fid = str(item.get("fieldId") or "").strip()
+            lbl = str(item.get("label") or fid or "").strip()
+            fid_l = fid.lower()
+            lbl_l = lbl.lower()
+            if fid_l in ("selector", "locale", "language") or fid_l.startswith("cds-pagination-") or any(
+                tok in lbl_l for tok in ("區域設定", "語言", "page of", "每頁")
+            ):
+                continue
             skip = item.get("skipReason") or is_field_blacklisted(item)
             if skip:
                 cleaned.append(
                     {
-                        "fieldId": str(item.get("fieldId") or ""),
-                        "label": str(item.get("label") or item.get("fieldId") or ""),
+                        "fieldId": fid,
+                        "label": lbl,
                         "currentValue": str(item.get("currentValue") or ""),
                         "proposedValue": None,
                         "status": "SKIPPED",
@@ -883,9 +911,22 @@ class AgentOrchestrator:
                     }
                 )
             else:
+                prop = item.get("proposedValue")
+                if prop is None or str(prop).strip() == "":
+                    cleaned.append(
+                        {
+                            "fieldId": fid,
+                            "label": lbl,
+                            "currentValue": str(item.get("currentValue") or ""),
+                            "proposedValue": None,
+                            "status": "SKIPPED",
+                            "skipReason": "NO_PROPOSED_VALUE",
+                        }
+                    )
+                    continue
                 cleaned.append(
                     {
-                        "fieldId": str(item.get("fieldId") or ""),
+                        "fieldId": fid,
                         "label": str(item.get("label") or item.get("fieldId") or ""),
                         "currentValue": str(item.get("currentValue") or ""),
                         "proposedValue": str(item.get("proposedValue") or ""),
