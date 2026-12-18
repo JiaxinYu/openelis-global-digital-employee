@@ -37,7 +37,15 @@ _DEFINITION_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_ACTION_RE = re.compile(
-    r"(?:分析|查詢|統計|列出|顯示|排程|定時|填寫|填入|預填|產生報表|\banalyze\b|\bshow\b|\brun\b|\bschedule\b|\bfill\b|\bpopulate\b)",
+    r"(?:分析|查詢|統計|列出|顯示|排程|定時|填寫|填入|預填|產生報表|分流|預審|草稿|準備|\banalyze\b|\bshow\b|\brun\b|\bschedule\b|\bfill\b|\bpopulate\b|\btriage\b)",
+    re.IGNORECASE,
+)
+_PREVALIDATION_TRIAGE_RE = re.compile(
+    r"(?:待驗證.*(?:分流|預審|準備|佇列|草稿)|預審分流|驗證前準備|危急值.*通報.*草稿|抗藥菌.*草稿|通報備註草稿|\bpre-?validation\b|\bvalidation\s+triage\b|\btriage\b.*(?:pending|validation))",
+    re.IGNORECASE,
+)
+_ACCESSION_FILL_RE = re.compile(
+    r"(?:檢體編號|檢體|accession|labNo)\s*[:=：]?\s*([A-Za-z]{2,8}\d{2,4}-[A-Za-z0-9\-]{2,20})",
     re.IGNORECASE,
 )
 
@@ -168,6 +176,25 @@ async def fallback_tool_route(
         return None
 
     is_zh = str(locale or "").lower().startswith("zh")
+
+    # Clinical pre-validation triage & notification draft (Stage 2)
+    if _PREVALIDATION_TRIAGE_RE.search(text):
+        return LLMResponse(
+            content=(
+                "正在依您的檢驗單位權限整理待驗證佇列預審分流與通報草稿..."
+                if is_zh
+                else "Preparing pre-validation triage and notification drafts for your authorized lab unit..."
+            ),
+            tool_calls=[
+                LLMToolCall(
+                    name="run_analytics_template",
+                    arguments={"template_code": "REPORT_PENDING_VALIDATION", "params": {"mode": "triage"}},
+                )
+            ],
+            provider="local_fallback",
+            model="deterministic-router",
+        )
+
     mock = MockLLMProvider()
     routed = await mock.generate(
         messages=[{"role": "user", "content": text}],
@@ -206,6 +233,27 @@ async def fallback_tool_route(
                 item for item in list(args.get("items") or [])
                 if not _is_ui_chrome_field(item)
             ]
+            # Support Chinese explicit accession filter e.g. "幫我填入 檢體編號=SIM26-INF-0003"
+            acc_match = _ACCESSION_FILL_RE.search(text)
+            if acc_match and page_context and page_context.get("fields"):
+                acc_val = acc_match.group(1).strip()
+                existing_ids = {i.get("fieldId") for i in raw_items}
+                for f in page_context.get("fields") or []:
+                    fid = str(f.get("fieldId") or f.get("id") or "")
+                    lbl = str(f.get("label") or "")
+                    if ("search" in fid.lower() or "accession" in fid.lower() or "檢體編號" in lbl) and fid not in existing_ids:
+                        raw_items.insert(
+                            0,
+                            {
+                                "fieldId": fid,
+                                "label": lbl or fid,
+                                "currentValue": str(f.get("currentValue") or ""),
+                                "proposedValue": acc_val,
+                                "status": "READY",
+                                "skipReason": None,
+                            },
+                        )
+                        break
             ready_items = [item for item in raw_items if item.get("status") == "READY"]
             if not ready_items and page_context and page_context.get("fields"):
                 raw_items = _build_clinical_page_defaults(
@@ -284,7 +332,19 @@ def append_proactive_options(
                 "2. Inspect pending or overdue samples: \"Show pending samples\"\n"
                 "3. Automate weekly reporting: \"Schedule weekly Monday 08:00 TAT report\""
             )
-        elif tpl in ("MONITOR_PENDING_SAMPLES", "MONITOR_OVERDUE_SAMPLES"):
+        elif tpl == "REPORT_PENDING_VALIDATION":
+            opts = (
+                "\n\n建議下一步（可直接點選或輸入）：\n"
+                "1. 自動預填目前驗證頁篩選欄位：「幫我填寫目前頁面表單欄位」\n"
+                "2. 檢視整體週轉時間瓶頸：「分析 TAT 週轉時間」\n"
+                "3. 設定每週定時報表：「排程每週一 08:00 產生 TAT 報表」"
+                if is_zh
+                else "\n\nSuggested next steps:\n"
+                "1. Pre-fill validation page filters: \"Fill current page form fields\"\n"
+                "2. Review turnaround time bottlenecks: \"Analyze TAT summary\"\n"
+                "3. Automate weekly reporting: \"Schedule weekly Monday 08:00 TAT report\""
+            )
+        elif tpl in ("MONITOR_PENDING_SAMPLES", "MONITOR_OVERDUE_SAMPLES", "MONITOR_OVERDUE_TESTS"):
             opts = (
                 "\n\n建議下一步（可直接點選或輸入）：\n"
                 "1. 檢視整體週轉時間趨勢：「分析 TAT 週轉時間」\n"

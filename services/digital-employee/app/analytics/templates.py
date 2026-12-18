@@ -305,7 +305,11 @@ class AnalyticsEngine:
             else:
                 result = self._run_tat_summary(days=days, threshold_hours=threshold_hours, is_zh=is_zh)
         elif template_code == "REPORT_PENDING_VALIDATION":
-            result = self._run_pending_validation(is_zh=is_zh)
+            if str((params or {}).get("mode", "")).strip().lower() == "triage":
+                # Clinical pre-validation triage & notification draft (read-only variant of REPORT_PENDING_VALIDATION; same RBAC & de_scope isolation)
+                result = self._run_pending_validation_triage(is_zh=is_zh)
+            else:
+                result = self._run_pending_validation(is_zh=is_zh)
         elif template_code == "MONITOR_OVERDUE_TESTS":
             result = self._run_overdue_tests(
                 threshold_hours=threshold_hours, is_zh=is_zh, threshold_minutes=threshold_minutes
@@ -667,6 +671,166 @@ class AnalyticsEngine:
             "table_columns": ["Lab Unit", "Pending Count", "Max Wait (h)"] if not is_zh else ["檢驗科別", "待驗證件數", "最長等待 (h)"],
             "table_rows": rows,
             "metrics": {"pending_count": total_pending, "max_wait_hours": max_wait},
+            "severity": severity,
+        }
+
+    def _run_pending_validation_triage(self, *, is_zh: bool) -> Dict[str, Any]:
+        """Clinical pre-validation triage & notification note drafts (read-only, de_scope isolated).
+
+        Triages unfinalized cases in the user's authorized lab units into 4 review tiers:
+        1. High Priority (Critical / MDRO / sterile-site positive) + copy-ready notification draft
+        2. Medium Priority (Positive organism / AST intermediate / ID pending) + verification focus
+        3. Low Risk (Negative / no-growth prelim) -> ready for fast-track batch MT review
+        4. Not Tested / Incubating (no prelim result yet) -> elapsed wait tracking
+        """
+        import re
+
+        sql = """
+            SELECT s.accession_number,
+                   COALESCE(t.description, 'Unknown Test') AS test_name,
+                   COALESCE(r.value, '') AS result_val,
+                   ROUND(EXTRACT(EPOCH FROM (NOW() - COALESCE(s.received_date, a.started_date, a.lastupdated))) / 3600.0::numeric, 1) AS wait_hours
+            FROM de_scope.analysis a
+            JOIN de_scope.sample_item si ON si.id = a.sampitem_id
+            JOIN de_scope.sample s ON s.id = si.samp_id
+            LEFT JOIN de_scope.test t ON t.id = a.test_id
+            LEFT JOIN de_scope.result r ON r.analysis_id = a.id
+            WHERE a.released_date IS NULL
+            ORDER BY a.completed_date DESC NULLS LAST, s.received_date DESC NULLS LAST, s.accession_number
+            LIMIT 80
+        """
+        queried = self._try_clinlims_query(sql, {})
+        if queried is not None:
+            _, raw_rows = queried
+        else:
+            raw_rows = [
+                ["SIM-DEMO-0001", "Sputum culture", "Organism: Staphylococcus aureus; AST prelim: OXA R, VAN S; Suspected MRSA", 18.5],
+                ["SIM-DEMO-0002", "Wound culture", "Organism: Pseudomonas aeruginosa (heavy growth); AST prelim: CIP I, MEM S", 14.0],
+                ["SIM-DEMO-0003", "Urine culture", "No growth at 24h", 9.0],
+                ["SIM-DEMO-0004", "Blood culture", "", 4.5],
+            ]
+
+        if queried is not None:
+            self._patients_for_accessions([r[0] for r in raw_rows], _CURRENT_CTX.get())
+
+        mdro_re = re.compile(
+            r"\b(?:MRSA|CRKP|CRE|ESBL|VRE|CRAB|CRPA|MDRO|critical)\b|\b(?:OXA|MEM|IPM|ETP|VAN)\s*[:=]?\s*R\b",
+            re.IGNORECASE,
+        )
+        pos_re = re.compile(
+            r"(?:Organism\s*:|Growth\s+detected|heavy\s+growth|moderate\s+growth|\b(?:CIP|CAZ|FEP|TZP|CTX)\s*[:=]?\s*[IR]\b)",
+            re.IGNORECASE,
+        )
+        neg_re = re.compile(
+            r"(?:no\s+growth|no\s+organisms\s+seen|negative|normal\s+flora)",
+            re.IGNORECASE,
+        )
+        sterile_re = re.compile(r"(?:blood|csf|sterile|fluid)", re.IGNORECASE)
+
+        counts = {"high": 0, "medium": 0, "low": 0, "pending": 0}
+        ranked: List[tuple] = []
+        draft_blocks: List[str] = []
+
+        for acc, test_name, res_val, wait_h in raw_rows:
+            acc_s = str(acc or "")
+            test_s = str(test_name or "Unknown Test")
+            val_s = str(res_val or "").strip()
+            wait_f = float(wait_h or 0.0)
+            short_val = (val_s[:88] + "…") if len(val_s) > 88 else (val_s or ("（尚未輸入初報結果）" if is_zh else "(No preliminary result yet)"))
+
+            if not val_s:
+                counts["pending"] += 1
+                tier_rank = 3
+                tier_label = "⚪ 待上機／培養中" if is_zh else "Pending / Incubating"
+                action_note = (
+                    f"已收件 {wait_f:.1f}h，持續追蹤培養與上機進度。"
+                    if is_zh
+                    else f"Received {wait_f:.1f}h ago; monitor incubation / testing progress."
+                )
+            elif mdro_re.search(val_s) or (sterile_re.search(test_s) and pos_re.search(val_s) and not neg_re.search(val_s)):
+                counts["high"] += 1
+                tier_rank = 0
+                tier_label = "🔴 高優先（危急／MDRO）" if is_zh else "HIGH (Critical / MDRO)"
+                hit_terms = sorted({m.group(0).upper() for m in mdro_re.finditer(val_s)})
+                tag_str = " / ".join(hit_terms) if hit_terms else ("無菌檢體陽性" if is_zh else "Sterile-site positive")
+                draft = (
+                    f"【待複核通報草稿】檢體 {acc_s}（{test_s}）檢出 {tag_str}，請複核藥敏判讀並通知臨床與感控評估隔離措施（待醫檢師簽發）。"
+                    if is_zh
+                    else f"[DRAFT - Pending MT Review] Specimen {acc_s} ({test_s}): {tag_str} detected. Verify AST and notify clinician/IPC before release."
+                )
+                action_note = draft
+                if len(draft_blocks) < 3:
+                    draft_blocks.append(f"- {draft}")
+            elif pos_re.search(val_s) and not neg_re.search(val_s):
+                counts["medium"] += 1
+                tier_rank = 1
+                tier_label = "🟡 中優先（陽性覆核）" if is_zh else "MEDIUM (Positive Review)"
+                action_note = (
+                    "【待複核重點】請確認菌名、藥敏（含 Intermediate）與檢體品質後簽發。"
+                    if is_zh
+                    else "[Review Focus] Confirm organism ID, AST (including Intermediate), and specimen quality before release."
+                )
+            else:
+                counts["low"] += 1
+                tier_rank = 2
+                tier_label = "🟢 低風險（陰性快審）" if is_zh else "LOW (Negative Fast-Track)"
+                action_note = (
+                    "【可快速批次複核】陰性／無菌生長初報，檢視無誤後可批次簽發。"
+                    if is_zh
+                    else "[Fast-Track] Negative/no-growth prelim; ready for batch MT review and release."
+                )
+
+            ranked.append((tier_rank, -wait_f, [acc_s, test_s, tier_label, short_val, action_note]))
+
+        ranked.sort(key=lambda x: (x[0], x[1]))
+        table_rows = [item[2] for item in ranked[:30]]
+        total_cases = len(raw_rows)
+        severity = "CRITICAL" if counts["high"] > 0 else ("WARNING" if counts["medium"] > 0 else "INFO")
+
+        if is_zh:
+            summary = (
+                f"已完成待驗證佇列預審分流（共 {total_cases} 件）："
+                f"🔴 高優先危急／MDRO {counts['high']} 件、🟡 中優先陽性覆核 {counts['medium']} 件、"
+                f"🟢 低風險陰性可快審 {counts['low']} 件、⚪ 待上機／培養中 {counts['pending']} 件。"
+            )
+            if draft_blocks:
+                summary += "\n\n**高優先通報備註草稿（僅供醫檢師複核後使用，絕不自動送出）**：\n" + "\n".join(draft_blocks)
+        else:
+            summary = (
+                f"Pre-validation triage complete ({total_cases} unfinalized cases): "
+                f"HIGH (Critical/MDRO) {counts['high']}, MEDIUM (Positive Review) {counts['medium']}, "
+                f"LOW (Negative Fast-Track) {counts['low']}, Pending/Incubating {counts['pending']}."
+            )
+            if draft_blocks:
+                summary += "\n\n**High-Priority Notification Drafts (review before release; never auto-submitted)**:\n" + "\n".join(draft_blocks)
+
+        return {
+            "summary_text": summary,
+            "kpi_cards": [
+                {"label": "🔴 高優先（危急／MDRO）" if is_zh else "High (Critical/MDRO)", "value": counts["high"], "unit": ""},
+                {"label": "🟡 中優先（陽性覆核）" if is_zh else "Medium (Positive)", "value": counts["medium"], "unit": ""},
+                {"label": "🟢 陰性可快審" if is_zh else "Low (Fast-Track)", "value": counts["low"], "unit": ""},
+                {"label": "⚪ 待上機／培養中" if is_zh else "Pending / Incubating", "value": counts["pending"], "unit": ""},
+            ],
+            "chart_spec": {
+                "type": "bar",
+                "title": "待驗證檢體臨床預審分流" if is_zh else "Pre-Validation Clinical Triage",
+                "x_label": "分流等級" if is_zh else "Priority Tier",
+                "y_label": "件數" if is_zh else "Cases",
+                "data": [
+                    {"label": "高優先危急／MDRO" if is_zh else "High (Critical/MDRO)", "value": counts["high"]},
+                    {"label": "中優先陽性覆核" if is_zh else "Medium (Positive)", "value": counts["medium"]},
+                    {"label": "低風險陰性快審" if is_zh else "Low (Fast-Track)", "value": counts["low"]},
+                    {"label": "待上機／培養中" if is_zh else "Pending", "value": counts["pending"]},
+                ],
+            },
+            "table_columns": (
+                ["檢體編號", "檢驗項目", "預審分流", "初報結果摘要", "建議預審動作／通報草稿"]
+                if is_zh
+                else ["Accession", "Test", "Triage Tier", "Prelim Result", "Suggested Action / Draft Note"]
+            ),
+            "table_rows": table_rows,
+            "metrics": {"variant": "triage", "total_cases": total_cases, **counts},
             "severity": severity,
         }
 
