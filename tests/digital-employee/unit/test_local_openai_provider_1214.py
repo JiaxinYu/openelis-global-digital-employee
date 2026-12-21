@@ -636,7 +636,7 @@ class StubLocal:
 
 def _orch(llm, **over):
     o = AgentOrchestrator.__new__(AgentOrchestrator)
-    o.settings = SimpleNamespace(**{**S_LOCAL.__dict__, **over})
+    o.settings = SimpleNamespace(**{**S_LOCAL.__dict__, "de_intent_fallback": "off", **over})  # these tests cover the guards, not the deterministic router
     o.llm_provider, o.analytics, o.hitl = llm, SimpleNamespace(), None
     return o
 

@@ -177,8 +177,12 @@ async def fallback_tool_route(
 
     is_zh = str(locale or "").lower().startswith("zh")
 
+    def _template_allowed(code: str) -> bool:
+        # RBAC: never route deterministically to a template the user's roles cannot run (None = caller did not restrict).
+        return allowed_templates is None or code in allowed_templates
+
     # Clinical pre-validation triage & notification draft (Stage 2)
-    if _PREVALIDATION_TRIAGE_RE.search(text):
+    if _PREVALIDATION_TRIAGE_RE.search(text) and _template_allowed("REPORT_PENDING_VALIDATION"):
         return LLMResponse(
             content=(
                 "正在依您的檢驗單位權限整理待驗證佇列預審分流與通報草稿..."
@@ -205,7 +209,11 @@ async def fallback_tool_route(
     if not routed.tool_calls:
         return None
 
-    valid_calls = [tc for tc in routed.tool_calls if tc.name in _FALLBACK_ALLOWED_TOOLS]
+    valid_calls = [
+        tc for tc in routed.tool_calls
+        if tc.name in _FALLBACK_ALLOWED_TOOLS
+        and (tc.name != "run_analytics_template" or _template_allowed(str((tc.arguments or {}).get("template_code", ""))))
+    ]
     if not valid_calls:
         return None
 
