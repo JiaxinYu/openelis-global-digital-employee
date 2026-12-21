@@ -378,6 +378,24 @@ verify_ab(){
   if [ $rc = 0 ]; then pass verify_ab "verify_mac.py: $summary (see $vj)"; else failstep verify_ab "verify_mac.py: ${summary:-crashed} (see $vj)"; return 1; fi
 }
 
+# ---------------------------------------------------------------- 5b. backup rotation (retention v2 1214; non-fatal)
+# Only after a SUCCESSFUL run and only when rotate_db_backups_v1.sh ships next to this script.  Deletes clinlims*.dump older than the retention
+# period in $ASTAI_DIR/backups/pre-*/ (never oe_audit dumps, never config backups).  Days: the service's effective value (administrator override)
+# through DE_RETENTION_CMD, else DB_BACKUP_RETENTION_DAYS (environment / .env), else 7.  A rotation failure never fails or rolls back the deploy.
+rotate_backups(){
+  local rs="$PKG/rotate_db_backups_v1.sh"
+  [ -f "$rs" ] || { rec rotate_backups skip "rotate_db_backups_v1.sh not in the package"; return 0; }
+  local cmd="${DE_RETENTION_CMD:-$DOCKER exec $API_CT python -m app.maintenance.backup_retention --get}"
+  DE_RETENTION_CMD="$cmd" ASTAI_DIR="$ASTAI_DIR" bash "$rs" --dir "$ASTAI_DIR/backups" >"$WORK/rotate.out" 2>&1; local rc=$?
+  if [ $rc = 0 ]; then
+    rec rotate_backups ok "$(grep '^rotate-db-backups: deleted=' "$WORK/rotate.out" | tail -1 | head -c 200)"
+  else
+    rec rotate_backups info "backup rotation failed (exit $rc); the deployment is not affected: $(tail -2 "$WORK/rotate.out" | tr '\n' ' ' | head -c 200)"
+  fi
+  say "  backup rotation: $(tail -2 "$WORK/rotate.out" | head -1 | head -c 200)"
+  return 0
+}
+
 # ---------------------------------------------------------------- 6. rollback
 do_rollback(){
   say "6/6 FAILURE at step '$FAILED_STEP' -> automatic rollback"
@@ -397,7 +415,7 @@ main(){
   say "3/6 apply"
   if apply_keys && apply_sql && apply_files && apply_build_up && apply_migrate_jsonl; then
     if health && verify_ab; then
-      STATUS="success"; say "5/6 all checks passed"; finish; return 0
+      STATUS="success"; say "5/6 all checks passed"; rotate_backups || true; finish; return 0
     fi
   fi
   STATUS="failed_rolled_back"; do_rollback
