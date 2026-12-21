@@ -49,6 +49,13 @@ class FakeLLM:
         return LLMResponse(content="llm text", tool_calls=calls)
 
 
+def _answer(content):
+    """The analytics answer without the proactive next-step options appended after a successful tool reply (PR #28)."""
+    for marker in ("\n\n建議下一步", "\n\nSuggested next steps"):
+        content = content.split(marker, 1)[0]
+    return content.rstrip()
+
+
 def _orch(analytics, llm=None, guard=None):
     o = AgentOrchestrator.__new__(AgentOrchestrator)
     o.settings = SimpleNamespace(guard_enabled=guard is not None, default_timezone="UTC", min_schedule_interval_minutes=5)
@@ -149,14 +156,14 @@ def test_out_of_scope_same_as_absent(db):
 def test_existing_entity_keeps_original_answer(db):
     a = FakeAnalytics(exist={"ZZQ-REAL-1"})
     r = chat(_orch(a), db, "檢驗項目 ZZQ-REAL-1 的 TAT")
-    assert r["content"] == TAT_TEXT and a.ran == 1 and r["analytics"] is not None
+    assert _answer(r["content"]) == TAT_TEXT and a.ran == 1 and r["analytics"] is not None
 
 
 @pytest.mark.parametrize("text", ["近 7 天 TAT", "請給我近 7 天平均 TAT", "你好"])
 def test_general_stat_question_untouched(db, text):
     a = FakeAnalytics()
     r = chat(_orch(a), db, text)
-    assert r["content"] == TAT_TEXT and a.lookups == []
+    assert _answer(r["content"]) == TAT_TEXT and a.lookups == []
 
 
 def test_greeting_without_tool_untouched(db):
@@ -168,19 +175,19 @@ def test_greeting_without_tool_untouched(db):
 def test_db_failure_falls_back_to_original(db):
     a = FakeAnalytics(fail=True)
     r = chat(_orch(a), db, R1_H2)
-    assert r["content"] == TAT_TEXT and a.ran == 1
+    assert _answer(r["content"]) == TAT_TEXT and a.ran == 1
 
 
 def test_lookup_raising_falls_back(db):
     a = FakeAnalytics()
     a.entity_exists = lambda *x, **k: (_ for _ in ()).throw(RuntimeError("db down"))
-    assert chat(_orch(a), db, R1_H2)["content"] == TAT_TEXT
+    assert _answer(chat(_orch(a), db, R1_H2)["content"]) == TAT_TEXT
 
 
 def test_analytics_without_entity_api_untouched(db):
     a = FakeAnalytics()
     a.entity_exists = None
-    assert chat(_orch(a), db, R1_H2)["content"] == TAT_TEXT
+    assert _answer(chat(_orch(a), db, R1_H2)["content"]) == TAT_TEXT
 
 
 def test_guard_refusal_not_overwritten(db):

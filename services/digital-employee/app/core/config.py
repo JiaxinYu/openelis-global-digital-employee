@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     #   DE_DISCLOSURE_GUARD: enforce | shadow (audit only) | off (logs a WARNING)   - output-side check (the control) before a reply is stored / sent
     #   DE_EXPOSE_DOCS: serve /docs, /redoc and /openapi.json (development only; default off)
     de_disclosure_input: str = Field(default="on", alias="DE_DISCLOSURE_INPUT")
+    de_intent_fallback: str = Field(default="on", alias="DE_INTENT_FALLBACK")   # deterministic tool routing when a local model answers an actionable command in prose (off = model output only)
     de_disclosure_guard: str = Field(default="enforce", alias="DE_DISCLOSURE_GUARD")
     de_expose_docs: bool = Field(default=False, alias="DE_EXPOSE_DOCS")
     guard_suspend_seconds: int = Field(default=1800, alias="GUARD_SUSPEND_SECONDS")            # strikes 1 and 2: 30 minutes

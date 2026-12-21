@@ -261,7 +261,8 @@ class AgentOrchestrator:
 
         # Deterministic tool-routing fallback when a non-mock LLM replies in prose on an explicit actionable command,
         # or misroutes a pre-validation triage request to propose_form_fill
-        if getattr(self.llm_provider, "provider_name", "") != "mock":
+        if (getattr(self.llm_provider, "provider_name", "") != "mock"
+                and str(getattr(self.settings, "de_intent_fallback", "on")).lower() != "off"):
             misrouted_triage = (
                 bool(_PREVALIDATION_TRIAGE_RE.search(message_text or ""))
                 and any(tc.name == "propose_form_fill" for tc in llm_resp.tool_calls)

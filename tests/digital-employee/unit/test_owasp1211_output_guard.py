@@ -203,7 +203,7 @@ class FixedLLM:
 
 def _orch(content, mode="enforce"):
     o = AgentOrchestrator.__new__(AgentOrchestrator)
-    o.settings = SimpleNamespace(guard_enabled=False, default_timezone="UTC", min_schedule_interval_minutes=5, de_output_guard=mode)
+    o.settings = SimpleNamespace(guard_enabled=False, default_timezone="UTC", min_schedule_interval_minutes=5, de_output_guard=mode, de_intent_fallback="off")
     o.llm_provider, o.analytics, o.hitl = FixedLLM(content), SimpleNamespace(), None
     return o
 
